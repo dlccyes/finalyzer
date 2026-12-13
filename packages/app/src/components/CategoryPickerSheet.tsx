@@ -1,7 +1,8 @@
 import { useMemo, useState } from "react";
-import { ArrowLeft, Check, Pencil, Plus, Search, X } from "lucide-react";
+import { Check, ChevronRight, Pencil, Plus, Search, X } from "lucide-react";
 import type { Category, CategoryKind, FinDb } from "@finalyzer/core";
 import { upsertCategory } from "../data/db";
+import { useBackHandler } from "../utils/backStack";
 
 interface CategoryPickerSheetProps {
   db: FinDb;
@@ -10,9 +11,10 @@ interface CategoryPickerSheetProps {
   onSelect: (categoryId: string) => void;
   onClose: () => void;
   onManage?: () => void;
+  allowClear?: { label: string };
 }
 
-/** Split leading emoji (if present) from the category text for crisp tile display */
+/** Split leading emoji (if present) from the category text */
 export function splitLeadingEmoji(name: string): { emoji: string | null; text: string } {
   const m = name.trim().match(/^(\p{Extended_Pictographic}(?:\uFE0F|\u200D\p{Extended_Pictographic})*)\s*(.*)$/u);
   if (m && m[2]) return { emoji: m[1], text: m[2] };
@@ -26,14 +28,9 @@ export function CategoryPickerSheet({
   onSelect,
   onClose,
   onManage,
+  allowClear,
 }: CategoryPickerSheetProps) {
-  const [query, setQuery] = useState("");
-  const [drillParentId, setDrillParentId] = useState<string | null>(() => {
-    const cur = db.categories.find((c) => c.id === value && !c.deletedAt);
-    return cur?.parentId ?? null;
-  });
-  const [quickAddOpen, setQuickAddOpen] = useState(false);
-  const [quickName, setQuickName] = useState("");
+  useBackHandler(onClose);
 
   const liveCats = useMemo(
     () =>
@@ -56,8 +53,18 @@ export function CategoryPickerSheet({
     return map;
   }, [liveCats]);
 
-  const drillParent = drillParentId ? parents.find((p) => p.id === drillParentId) ?? null : null;
-  const drillSubs = drillParent ? subsByParent.get(drillParent.id) ?? [] : [];
+  const [activeParentId, setActiveParentId] = useState<string>(() => {
+    const cur = liveCats.find((c) => c.id === value);
+    if (cur?.parentId) return cur.parentId;
+    if (cur) return cur.id;
+    return parents.find((p) => (subsByParent.get(p.id)?.length ?? 0) > 0)?.id ?? parents[0]?.id ?? "";
+  });
+  const [query, setQuery] = useState("");
+  const [quickAdd, setQuickAdd] = useState<"parent" | "sub" | null>(null);
+  const [quickName, setQuickName] = useState("");
+
+  const activeParent = parents.find((p) => p.id === activeParentId) ?? parents[0] ?? null;
+  const activeSubs = activeParent ? subsByParent.get(activeParent.id) ?? [] : [];
 
   const searchMatches = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -74,14 +81,15 @@ export function CategoryPickerSheet({
   const handleQuickAdd = async () => {
     const name = quickName.trim();
     if (!name) return;
+    const isSub = quickAdd === "sub" && activeParent;
     const created = await upsertCategory({
       type: kind,
-      parentId: drillParent ? drillParent.id : null,
+      parentId: isSub ? activeParent.id : null,
       name,
-      order: drillParent ? drillSubs.length : parents.length,
+      order: isSub ? activeSubs.length : parents.length,
     });
     setQuickName("");
-    setQuickAddOpen(false);
+    setQuickAdd(null);
     onSelect(created.id);
     onClose();
   };
@@ -93,37 +101,25 @@ export function CategoryPickerSheet({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="modal-sheet picker-sheet" role="dialog" aria-modal="true" aria-label="Pick Category">
-        <div className="sheet-handle-wrap">
-          <span className="sheet-handle" />
-        </div>
-        <div className="modal-header">
-          <div className="modal-header-left">
-            {drillParent && !searchMatches && (
+      <div className="modal-sheet split-picker-sheet" role="dialog" aria-modal="true" aria-label="Category">
+        <div className="split-picker-bar">
+          <strong>{kind === "income" ? "Income Category" : "Category"}</strong>
+          <div className="modal-header-actions">
+            {allowClear && (
               <button
                 type="button"
-                className="icon-btn"
+                className="btn btn-sm btn-ghost"
                 onClick={() => {
-                  setDrillParentId(null);
-                  setQuickAddOpen(false);
+                  onSelect("");
+                  onClose();
                 }}
-                aria-label="Back to categories"
               >
-                <ArrowLeft size={19} />
+                {allowClear.label}
               </button>
             )}
-            <h3>
-              {drillParent && !searchMatches
-                ? drillParent.name
-                : kind === "income"
-                  ? "Income Category"
-                  : "Expense Category"}
-            </h3>
-          </div>
-          <div className="modal-header-actions">
             {onManage && (
-              <button type="button" className="btn btn-sm btn-ghost" onClick={onManage}>
-                <Pencil size={13} /> Edit
+              <button type="button" className="icon-btn" onClick={onManage} title="Manage categories">
+                <Pencil size={17} />
               </button>
             )}
             <button type="button" className="icon-btn" onClick={onClose} aria-label="Close">
@@ -132,23 +128,23 @@ export function CategoryPickerSheet({
           </div>
         </div>
 
-        <div className="picker-search-wrap">
+        <div className="picker-search-wrap" style={{ paddingBottom: 8 }}>
           <div className="search-box">
-            <Search size={15} />
+            <Search size={14} />
             <input
               type="search"
-              placeholder="Search category or subcategory…"
+              placeholder="Search categories…"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
             />
           </div>
         </div>
 
-        <div className="modal-body picker-body">
-          {searchMatches ? (
+        {searchMatches ? (
+          <div className="modal-body picker-body">
             <div className="picker-list">
               {searchMatches.length === 0 ? (
-                <p className="muted-sm" style={{ textAlign: "center", padding: "16px 0" }}>
+                <p className="muted-sm" style={{ textAlign: "center", padding: 16 }}>
                   No matching categories.
                 </p>
               ) : (
@@ -165,108 +161,113 @@ export function CategoryPickerSheet({
                     <span className="picker-row-main">
                       <span className="picker-row-label">{fullLabel}</span>
                     </span>
-                    {cat.id === value && <Check size={17} className="picker-check" />}
+                    {cat.id === value && <Check size={16} className="picker-check" />}
                   </button>
                 ))
               )}
             </div>
-          ) : drillParent ? (
-            <div className="picker-cat-grid">
-              <button
-                type="button"
-                className={`cat-tile ${value === drillParent.id ? "selected" : ""}`}
-                onClick={() => {
-                  onSelect(drillParent.id);
-                  onClose();
-                }}
-              >
-                <span className="cat-tile-emoji">{splitLeadingEmoji(drillParent.name).emoji ?? "•"}</span>
-                <span className="cat-tile-label">General</span>
-                <span className="cat-tile-meta">No subcategory</span>
-              </button>
-              {drillSubs.map((sub) => {
-                const { emoji, text } = splitLeadingEmoji(sub.name);
-                return (
-                  <button
-                    key={sub.id}
-                    type="button"
-                    className={`cat-tile ${value === sub.id ? "selected" : ""}`}
-                    onClick={() => {
-                      onSelect(sub.id);
-                      onClose();
-                    }}
-                  >
-                    {emoji && <span className="cat-tile-emoji">{emoji}</span>}
-                    <span className="cat-tile-label">{text}</span>
-                  </button>
-                );
-              })}
-              <button
-                type="button"
-                className="cat-tile add-tile"
-                onClick={() => setQuickAddOpen((v) => !v)}
-              >
-                <Plus size={18} />
-                <span className="cat-tile-label">New Sub</span>
-              </button>
-            </div>
-          ) : (
-            <div className="picker-cat-grid">
+          </div>
+        ) : (
+          /* Realbyte Money Manager 2-column split panel: Left = Categories, Right = Subcategories */
+          <div className="split-pane">
+            <div className="split-col split-left">
               {parents.map((p) => {
                 const subs = subsByParent.get(p.id) ?? [];
-                const { emoji, text } = splitLeadingEmoji(p.name);
+                const isActive = activeParent?.id === p.id;
                 const isSelected = value === p.id || subs.some((s) => s.id === value);
                 return (
                   <button
                     key={p.id}
                     type="button"
-                    className={`cat-tile ${isSelected ? "selected" : ""}`}
+                    className={`split-item ${isActive ? "active" : ""} ${isSelected ? "has-sel" : ""}`}
                     onClick={() => {
-                      if (subs.length > 0) {
-                        setDrillParentId(p.id);
-                      } else {
+                      if (subs.length === 0) {
                         onSelect(p.id);
                         onClose();
+                      } else {
+                        setActiveParentId(p.id);
+                        setQuickAdd(null);
                       }
                     }}
                   >
-                    <span className="cat-tile-emoji">{emoji ?? "🏷️"}</span>
-                    <span className="cat-tile-label">{text}</span>
-                    {subs.length > 0 && (
-                      <span className="cat-tile-meta">{subs.length} sub ›</span>
-                    )}
+                    <span className="split-item-label">{p.name}</span>
+                    {subs.length > 0 && <ChevronRight size={15} className="split-chev" />}
                   </button>
                 );
               })}
               <button
                 type="button"
-                className="cat-tile add-tile"
-                onClick={() => setQuickAddOpen((v) => !v)}
+                className="split-item split-add"
+                onClick={() => setQuickAdd((q) => (q === "parent" ? null : "parent"))}
               >
-                <Plus size={18} />
-                <span className="cat-tile-label">New Cat</span>
+                <Plus size={14} /> <span>New category</span>
               </button>
             </div>
-          )}
 
-          {quickAddOpen && (
-            <div className="quick-add-box">
-              <input
-                type="text"
-                autoFocus
-                placeholder={drillParent ? `New subcategory under ${drillParent.name}` : "New category (e.g. ☕ Coffee)"}
-                value={quickName}
-                onChange={(e) => setQuickName(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") void handleQuickAdd();
-                }}
-              />
-              <button type="button" className="btn btn-sm btn-primary" onClick={() => void handleQuickAdd()}>
-                Add &amp; Select
-              </button>
+            <div className="split-col split-right">
+              {activeParent && (
+                <>
+                  <button
+                    type="button"
+                    className={`split-item ${value === activeParent.id ? "selected" : ""}`}
+                    onClick={() => {
+                      onSelect(activeParent.id);
+                      onClose();
+                    }}
+                  >
+                    <span className="split-item-label">
+                      {activeParent.name} <span className="muted-sm">(General)</span>
+                    </span>
+                    {value === activeParent.id && <Check size={15} className="picker-check" />}
+                  </button>
+                  {activeSubs.map((s) => (
+                    <button
+                      key={s.id}
+                      type="button"
+                      className={`split-item ${value === s.id ? "selected" : ""}`}
+                      onClick={() => {
+                        onSelect(s.id);
+                        onClose();
+                      }}
+                    >
+                      <span className="split-item-label">{s.name}</span>
+                      {value === s.id && <Check size={15} className="picker-check" />}
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    className="split-item split-add"
+                    onClick={() => setQuickAdd((q) => (q === "sub" ? null : "sub"))}
+                  >
+                    <Plus size={14} /> <span>New subcategory</span>
+                  </button>
+                </>
+              )}
             </div>
-          )}
-        </div>
+          </div>
+        )}
+
+        {quickAdd && (
+          <div className="quick-add-box" style={{ padding: "10px 14px" }}>
+            <input
+              type="text"
+              autoFocus
+              placeholder={
+                quickAdd === "sub" && activeParent
+                  ? `New subcategory under ${activeParent.name}`
+                  : "New category (e.g. ☕ Coffee)"
+              }
+              value={quickName}
+              onChange={(e) => setQuickName(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") void handleQuickAdd();
+              }}
+            />
+            <button type="button" className="btn btn-sm btn-primary" onClick={() => void handleQuickAdd()}>
+              Add
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );

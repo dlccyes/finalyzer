@@ -86,9 +86,10 @@ export function SettingsScreen({ db, onToast }: SettingsScreenProps) {
           <button type="button" className="settings-nav-row" onClick={() => setManageGroupsOpen(true)}>
             <span className="settings-nav-icon"><Layers size={18} /></span>
             <span className="settings-nav-text">
-              <strong>Account Types (Groups)</strong>
+              <strong>Accounts &amp; Groups</strong>
               <span className="muted-sm">
-                {db.assetGroups.filter((g) => !g.deletedAt).length} types · add, rename, change behavior, reorder
+                {db.accounts.filter((a) => !a.deletedAt && a.status !== "deleted").length} accounts ·{" "}
+                {db.assetGroups.filter((g) => !g.deletedAt).length} groups · add, edit, hide, reorder
               </span>
             </span>
             <ChevronRight size={17} className="picker-trigger-chev" />

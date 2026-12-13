@@ -1,21 +1,31 @@
 import { useMemo, useState } from "react";
-import { ChevronLeft, ChevronRight, Plus, Search, ArrowRightLeft } from "lucide-react";
+import type { EChartsCoreOption } from "echarts";
+import { ChevronLeft, ChevronRight, Plus, Search, SlidersHorizontal, ArrowRightLeft, X } from "lucide-react";
 import {
   classifyTransaction,
+  shiftMonths,
   todayIso,
   type FinDb,
   type Transaction,
   type TxGroup,
 } from "@finalyzer/core";
-import { fmtFullDay, fmtMonth, usd } from "../utils/format";
+import { fmtFullDay, fmtMonth, pct, shortMoney, usd } from "../utils/format";
 import { TransactionSheet } from "../components/TransactionSheet";
-import { PillSelector } from "../components/PickerSheet";
+import { PickerField, PillSelector } from "../components/PickerSheet";
+import { CategoryPickerSheet } from "../components/CategoryPickerSheet";
+import { AccountPickerSheet } from "../components/AccountPickerSheet";
+import { EChart, cssVar } from "../components/EChart";
 
 interface LedgerScreenProps {
   db: FinDb;
 }
 
-type ViewMode = "daily" | "calendar" | "search";
+type ViewMode = "daily" | "calendar" | "monthly" | "search";
+type SearchPeriod = "ALL" | "1M" | "6M" | "YTD" | "1Y" | "CUSTOM";
+type SearchType = "all" | "expense" | "income" | "transfer";
+type SearchSort = "date_desc" | "date_asc" | "amt_desc" | "amt_asc";
+
+const BADGE_COLORS = ["#ff6b6b", "#ff922b", "#fcc419", "#94d82d", "#20c997", "#22b8cf", "#5c7cfa", "#cc5de8"];
 
 function shiftYm(ym: string, delta: number): string {
   const [y, m] = ym.split("-").map(Number);
@@ -23,46 +33,88 @@ function shiftYm(ym: string, delta: number): string {
   return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
 }
 
+function fmtTime(ts: number): string {
+  if (!ts) return "";
+  const d = new Date(ts);
+  if (Number.isNaN(d.getTime())) return "";
+  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+}
+
+function dayBadgeParts(iso: string): { day: string; dow: string; my: string; isSun: boolean; isSat: boolean } {
+  const d = new Date(`${iso}T00:00:00Z`);
+  const dowIdx = d.getUTCDay();
+  const dow = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][dowIdx] ?? "";
+  return {
+    day: iso.slice(8, 10),
+    dow,
+    my: `${iso.slice(5, 7)}.${iso.slice(0, 4)}`,
+    isSun: dowIdx === 0,
+    isSat: dowIdx === 6,
+  };
+}
+
+function sortTxsNewest(a: Transaction, b: Transaction): number {
+  if (a.date !== b.date) return a.date > b.date ? -1 : 1;
+  if (a.timestamp !== b.timestamp) return b.timestamp - a.timestamp;
+  return b.id.localeCompare(a.id);
+}
+
 export function LedgerScreen({ db }: LedgerScreenProps) {
-  const [ym, setYm] = useState(() => {
-    const live = db.transactions.filter((t) => !t.deletedAt);
-    if (live.length === 0) return todayIso().slice(0, 7);
+  const latestDate = useMemo(() => {
     let maxD = "";
-    for (const t of live) if (t.date > maxD) maxD = t.date;
-    return maxD.slice(0, 7) || todayIso().slice(0, 7);
-  });
+    for (const t of db.transactions) {
+      if (!t.deletedAt && t.date > maxD) maxD = t.date;
+    }
+    return maxD || todayIso();
+  }, [db.transactions]);
+
+  const [ym, setYm] = useState(() => latestDate.slice(0, 7));
   const [view, setView] = useState<ViewMode>("daily");
   const [groupFilter, setGroupFilter] = useState<"all" | TxGroup>("all");
-  const [searchQuery, setSearchQuery] = useState("");
+  const [showGroupBar, setShowGroupBar] = useState(false);
   const [selectedDay, setSelectedDay] = useState<string | null>(null);
   const [editingTx, setEditingTx] = useState<Transaction | null | "new">(null);
+
+  // Full Search & Filter state (#8)
+  const [searchQuery, setSearchQuery] = useState("");
+  const [searchPeriod, setSearchPeriod] = useState<SearchPeriod>("ALL");
+  const [searchFrom, setSearchFrom] = useState("");
+  const [searchTo, setSearchTo] = useState("");
+  const [searchType, setSearchType] = useState<SearchType>("all");
+  const [searchGroup, setSearchGroup] = useState<"all" | TxGroup>("all");
+  const [searchCategoryId, setSearchCategoryId] = useState("");
+  const [searchAccountId, setSearchAccountId] = useState("");
+  const [searchMinAmt, setSearchMinAmt] = useState("");
+  const [searchMaxAmt, setSearchMaxAmt] = useState("");
+  const [searchSort, setSearchSort] = useState<SearchSort>("date_desc");
+  const [searchShowFilters, setSearchShowFilters] = useState(true);
+  const [searchPicker, setSearchPicker] = useState<"catExp" | "catInc" | "account" | null>(null);
 
   const accMap = useMemo(() => new Map(db.accounts.map((a) => [a.id, a])), [db.accounts]);
   const catMap = useMemo(() => new Map(db.categories.map((c) => [c.id, c])), [db.categories]);
 
-  const catLabel = (tx: Transaction) => {
-    if (tx.type === "transfer") return "Transfer";
-    if (tx.type === "adjust_in" || tx.type === "adjust_out") return "Balance Adjust";
+  const catParts = (tx: Transaction): { primary: string; sub: string } => {
+    if (tx.type === "transfer") return { primary: "Transfer", sub: "" };
+    if (tx.type === "adjust_in" || tx.type === "adjust_out") return { primary: "Adjust", sub: "" };
     const c = tx.categoryId ? catMap.get(tx.categoryId) : undefined;
-    if (!c) return "(Uncategorized)";
+    if (!c) return { primary: "(None)", sub: "" };
     const p = c.parentId ? catMap.get(c.parentId) : undefined;
-    return p ? `${p.name} › ${c.name}` : c.name;
+    return p ? { primary: p.name, sub: c.name } : { primary: c.name, sub: "" };
   };
 
-  const liveTxs = useMemo(() => {
-    return db.transactions
-      .filter((t) => !t.deletedAt)
-      .filter((t) => {
-        if (groupFilter === "all") return true;
-        return classifyTransaction(t, accMap, catMap, db.settings.groupRules) === groupFilter;
-      });
-  }, [db.transactions, db.settings.groupRules, accMap, catMap, groupFilter]);
+  const liveTxs = useMemo(() => db.transactions.filter((t) => !t.deletedAt), [db.transactions]);
 
-  const monthTxs = useMemo(() => {
-    return liveTxs
-      .filter((t) => t.date.startsWith(ym))
-      .sort((a, b) => (a.date !== b.date ? (a.date > b.date ? -1 : 1) : b.timestamp - a.timestamp));
-  }, [liveTxs, ym]);
+  const scopedTxs = useMemo(() => {
+    if (groupFilter === "all") return liveTxs;
+    return liveTxs.filter(
+      (t) => classifyTransaction(t, accMap, catMap, db.settings.groupRules) === groupFilter,
+    );
+  }, [liveTxs, groupFilter, accMap, catMap, db.settings.groupRules]);
+
+  const monthTxs = useMemo(
+    () => scopedTxs.filter((t) => t.date.startsWith(ym)).sort(sortTxsNewest),
+    [scopedTxs, ym],
+  );
 
   const monthTotals = useMemo(() => {
     let inc = 0;
@@ -112,57 +164,252 @@ export function LedgerScreen({ db }: LedgerScreenProps) {
     return cells;
   }, [ym, monthTxs]);
 
-  const searchResults = useMemo(() => {
+  // Monthly view for the selected year
+  const activeYear = ym.slice(0, 4);
+  const yearMonths = useMemo(() => {
+    const out: Array<{ ym: string; inc: number; exp: number; n: number }> = [];
+    for (let m = 12; m >= 1; m--) {
+      const key = `${activeYear}-${String(m).padStart(2, "0")}`;
+      let inc = 0;
+      let exp = 0;
+      let n = 0;
+      for (const t of scopedTxs) {
+        if (!t.date.startsWith(key)) continue;
+        if (t.type === "income") inc += t.amountMain;
+        else if (t.type === "expense") exp += t.amountMain;
+        n++;
+      }
+      if (n > 0) out.push({ ym: key, inc, exp, n });
+    }
+    return out;
+  }, [scopedTxs, activeYear]);
+
+  // Full Search & Filter computation (#8)
+  const searchDateBounds = useMemo<[string, string] | null>(() => {
+    if (searchPeriod === "ALL") return null;
+    if (searchPeriod === "1M") return [shiftMonths(latestDate, -1), latestDate];
+    if (searchPeriod === "6M") return [shiftMonths(latestDate, -6), latestDate];
+    if (searchPeriod === "1Y") return [shiftMonths(latestDate, -12), latestDate];
+    if (searchPeriod === "YTD") return [`${latestDate.slice(0, 4)}-01-01`, latestDate];
+    if (searchPeriod === "CUSTOM") return [searchFrom || "1900-01-01", searchTo || "9999-12-31"];
+    return null;
+  }, [searchPeriod, searchFrom, searchTo, latestDate]);
+
+  const filteredSearchTxs = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    if (!q) return liveTxs.slice().sort((a, b) => (a.date > b.date ? -1 : 1)).slice(0, 80);
-    return liveTxs
-      .filter((t) => {
+    const minVal = searchMinAmt.trim() !== "" ? Number(searchMinAmt) : null;
+    const maxVal = searchMaxAmt.trim() !== "" ? Number(searchMaxAmt) : null;
+
+    // Matching a parent category also includes all its subcategories!
+    const matchCatIds = new Set<string>();
+    if (searchCategoryId) {
+      matchCatIds.add(searchCategoryId);
+      for (const c of db.categories) {
+        if (!c.deletedAt && c.parentId === searchCategoryId) matchCatIds.add(c.id);
+      }
+    }
+
+    const res = liveTxs.filter((t) => {
+      if (searchDateBounds && (t.date < searchDateBounds[0] || t.date > searchDateBounds[1])) return false;
+      if (searchType !== "all" && t.type !== searchType) return false;
+      if (searchGroup !== "all") {
+        if (classifyTransaction(t, accMap, catMap, db.settings.groupRules) !== searchGroup) return false;
+      }
+      if (searchCategoryId && (!t.categoryId || !matchCatIds.has(t.categoryId))) return false;
+      if (searchAccountId && t.accountId !== searchAccountId && t.toAccountId !== searchAccountId) return false;
+      if (minVal !== null && Number.isFinite(minVal) && Math.abs(t.amountMain) < minVal) return false;
+      if (maxVal !== null && Number.isFinite(maxVal) && Math.abs(t.amountMain) > maxVal) return false;
+      if (q) {
+        const cp = catParts(t);
         const hay = [
           t.date,
           t.note,
           t.memo,
-          catLabel(t),
+          cp.primary,
+          cp.sub,
           accMap.get(t.accountId)?.name ?? "",
           t.toAccountId ? accMap.get(t.toAccountId)?.name ?? "" : "",
           String(t.amount),
           String(t.amountMain),
+          t.currencyIso,
         ]
           .join(" ")
           .toLowerCase();
-        return hay.includes(q);
-      })
-      .sort((a, b) => (a.date > b.date ? -1 : 1))
-      .slice(0, 200);
-  }, [liveTxs, searchQuery, accMap, catMap]);
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
 
-  const renderTxRow = (tx: Transaction) => {
+    res.sort((a, b) => {
+      if (searchSort === "date_desc") return sortTxsNewest(a, b);
+      if (searchSort === "date_asc") return -sortTxsNewest(a, b);
+      if (searchSort === "amt_desc") return b.amountMain - a.amountMain || sortTxsNewest(a, b);
+      return a.amountMain - b.amountMain || sortTxsNewest(a, b);
+    });
+    return res;
+  }, [
+    liveTxs,
+    searchQuery,
+    searchDateBounds,
+    searchType,
+    searchGroup,
+    searchCategoryId,
+    searchAccountId,
+    searchMinAmt,
+    searchMaxAmt,
+    searchSort,
+    accMap,
+    catMap,
+    db.categories,
+    db.settings.groupRules,
+  ]);
+
+  // Quick Dashboard stats for filtered search results (#8)
+  const searchDashboard = useMemo(() => {
+    let inc = 0;
+    let exp = 0;
+    const catTotals = new Map<string, { name: string; total: number; n: number }>();
+    const byMonth = new Map<string, { inc: number; exp: number }>();
+
+    for (const t of filteredSearchTxs) {
+      const m = t.date.slice(0, 7);
+      const bm = byMonth.get(m) ?? { inc: 0, exp: 0 };
+      if (t.type === "income") {
+        inc += t.amountMain;
+        bm.inc += t.amountMain;
+      } else if (t.type === "expense") {
+        exp += t.amountMain;
+        bm.exp += t.amountMain;
+      }
+      byMonth.set(m, bm);
+
+      if (t.type === "expense" || t.type === "income") {
+        const cp = catParts(t);
+        const cur = catTotals.get(cp.primary) ?? { name: cp.primary, total: 0, n: 0 };
+        cur.total += t.amountMain;
+        cur.n++;
+        catTotals.set(cp.primary, cur);
+      }
+    }
+
+    const topCats = [...catTotals.values()]
+      .filter((c) => c.total > 0)
+      .sort((a, b) => b.total - a.total)
+      .slice(0, 6);
+    const topCatsSum = topCats.reduce((s, c) => s + c.total, 0);
+    const months = [...byMonth.entries()].sort((a, b) => a[0].localeCompare(b[0])).slice(-12);
+
+    return {
+      count: filteredSearchTxs.length,
+      inc: Math.round(inc * 100) / 100,
+      exp: Math.round(exp * 100) / 100,
+      net: Math.round((inc - exp) * 100) / 100,
+      avgExp: filteredSearchTxs.filter((t) => t.type === "expense").length
+        ? exp / filteredSearchTxs.filter((t) => t.type === "expense").length
+        : 0,
+      topCats,
+      topCatsSum,
+      months,
+    };
+  }, [filteredSearchTxs]);
+
+  const searchBarOption: EChartsCoreOption | null = useMemo(() => {
+    if (searchDashboard.months.length < 2) return null;
+    const muted = cssVar("--muted") || "#8b949e";
+    const grid = cssVar("--grid") || "rgba(128,128,128,0.15)";
+    return {
+      grid: { left: 6, right: 6, top: 10, bottom: 2, containLabel: true },
+      tooltip: { trigger: "axis", confine: true },
+      xAxis: {
+        type: "category",
+        data: searchDashboard.months.map(([m]) => m.slice(2)),
+        axisLabel: { color: muted, fontSize: 10 },
+        axisTick: { show: false },
+      },
+      yAxis: {
+        type: "value",
+        axisLabel: { color: muted, fontSize: 10, formatter: (v: number) => shortMoney(v) },
+        splitLine: { lineStyle: { color: grid } },
+      },
+      series: [
+        {
+          name: "Income",
+          type: "bar",
+          barMaxWidth: 16,
+          itemStyle: { color: cssVar("--income") || "#20c997", borderRadius: [3, 3, 0, 0] },
+          data: searchDashboard.months.map(([, v]) => Math.round(v.inc * 100) / 100),
+        },
+        {
+          name: "Expense",
+          type: "bar",
+          barMaxWidth: 16,
+          itemStyle: { color: cssVar("--spend") || "#ff6b6b", borderRadius: [3, 3, 0, 0] },
+          data: searchDashboard.months.map(([, v]) => Math.round(v.exp * 100) / 100),
+        },
+      ],
+    };
+  }, [searchDashboard.months]);
+
+  const activeSearchFilterCount = [
+    searchQuery.trim(),
+    searchPeriod !== "ALL" ? "1" : "",
+    searchType !== "all" ? "1" : "",
+    searchGroup !== "all" ? "1" : "",
+    searchCategoryId,
+    searchAccountId,
+    searchMinAmt.trim(),
+    searchMaxAmt.trim(),
+  ].filter(Boolean).length;
+
+  const clearSearchFilters = () => {
+    setSearchQuery("");
+    setSearchPeriod("ALL");
+    setSearchFrom("");
+    setSearchTo("");
+    setSearchType("all");
+    setSearchGroup("all");
+    setSearchCategoryId("");
+    setSearchAccountId("");
+    setSearchMinAmt("");
+    setSearchMaxAmt("");
+    setSearchSort("date_desc");
+  };
+
+  const renderMoneyManagerRow = (tx: Transaction, showDate = false) => {
     const accName = accMap.get(tx.accountId)?.name ?? "?";
     const toAccName = tx.toAccountId ? accMap.get(tx.toAccountId)?.name ?? "?" : "";
+    const { primary, sub } = catParts(tx);
     const isInc = tx.type === "income" || tx.type === "adjust_in";
     const isExp = tx.type === "expense" || tx.type === "adjust_out";
     const isTransfer = tx.type === "transfer";
-    const cls = isInc ? "amt-inc" : isExp ? (tx.amountMain < 0 ? "amt-inc" : "amt-exp") : "amt-xfer";
+    const amtClass = isInc ? "mm-amt-inc" : isExp ? "mm-amt-exp" : "mm-amt-xfer";
+    const timeLabel = fmtTime(tx.timestamp);
 
     return (
-      <button key={tx.id} type="button" className="tx-row" onClick={() => setEditingTx(tx)}>
-        <div className="tx-left">
-          <div className="tx-cat">
-            {isTransfer && <ArrowRightLeft size={13} className="inline-icon" />}
-            {catLabel(tx)}
+      <button key={tx.id} type="button" className="mm-tx-row" onClick={() => setEditingTx(tx)}>
+        <div className="mm-tx-cat-col">
+          <div className="mm-tx-cat-main">
+            {isTransfer && <ArrowRightLeft size={11} className="inline-icon" />}
+            {primary}
           </div>
-          <div className="tx-note">{tx.note || (isTransfer ? `${accName} → ${toAccName}` : "(no note)")}</div>
-          <div className="tx-sub">
-            {isTransfer ? `${accName} → ${toAccName}` : accName}
-            {tx.memo ? ` · ${tx.memo}` : ""}
+          {sub && <div className="mm-tx-cat-sub">{sub}</div>}
+        </div>
+        <div className="mm-tx-mid-col">
+          <div className="mm-tx-note">
+            {tx.note || (isTransfer ? `${accName} → ${toAccName}` : primary)}
+          </div>
+          <div className="mm-tx-meta">
+            <span>{isTransfer ? `${accName} → ${toAccName}` : accName}</span>
+            {showDate && <span> · {tx.date}</span>}
+            {timeLabel && <span> · {timeLabel}</span>}
           </div>
         </div>
-        <div className={`tx-right ${cls}`}>
-          <div className="tx-amt">
-            {isInc ? "+" : isExp ? "−" : ""}
-            {usd(Math.abs(tx.amountMain))}
+        <div className={`mm-tx-amt-col ${amtClass}`}>
+          <div className="mm-tx-amt mono">
+            {usd(tx.amountMain)}
           </div>
           {tx.currencyIso !== db.settings.mainCurrencyIso && (
-            <div className="tx-native">
+            <div className="mm-tx-native mono">
               {tx.amount.toLocaleString("en-US")} {tx.currencyIso}
             </div>
           )}
@@ -171,21 +418,87 @@ export function LedgerScreen({ db }: LedgerScreenProps) {
     );
   };
 
+  const selectedSearchCatLabel = useMemo(() => {
+    if (!searchCategoryId) return "";
+    const c = catMap.get(searchCategoryId);
+    if (!c) return "";
+    const p = c.parentId ? catMap.get(c.parentId) : undefined;
+    return p ? `${p.name} › ${c.name}` : c.name;
+  }, [searchCategoryId, catMap]);
+
   return (
     <div className="page-pad">
-      <div className="ledger-toolbar">
-        <div className="seg-tabs">
-          <button type="button" className={view === "daily" ? "active" : ""} onClick={() => setView("daily")}>
-            Daily
-          </button>
-          <button type="button" className={view === "calendar" ? "active" : ""} onClick={() => setView("calendar")}>
-            Calendar
-          </button>
-          <button type="button" className={view === "search" ? "active" : ""} onClick={() => setView("search")}>
-            <Search size={14} /> Search
-          </button>
+      {/* Realbyte-style Top Month/Year Bar + Quick Icons */}
+      {view !== "search" && (
+        <div className="mm-ledger-top card">
+          <div className="mm-month-nav">
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={() => {
+                setYm(view === "monthly" ? `${Number(activeYear) - 1}-01` : shiftYm(ym, -1));
+                setSelectedDay(null);
+              }}
+              aria-label="Previous"
+            >
+              <ChevronLeft size={20} />
+            </button>
+            <strong>{view === "monthly" ? activeYear : fmtMonth(ym)}</strong>
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={() => {
+                setYm(view === "monthly" ? `${Number(activeYear) + 1}-01` : shiftYm(ym, 1));
+                setSelectedDay(null);
+              }}
+              aria-label="Next"
+            >
+              <ChevronRight size={20} />
+            </button>
+          </div>
+          <div className="row-actions">
+            <button
+              type="button"
+              className={`icon-btn ${groupFilter !== "all" || showGroupBar ? "active" : ""}`}
+              onClick={() => setShowGroupBar((v) => !v)}
+              title="Filter by group"
+            >
+              <SlidersHorizontal size={18} />
+            </button>
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={() => setView("search")}
+              title="Full search & filters"
+            >
+              <Search size={18} />
+            </button>
+          </div>
         </div>
+      )}
 
+      {/* Sub-tabs matching Screenshot 1: Daily | Calendar | Monthly | Search */}
+      <div className="mm-subtabs">
+        {(
+          [
+            ["daily", "Daily"],
+            ["calendar", "Calendar"],
+            ["monthly", "Monthly"],
+            ["search", "Search"],
+          ] as const
+        ).map(([id, label]) => (
+          <button
+            key={id}
+            type="button"
+            className={view === id ? "active" : ""}
+            onClick={() => setView(id)}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {showGroupBar && view !== "search" && (
         <PillSelector
           value={groupFilter}
           onChange={setGroupFilter}
@@ -196,42 +509,27 @@ export function LedgerScreen({ db }: LedgerScreenProps) {
             { value: "dad", label: "Dad" },
           ]}
         />
-      </div>
-
-      {view !== "search" && (
-        <>
-          <div className="month-nav card">
-            <button type="button" className="icon-btn" onClick={() => { setYm(shiftYm(ym, -1)); setSelectedDay(null); }}>
-              <ChevronLeft size={20} />
-            </button>
-            <div className="month-nav-center">
-              <strong>{fmtMonth(ym)}</strong>
-              <span className="muted-sm">{monthTxs.length} entries</span>
-            </div>
-            <button type="button" className="icon-btn" onClick={() => { setYm(shiftYm(ym, 1)); setSelectedDay(null); }}>
-              <ChevronRight size={20} />
-            </button>
-          </div>
-
-          <div className="summary-strip">
-            <div className="strip-cell">
-              <span className="eyebrow">Income</span>
-              <span className="val amt-inc">{usd(monthTotals.inc, 0)}</span>
-            </div>
-            <div className="strip-cell">
-              <span className="eyebrow">Expense</span>
-              <span className="val amt-exp">{usd(monthTotals.exp, 0)}</span>
-            </div>
-            <div className="strip-cell">
-              <span className="eyebrow">Net</span>
-              <span className={`val ${monthTotals.net >= 0 ? "amt-inc" : "amt-exp"}`}>
-                {usd(monthTotals.net, 0)}
-              </span>
-            </div>
-          </div>
-        </>
       )}
 
+      {/* Summary strip for Daily / Calendar */}
+      {(view === "daily" || view === "calendar") && (
+        <div className="summary-strip">
+          <div className="strip-cell">
+            <span className="eyebrow">Income</span>
+            <span className="val mm-amt-inc">{usd(monthTotals.inc)}</span>
+          </div>
+          <div className="strip-cell">
+            <span className="eyebrow">Expenses</span>
+            <span className="val mm-amt-exp">{usd(monthTotals.exp)}</span>
+          </div>
+          <div className="strip-cell">
+            <span className="eyebrow">Total</span>
+            <span className="val">{usd(monthTotals.net)}</span>
+          </div>
+        </div>
+      )}
+
+      {/* Calendar View */}
       {view === "calendar" && (
         <div className="card calendar-card">
           <div className="cal-head">
@@ -260,59 +558,289 @@ export function LedgerScreen({ db }: LedgerScreenProps) {
         </div>
       )}
 
-      {view === "search" ? (
+      {/* Monthly View */}
+      {view === "monthly" && (
         <div className="card">
-          <div className="search-box">
-            <Search size={16} />
-            <input
-              type="search"
-              placeholder="Search notes, categories, accounts, dates, amounts…"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-            />
-          </div>
-          <p className="muted-sm" style={{ margin: "8px 0" }}>
-            Showing {searchResults.length} transaction{searchResults.length === 1 ? "" : "s"}
-          </p>
-          <div className="tx-list">
-            {searchResults.map((tx) => (
-              <div key={tx.id}>
-                <div className="tx-date-tag">{tx.date}</div>
-                {renderTxRow(tx)}
-              </div>
-            ))}
-          </div>
-        </div>
-      ) : groupedByDay.length === 0 ? (
-        <div className="card empty-card">
-          <p>No transactions in {selectedDay ? fmtFullDay(selectedDay) : fmtMonth(ym)}.</p>
-          <p className="muted-sm">
-            Tap <strong>+</strong> to log one, or import a Realbyte Money Manager <code>.mmbak</code> backup in Settings.
-          </p>
-        </div>
-      ) : (
-        <div className="day-groups">
-          {groupedByDay.map((g) => (
-            <div key={g.date} className="card day-card">
-              <div className="day-head">
-                <span className="day-title">{fmtFullDay(g.date)}</span>
-                <span className="day-sums">
-                  {g.inc !== 0 && <span className="amt-inc">+{usd(g.inc)}</span>}
-                  {g.exp !== 0 && <span className="amt-exp">−{usd(g.exp)}</span>}
-                </span>
-              </div>
-              <div className="tx-list">{g.items.map(renderTxRow)}</div>
+          {yearMonths.length === 0 ? (
+            <p className="muted-sm" style={{ textAlign: "center", padding: 16 }}>
+              No transactions in {activeYear}.
+            </p>
+          ) : (
+            <div className="acc-list">
+              {yearMonths.map((m) => (
+                <button
+                  key={m.ym}
+                  type="button"
+                  className="tx-row"
+                  onClick={() => {
+                    setYm(m.ym);
+                    setView("daily");
+                  }}
+                >
+                  <div className="tx-left">
+                    <strong>{fmtMonth(m.ym)}</strong>
+                    <div className="muted-sm">{m.n} entries</div>
+                  </div>
+                  <div className="tx-right">
+                    <div className="mono mm-amt-inc">+{usd(m.inc, 0)}</div>
+                    <div className="mono mm-amt-exp">−{usd(m.exp, 0)}</div>
+                  </div>
+                </button>
+              ))}
             </div>
-          ))}
+          )}
         </div>
       )}
 
-      <button
-        type="button"
-        className="fab"
-        onClick={() => setEditingTx("new")}
-        aria-label="Add transaction"
-      >
+      {/* Full Search & Filter Tool + Quick Filtered Dashboard (#8) */}
+      {view === "search" && (
+        <>
+          <div className="card stack-form">
+            <div className="inline-form">
+              <div className="search-box">
+                <Search size={15} />
+                <input
+                  type="search"
+                  placeholder="Search note, memo, category, account…"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                />
+                {searchQuery && (
+                  <button type="button" className="icon-btn" onClick={() => setSearchQuery("")}>
+                    <X size={14} />
+                  </button>
+                )}
+              </div>
+              <button
+                type="button"
+                className={`btn btn-sm ${searchShowFilters ? "btn-primary" : ""}`}
+                onClick={() => setSearchShowFilters((v) => !v)}
+              >
+                <SlidersHorizontal size={14} /> Filters{activeSearchFilterCount > 0 ? ` (${activeSearchFilterCount})` : ""}
+              </button>
+            </div>
+
+            {searchShowFilters && (
+              <div className="stack-form" style={{ paddingTop: 4 }}>
+                <div className="field-row">
+                  <label>Period</label>
+                  <PillSelector
+                    value={searchPeriod}
+                    onChange={setSearchPeriod}
+                    options={[
+                      { value: "ALL", label: "All time" },
+                      { value: "1M", label: "1M" },
+                      { value: "6M", label: "6M" },
+                      { value: "YTD", label: "YTD" },
+                      { value: "1Y", label: "1Y" },
+                      { value: "CUSTOM", label: "Custom" },
+                    ]}
+                  />
+                </div>
+                {searchPeriod === "CUSTOM" && (
+                  <div className="inline-form">
+                    <input type="date" value={searchFrom} onChange={(e) => setSearchFrom(e.target.value)} />
+                    <span className="muted-sm">to</span>
+                    <input type="date" value={searchTo} onChange={(e) => setSearchTo(e.target.value)} />
+                  </div>
+                )}
+
+                <div className="field-row">
+                  <label>Type</label>
+                  <PillSelector
+                    value={searchType}
+                    onChange={setSearchType}
+                    options={[
+                      { value: "all", label: "All" },
+                      { value: "expense", label: "Expense" },
+                      { value: "income", label: "Income" },
+                      { value: "transfer", label: "Transfer" },
+                    ]}
+                  />
+                </div>
+
+                <div className="field-row">
+                  <label>Group</label>
+                  <PillSelector
+                    value={searchGroup}
+                    onChange={setSearchGroup}
+                    options={[
+                      { value: "all", label: "All" },
+                      { value: "personal", label: "Personal" },
+                      { value: "personal_investing", label: "Investing" },
+                      { value: "dad", label: "Dad" },
+                    ]}
+                  />
+                </div>
+
+                <div className="field-grid-2">
+                  <PickerField
+                    label="Category"
+                    valueLabel={selectedSearchCatLabel}
+                    placeholder="Any category"
+                    onClick={() => setSearchPicker(searchType === "income" ? "catInc" : "catExp")}
+                  />
+                  <PickerField
+                    label="Account"
+                    valueLabel={searchAccountId ? (accMap.get(searchAccountId)?.name ?? "") : ""}
+                    placeholder="Any account"
+                    onClick={() => setSearchPicker("account")}
+                  />
+                </div>
+
+                <div className="field-grid-2">
+                  <div className="field-row">
+                    <label>Min Amount (USD)</label>
+                    <input
+                      type="number"
+                      placeholder="0"
+                      value={searchMinAmt}
+                      onChange={(e) => setSearchMinAmt(e.target.value)}
+                    />
+                  </div>
+                  <div className="field-row">
+                    <label>Max Amount (USD)</label>
+                    <input
+                      type="number"
+                      placeholder="Any"
+                      value={searchMaxAmt}
+                      onChange={(e) => setSearchMaxAmt(e.target.value)}
+                    />
+                  </div>
+                </div>
+
+                <div className="field-row">
+                  <label>Sort By</label>
+                  <PillSelector
+                    value={searchSort}
+                    onChange={setSearchSort}
+                    options={[
+                      { value: "date_desc", label: "Newest" },
+                      { value: "date_asc", label: "Oldest" },
+                      { value: "amt_desc", label: "Largest" },
+                      { value: "amt_asc", label: "Smallest" },
+                    ]}
+                  />
+                </div>
+
+                {activeSearchFilterCount > 0 && (
+                  <button type="button" className="btn btn-sm btn-ghost" onClick={clearSearchFilters}>
+                    Clear all filters
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* Quick Dashboard for Filtered Search Results (#8) */}
+          <div className="card section-card">
+            <div className="section-head">
+              <div>
+                <h3>Filtered Summary</h3>
+                <p className="muted-sm">
+                  {searchDashboard.count} matching transaction{searchDashboard.count === 1 ? "" : "s"}
+                  {searchDashboard.avgExp > 0 ? ` · avg expense ${usd(searchDashboard.avgExp)}` : ""}
+                </p>
+              </div>
+            </div>
+            <div className="kpi-grid">
+              <div className="kpi-tile">
+                <span className="eyebrow">Matches</span>
+                <span className="kpi-val">{searchDashboard.count}</span>
+              </div>
+              <div className="kpi-tile">
+                <span className="eyebrow">Income</span>
+                <span className="kpi-val mm-amt-inc">{usd(searchDashboard.inc, 0)}</span>
+              </div>
+              <div className="kpi-tile">
+                <span className="eyebrow">Expenses</span>
+                <span className="kpi-val mm-amt-exp">{usd(searchDashboard.exp, 0)}</span>
+              </div>
+              <div className="kpi-tile">
+                <span className="eyebrow">Net</span>
+                <span className="kpi-val">{usd(searchDashboard.net, 0)}</span>
+              </div>
+            </div>
+
+            {searchBarOption && (
+              <div style={{ marginTop: 10 }}>
+                <EChart option={searchBarOption} height={150} />
+              </div>
+            )}
+
+            {searchDashboard.topCats.length > 0 && (
+              <div className="mm-pct-list" style={{ marginTop: 10 }}>
+                {searchDashboard.topCats.map((c, idx) => {
+                  const p = Math.round(pct(c.total, searchDashboard.topCatsSum));
+                  return (
+                    <div key={c.name} className="mm-pct-row">
+                      <span
+                        className="mm-pct-badge"
+                        style={{ background: BADGE_COLORS[idx % BADGE_COLORS.length] }}
+                      >
+                        {p}%
+                      </span>
+                      <span className="mm-pct-name">{c.name}</span>
+                      <span className="muted-sm">{c.n}</span>
+                      <span className="mm-pct-amt mono">{usd(c.total)}</span>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {/* Matching Transactions List */}
+          <div className="card day-card">
+            <div className="day-head">
+              <span>Results (showing up to 250)</span>
+              <span className="muted-sm">{filteredSearchTxs.length} total</span>
+            </div>
+            <div className="tx-list">
+              {filteredSearchTxs.length === 0 ? (
+                <p className="muted-sm" style={{ padding: 18, textAlign: "center" }}>
+                  No transactions match the current filters.
+                </p>
+              ) : (
+                filteredSearchTxs.slice(0, 250).map((tx) => renderMoneyManagerRow(tx, true))
+              )}
+            </div>
+          </div>
+        </>
+      )}
+
+      {/* Daily / Calendar Day Groups */}
+      {(view === "daily" || view === "calendar") &&
+        (groupedByDay.length === 0 ? (
+          <div className="card empty-card">
+            <p>No transactions in {selectedDay ? fmtFullDay(selectedDay) : fmtMonth(ym)}.</p>
+            <p className="muted-sm">Tap <strong>+</strong> to log one.</p>
+          </div>
+        ) : (
+          <div className="day-groups">
+            {groupedByDay.map((g) => {
+              const b = dayBadgeParts(g.date);
+              return (
+                <div key={g.date} className="card day-card">
+                  <div className="mm-day-head">
+                    <div className="mm-day-left">
+                      <span className="mm-day-num">{b.day}</span>
+                      <span className={`mm-dow-pill ${b.isSun ? "sun" : b.isSat ? "sat" : ""}`}>{b.dow}</span>
+                      <span className="mm-day-my">{b.my}</span>
+                    </div>
+                    <div className="day-sums">
+                      {g.inc !== 0 && <span className="mm-amt-inc">{usd(g.inc)}</span>}
+                      {g.exp !== 0 && <span className="mm-amt-exp">{usd(g.exp)}</span>}
+                    </div>
+                  </div>
+                  <div className="tx-list">{g.items.map((tx) => renderMoneyManagerRow(tx, false))}</div>
+                </div>
+              );
+            })}
+          </div>
+        ))}
+
+      <button type="button" className="fab" onClick={() => setEditingTx("new")} aria-label="Add transaction">
         <Plus size={24} />
       </button>
 
@@ -322,6 +850,29 @@ export function LedgerScreen({ db }: LedgerScreenProps) {
           initial={editingTx === "new" ? null : editingTx}
           defaultDate={selectedDay ?? (ym === todayIso().slice(0, 7) ? todayIso() : `${ym}-01`)}
           onClose={() => setEditingTx(null)}
+        />
+      )}
+
+      {(searchPicker === "catExp" || searchPicker === "catInc") && (
+        <CategoryPickerSheet
+          db={db}
+          kind={searchPicker === "catInc" ? "income" : "expense"}
+          value={searchCategoryId}
+          allowClear={{ label: "Any category" }}
+          onSelect={setSearchCategoryId}
+          onClose={() => setSearchPicker(null)}
+        />
+      )}
+
+      {searchPicker === "account" && (
+        <AccountPickerSheet
+          db={db}
+          title="Filter by Account"
+          value={searchAccountId}
+          includeHidden
+          allowClear={{ label: "Any account" }}
+          onSelect={setSearchAccountId}
+          onClose={() => setSearchPicker(null)}
         />
       )}
     </div>

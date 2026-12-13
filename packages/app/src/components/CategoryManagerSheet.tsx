@@ -3,6 +3,7 @@ import { ArrowDown, ArrowUp, Check, Edit2, FolderPlus, Plus, Trash2, X } from "l
 import type { Category, CategoryKind, FinDb } from "@finalyzer/core";
 import { deleteCategory, reorderCategories, upsertCategory } from "../data/db";
 import { PickerSheet } from "./PickerSheet";
+import { useBackHandler } from "../utils/backStack";
 
 interface CategoryManagerPanelProps {
   db: FinDb;
@@ -17,6 +18,9 @@ export function CategoryManagerPanel({
   onClose,
   asModal = false,
 }: CategoryManagerPanelProps) {
+  useBackHandler(() => {
+    onClose?.();
+  }, Boolean(asModal && onClose));
   const [kind, setKind] = useState<CategoryKind>(initialKind);
   const [newParentName, setNewParentName] = useState("");
   const [addingSubFor, setAddingSubFor] = useState<string | null>(null);

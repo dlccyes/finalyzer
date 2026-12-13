@@ -31,6 +31,7 @@ import { AccountPickerSheet, ASSET_GROUP_TYPES, groupTypeIcon } from "../compone
 import { AccountGroupManagerSheet } from "../components/AccountGroupManagerSheet";
 import { CategoryManagerPanel } from "../components/CategoryManagerSheet";
 import { TransactionSheet } from "../components/TransactionSheet";
+import { useBackHandler } from "../utils/backStack";
 
 interface AccountsScreenProps {
   db: FinDb;
@@ -103,6 +104,13 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
   const [batchOpen, setBatchOpen] = useState(false);
   const [batchDate, setBatchDate] = useState(() => todayIso());
   const [batchValues, setBatchValues] = useState<Record<string, { qty: string; debt: string }>>({});
+
+  useBackHandler(() => setInspectAccountId(null), Boolean(inspectAccountId));
+  useBackHandler(() => setEditingAccount(null), Boolean(editingAccount));
+  useBackHandler(() => setAdjustTarget(null), Boolean(adjustTarget));
+  useBackHandler(() => setManagePortfoliosOpen(false), managePortfoliosOpen);
+  useBackHandler(() => setEditingAsset(null), Boolean(editingAsset));
+  useBackHandler(() => setBatchOpen(false), batchOpen);
 
   const balances = useMemo(() => computeBalances(db, showHidden), [db, showHidden]);
   const liveGroups = useMemo(
@@ -369,7 +377,7 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
             </label>
             <div className="row-actions">
               <button type="button" className="btn btn-sm" onClick={() => setManageGroupsOpen(true)}>
-                <Layers size={14} /> Account Types
+                <Layers size={14} /> Manage
               </button>
               <button type="button" className="btn btn-sm btn-primary" onClick={() => openAccountEditor("new")}>
                 <Plus size={15} /> Add Account

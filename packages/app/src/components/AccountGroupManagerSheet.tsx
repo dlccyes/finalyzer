@@ -1,51 +1,131 @@
 import { useMemo, useState } from "react";
-import { ArrowDown, ArrowUp, Edit2, Plus, Trash2, X } from "lucide-react";
-import type { AssetGroup, AssetGroupType, FinDb } from "@finalyzer/core";
-import { deleteAssetGroup, reorderAssetGroups, upsertAssetGroup } from "../data/db";
-import { ASSET_GROUP_TYPES, groupTypeIcon } from "./AccountPickerSheet";
-import { PickerSheet } from "./PickerSheet";
+import { ArrowDown, ArrowUp, Edit2, Eye, EyeOff, Plus, Trash2, X } from "lucide-react";
+import type { Account, AssetGroup, AssetGroupType, FinDb } from "@finalyzer/core";
+import {
+  deleteAccount,
+  deleteAssetGroup,
+  reorderAccounts,
+  reorderAssetGroups,
+  upsertAccount,
+  upsertAssetGroup,
+} from "../data/db";
+import { AccountPickerSheet, ASSET_GROUP_TYPES, groupTypeIcon } from "./AccountPickerSheet";
+import { PickerField, PickerSheet, PillSelector } from "./PickerSheet";
+import { useBackHandler } from "../utils/backStack";
 
 interface AccountGroupManagerSheetProps {
   db: FinDb;
+  initialTab?: "accounts" | "groups";
   onClose: () => void;
 }
 
-export function AccountGroupManagerSheet({ db, onClose }: AccountGroupManagerSheetProps) {
+export function AccountGroupManagerSheet({
+  db,
+  initialTab = "accounts",
+  onClose,
+}: AccountGroupManagerSheetProps) {
+  useBackHandler(onClose);
+
+  const [tab, setTab] = useState<"accounts" | "groups">(initialTab);
+
   const groups = useMemo(
     () => db.assetGroups.filter((g) => !g.deletedAt).sort((a, b) => a.order - b.order),
     [db.assetGroups],
   );
-  const liveAccounts = useMemo(
-    () => db.accounts.filter((a) => !a.deletedAt && a.status !== "deleted"),
+  const currencies = useMemo(
+    () => db.currencies.filter((c) => !c.deletedAt).sort((a, b) => a.order - b.order),
+    [db.currencies],
+  );
+  const accounts = useMemo(
+    () => db.accounts.filter((a) => !a.deletedAt && a.status !== "deleted").sort((a, b) => a.order - b.order),
     [db.accounts],
   );
 
-  const [editing, setEditing] = useState<AssetGroup | "new" | null>(null);
-  const [name, setName] = useState("");
-  const [type, setType] = useState<AssetGroupType>("bank");
+  // Account editor state
+  const [editingAcc, setEditingAcc] = useState<Account | "new" | null>(null);
+  const [accName, setAccName] = useState("");
+  const [accGroupId, setAccGroupId] = useState("");
+  const [accCurId, setAccCurId] = useState("");
+  const [accStatus, setAccStatus] = useState<"active" | "hidden">("active");
+  const [accLinkedId, setAccLinkedId] = useState("");
+  const [accOpening, setAccOpening] = useState("0");
+  const [accMemo, setAccMemo] = useState("");
+  const [accSubPicker, setAccSubPicker] = useState<"group" | "currency" | "linked" | null>(null);
+
+  // Group editor state (simplified: Name + Icon/Category + Debit roll-up toggle — no confusing 2-layer jargon)
+  const [editingGrp, setEditingGrp] = useState<AssetGroup | "new" | null>(null);
+  const [grpName, setGrpName] = useState("");
+  const [grpType, setGrpType] = useState<AssetGroupType>("bank");
   const [deletingGroup, setDeletingGroup] = useState<AssetGroup | null>(null);
 
-  const openEditor = (g: AssetGroup | "new") => {
-    if (g === "new") {
-      setEditing("new");
-      setName("");
-      setType("bank");
+  const openAccountEditor = (a: Account | "new", defaultGroupId?: string) => {
+    if (a === "new") {
+      setEditingAcc("new");
+      setAccName("");
+      setAccGroupId(defaultGroupId ?? groups[0]?.id ?? "");
+      setAccCurId(currencies[0]?.id ?? "");
+      setAccStatus("active");
+      setAccLinkedId("");
+      setAccOpening("0");
+      setAccMemo("");
     } else {
-      setEditing(g);
-      setName(g.name);
-      setType(g.type);
+      setEditingAcc(a);
+      setAccName(a.name);
+      setAccGroupId(a.groupId);
+      setAccCurId(a.currencyId);
+      setAccStatus(a.status === "hidden" ? "hidden" : "active");
+      setAccLinkedId(a.linkedAccountId ?? "");
+      setAccOpening(String(a.openingBalance || 0));
+      setAccMemo(a.memo ?? "");
     }
   };
 
-  const handleSave = async () => {
-    if (!name.trim()) return;
-    await upsertAssetGroup({
-      id: editing === "new" ? undefined : editing?.id,
-      name: name.trim(),
-      type,
-      order: editing === "new" ? groups.length : (editing?.order ?? 0),
+  const saveAccount = async () => {
+    if (!accName.trim() || !accGroupId || !accCurId) return;
+    await upsertAccount({
+      id: editingAcc === "new" ? undefined : editingAcc?.id,
+      name: accName.trim(),
+      groupId: accGroupId,
+      currencyId: accCurId,
+      status: accStatus,
+      linkedAccountId: accLinkedId || null,
+      openingBalance: Number(accOpening) || 0,
+      memo: accMemo.trim(),
+      order: editingAcc === "new" ? accounts.length : (editingAcc?.order ?? 0),
     });
-    setEditing(null);
+    setEditingAcc(null);
+  };
+
+  const moveAccountInGroup = async (groupId: string, idx: number, dir: -1 | 1) => {
+    const list = accounts.filter((a) => a.groupId === groupId);
+    const target = idx + dir;
+    if (target < 0 || target >= list.length) return;
+    const ids = list.map((a) => a.id);
+    [ids[idx], ids[target]] = [ids[target], ids[idx]];
+    await reorderAccounts(ids);
+  };
+
+  const openGroupEditor = (g: AssetGroup | "new") => {
+    if (g === "new") {
+      setEditingGrp("new");
+      setGrpName("");
+      setGrpType("bank");
+    } else {
+      setEditingGrp(g);
+      setGrpName(g.name);
+      setGrpType(g.type);
+    }
+  };
+
+  const saveGroup = async () => {
+    if (!grpName.trim()) return;
+    await upsertAssetGroup({
+      id: editingGrp === "new" ? undefined : editingGrp?.id,
+      name: grpName.trim(),
+      type: grpType,
+      order: editingGrp === "new" ? groups.length : (editingGrp?.order ?? 0),
+    });
+    setEditingGrp(null);
   };
 
   const moveGroup = async (idx: number, dir: -1 | 1) => {
@@ -56,20 +136,22 @@ export function AccountGroupManagerSheet({ db, onClose }: AccountGroupManagerShe
     await reorderAssetGroups(ids);
   };
 
-  const handleDeleteClick = async (g: AssetGroup) => {
-    const count = liveAccounts.filter((a) => a.groupId === g.id).length;
+  const handleDeleteGroup = async (g: AssetGroup) => {
+    const count = accounts.filter((a) => a.groupId === g.id).length;
     if (count === 0) {
-      if (confirm(`Delete account type "${g.name}"?`)) {
-        await deleteAssetGroup(g.id);
-      }
+      if (confirm(`Delete group "${g.name}"?`)) await deleteAssetGroup(g.id);
       return;
     }
     if (groups.length <= 1) {
-      alert("Create another account type before deleting the last one.");
+      alert("Create another account group before deleting the last one.");
       return;
     }
     setDeletingGroup(g);
   };
+
+  const selectedGrp = groups.find((g) => g.id === accGroupId);
+  const selectedCur = currencies.find((c) => c.id === accCurId);
+  const selectedLinked = accounts.find((a) => a.id === accLinkedId);
 
   return (
     <div
@@ -78,15 +160,19 @@ export function AccountGroupManagerSheet({ db, onClose }: AccountGroupManagerShe
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="modal-sheet tall" role="dialog" aria-modal="true" aria-label="Manage Account Types">
+      <div className="modal-sheet tall wide" role="dialog" aria-modal="true" aria-label="Manage Accounts">
         <div className="sheet-handle-wrap">
           <span className="sheet-handle" />
         </div>
         <div className="modal-header">
-          <h3>Account Types (Groups)</h3>
+          <h3>Manage Accounts</h3>
           <div className="modal-header-actions">
-            <button type="button" className="btn btn-sm btn-primary" onClick={() => openEditor("new")}>
-              <Plus size={14} /> Add Type
+            <button
+              type="button"
+              className="btn btn-sm btn-primary"
+              onClick={() => (tab === "accounts" ? openAccountEditor("new") : openGroupEditor("new"))}
+            >
+              <Plus size={14} /> {tab === "accounts" ? "Add Account" : "Add Group"}
             </button>
             <button type="button" className="icon-btn" onClick={onClose} aria-label="Close">
               <X size={20} />
@@ -94,105 +180,324 @@ export function AccountGroupManagerSheet({ db, onClose }: AccountGroupManagerShe
           </div>
         </div>
 
-        <div className="modal-body">
-          {editing && (
-            <div className="inline-editor-card">
-              <div className="group-head">
-                <strong>{editing === "new" ? "New Account Type" : `Edit "${editing.name}"`}</strong>
-                <button type="button" className="icon-btn" onClick={() => setEditing(null)}>
-                  <X size={16} />
-                </button>
-              </div>
-              <div className="field-row">
-                <label>Group Name</label>
-                <input
-                  type="text"
-                  autoFocus
-                  placeholder="e.g. Savings, Credit Cards, Brokerage"
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                />
-              </div>
-              <div className="field-row" style={{ marginTop: 8 }}>
-                <label>Behavior Type</label>
-                <div className="picker-tile-grid">
-                  {ASSET_GROUP_TYPES.map((t) => (
-                    <button
-                      key={t.value}
-                      type="button"
-                      className={`picker-tile ${type === t.value ? "selected" : ""}`}
-                      onClick={() => setType(t.value)}
-                    >
-                      <span className="picker-tile-icon">{groupTypeIcon(t.value)}</span>
-                      <span className="picker-tile-label">{t.label}</span>
-                      <span className="picker-tile-sub">{t.desc}</span>
-                    </button>
-                  ))}
-                </div>
-              </div>
-              <div className="btn-row" style={{ justifyContent: "flex-end", marginTop: 10 }}>
-                <button type="button" className="btn btn-sm btn-ghost" onClick={() => setEditing(null)}>
-                  Cancel
-                </button>
-                <button type="button" className="btn btn-sm btn-primary" onClick={() => void handleSave()}>
-                  Save Type
-                </button>
-              </div>
-            </div>
-          )}
+        <div style={{ padding: "10px 14px 0" }}>
+          <div className="seg-tabs full-width-2">
+            <button type="button" className={tab === "accounts" ? "active" : ""} onClick={() => setTab("accounts")}>
+              Accounts ({accounts.length})
+            </button>
+            <button type="button" className={tab === "groups" ? "active" : ""} onClick={() => setTab("groups")}>
+              Account Groups ({groups.length})
+            </button>
+          </div>
+        </div>
 
-          <div className="cat-mgr-list">
-            {groups.map((g, idx) => {
-              const accCount = liveAccounts.filter((a) => a.groupId === g.id).length;
-              const typeMeta = ASSET_GROUP_TYPES.find((t) => t.value === g.type);
-              return (
-                <div key={g.id} className="cat-mgr-card">
-                  <div className="cat-mgr-row">
-                    <div className="picker-row-icon">{groupTypeIcon(g.type)}</div>
-                    <div className="cat-mgr-title" style={{ flex: 1 }}>
-                      <strong>{g.name}</strong>
-                      <span className="muted-sm">
-                        {typeMeta?.label ?? g.type} · {accCount} account{accCount === 1 ? "" : "s"}
-                      </span>
+        <div className="modal-body">
+          {tab === "accounts" ? (
+            <>
+              {editingAcc && (
+                <div className="inline-editor-card">
+                  <div className="group-head">
+                    <strong>{editingAcc === "new" ? "New Account" : `Edit "${editingAcc.name}"`}</strong>
+                    <button type="button" className="icon-btn" onClick={() => setEditingAcc(null)}>
+                      <X size={16} />
+                    </button>
+                  </div>
+                  <div className="stack-form">
+                    <div className="field-row">
+                      <label>Name</label>
+                      <input
+                        type="text"
+                        autoFocus
+                        placeholder="e.g. Chase Sapphire, BofA Checking"
+                        value={accName}
+                        onChange={(e) => setAccName(e.target.value)}
+                      />
                     </div>
-                    <div className="mgr-actions">
-                      <button
-                        type="button"
-                        className="icon-btn"
-                        disabled={idx === 0}
-                        onClick={() => void moveGroup(idx, -1)}
-                        title="Move up"
-                      >
-                        <ArrowUp size={15} />
+                    <PickerField
+                      label="Account Group"
+                      valueLabel={selectedGrp?.name ?? ""}
+                      icon={groupTypeIcon(selectedGrp?.type)}
+                      onClick={() => setAccSubPicker("group")}
+                    />
+                    <PickerField
+                      label="Currency"
+                      valueLabel={selectedCur ? `${selectedCur.iso} (${selectedCur.symbol})` : ""}
+                      onClick={() => setAccSubPicker("currency")}
+                    />
+                    <div className="field-grid-2">
+                      <div className="field-row">
+                        <label>Opening Balance</label>
+                        <input type="number" step="0.01" value={accOpening} onChange={(e) => setAccOpening(e.target.value)} />
+                      </div>
+                      <div className="field-row">
+                        <label>Visibility</label>
+                        <PillSelector
+                          value={accStatus}
+                          onChange={setAccStatus}
+                          options={[
+                            { value: "active", label: "Visible" },
+                            { value: "hidden", label: "Hidden" },
+                          ]}
+                        />
+                      </div>
+                    </div>
+                    <PickerField
+                      label="Linked Bank Account (optional, for debit/credit cards)"
+                      valueLabel={selectedLinked?.name ?? ""}
+                      placeholder="None"
+                      onClick={() => setAccSubPicker("linked")}
+                    />
+                    <div className="field-row">
+                      <label>Memo</label>
+                      <input type="text" value={accMemo} onChange={(e) => setAccMemo(e.target.value)} />
+                    </div>
+                    <div className="btn-row" style={{ justifyContent: "flex-end" }}>
+                      <button type="button" className="btn btn-sm btn-ghost" onClick={() => setEditingAcc(null)}>
+                        Cancel
                       </button>
-                      <button
-                        type="button"
-                        className="icon-btn"
-                        disabled={idx === groups.length - 1}
-                        onClick={() => void moveGroup(idx, 1)}
-                        title="Move down"
-                      >
-                        <ArrowDown size={15} />
-                      </button>
-                      <button type="button" className="icon-btn" onClick={() => openEditor(g)} title="Edit">
-                        <Edit2 size={15} />
-                      </button>
-                      <button
-                        type="button"
-                        className="icon-btn danger"
-                        onClick={() => void handleDeleteClick(g)}
-                        title="Delete"
-                      >
-                        <Trash2 size={15} />
+                      <button type="button" className="btn btn-sm btn-primary" onClick={() => void saveAccount()}>
+                        Save Account
                       </button>
                     </div>
                   </div>
                 </div>
-              );
-            })}
-          </div>
+              )}
+
+              <div className="cat-mgr-list">
+                {groups.map((g) => {
+                  const list = accounts.filter((a) => a.groupId === g.id);
+                  return (
+                    <div key={g.id} className="cat-mgr-card">
+                      <div className="cat-mgr-row">
+                        <div className="group-head-left">
+                          <span className="group-icon">{groupTypeIcon(g.type)}</span>
+                          <strong>{g.name}</strong>
+                          <span className="muted-sm">({list.length})</span>
+                        </div>
+                        <button
+                          type="button"
+                          className="btn-link"
+                          onClick={() => openAccountEditor("new", g.id)}
+                        >
+                          <Plus size={13} /> Add
+                        </button>
+                      </div>
+                      {list.length > 0 && (
+                        <div className="cat-mgr-subs">
+                          {list.map((a, idx) => {
+                            const cur = currencies.find((c) => c.id === a.currencyId);
+                            return (
+                              <div key={a.id} className="cat-mgr-sub-row">
+                                <div className="cat-mgr-title" style={{ flex: 1 }}>
+                                  <span className="sub-name">
+                                    {a.name}
+                                    {a.status === "hidden" && <span className="badge">Hidden</span>}
+                                  </span>
+                                  <span className="muted-sm">{cur?.iso ?? "USD"}</span>
+                                </div>
+                                <div className="mgr-actions">
+                                  <button
+                                    type="button"
+                                    className="icon-btn"
+                                    disabled={idx === 0}
+                                    onClick={() => void moveAccountInGroup(g.id, idx, -1)}
+                                    title="Move up"
+                                  >
+                                    <ArrowUp size={13} />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="icon-btn"
+                                    disabled={idx === list.length - 1}
+                                    onClick={() => void moveAccountInGroup(g.id, idx, 1)}
+                                    title="Move down"
+                                  >
+                                    <ArrowDown size={13} />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="icon-btn"
+                                    title={a.status === "hidden" ? "Unhide" : "Hide"}
+                                    onClick={() =>
+                                      void upsertAccount({
+                                        ...a,
+                                        status: a.status === "hidden" ? "active" : "hidden",
+                                      })
+                                    }
+                                  >
+                                    {a.status === "hidden" ? <EyeOff size={14} /> : <Eye size={14} />}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="icon-btn"
+                                    title="Edit"
+                                    onClick={() => openAccountEditor(a)}
+                                  >
+                                    <Edit2 size={14} />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="icon-btn danger"
+                                    title="Delete"
+                                    onClick={() => {
+                                      if (confirm(`Delete account "${a.name}"?`)) void deleteAccount(a.id);
+                                    }}
+                                  >
+                                    <Trash2 size={14} />
+                                  </button>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </>
+          ) : (
+            <>
+              {editingGrp && (
+                <div className="inline-editor-card">
+                  <div className="group-head">
+                    <strong>{editingGrp === "new" ? "New Account Group" : `Edit "${editingGrp.name}"`}</strong>
+                    <button type="button" className="icon-btn" onClick={() => setEditingGrp(null)}>
+                      <X size={16} />
+                    </button>
+                  </div>
+                  <div className="field-row">
+                    <label>Group Name</label>
+                    <input
+                      type="text"
+                      autoFocus
+                      placeholder="e.g. Credit Cards, Checking Accounts, Savings"
+                      value={grpName}
+                      onChange={(e) => setGrpName(e.target.value)}
+                    />
+                  </div>
+                  <div className="field-row" style={{ marginTop: 8 }}>
+                    <label>Icon / Kind</label>
+                    <PillSelector
+                      value={grpType}
+                      onChange={setGrpType}
+                      options={ASSET_GROUP_TYPES.map((t) => ({
+                        value: t.value,
+                        label: t.label,
+                        icon: groupTypeIcon(t.value),
+                      }))}
+                    />
+                    <span className="muted-sm">
+                      Note: only <strong>Debit Card</strong> groups roll card spending into their linked checking account; all other kinds just pick the icon.
+                    </span>
+                  </div>
+                  <div className="btn-row" style={{ justifyContent: "flex-end", marginTop: 10 }}>
+                    <button type="button" className="btn btn-sm btn-ghost" onClick={() => setEditingGrp(null)}>
+                      Cancel
+                    </button>
+                    <button type="button" className="btn btn-sm btn-primary" onClick={() => void saveGroup()}>
+                      Save Group
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              <div className="cat-mgr-list">
+                {groups.map((g, idx) => {
+                  const accCount = accounts.filter((a) => a.groupId === g.id).length;
+                  const typeMeta = ASSET_GROUP_TYPES.find((t) => t.value === g.type);
+                  return (
+                    <div key={g.id} className="cat-mgr-card">
+                      <div className="cat-mgr-row">
+                        <div className="picker-row-icon">{groupTypeIcon(g.type)}</div>
+                        <div className="cat-mgr-title" style={{ flex: 1 }}>
+                          <strong>{g.name}</strong>
+                          <span className="muted-sm">
+                            {typeMeta?.label ?? g.type} · {accCount} account{accCount === 1 ? "" : "s"}
+                            {g.type === "debit" ? " · rolls into linked bank" : ""}
+                          </span>
+                        </div>
+                        <div className="mgr-actions">
+                          <button
+                            type="button"
+                            className="icon-btn"
+                            disabled={idx === 0}
+                            onClick={() => void moveGroup(idx, -1)}
+                            title="Move up"
+                          >
+                            <ArrowUp size={15} />
+                          </button>
+                          <button
+                            type="button"
+                            className="icon-btn"
+                            disabled={idx === groups.length - 1}
+                            onClick={() => void moveGroup(idx, 1)}
+                            title="Move down"
+                          >
+                            <ArrowDown size={15} />
+                          </button>
+                          <button type="button" className="icon-btn" onClick={() => openGroupEditor(g)} title="Edit">
+                            <Edit2 size={15} />
+                          </button>
+                          <button
+                            type="button"
+                            className="icon-btn danger"
+                            onClick={() => void handleDeleteGroup(g)}
+                            title="Delete"
+                          >
+                            <Trash2 size={15} />
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </>
+          )}
         </div>
       </div>
+
+      {accSubPicker === "group" && (
+        <PickerSheet
+          title="Account Group"
+          value={accGroupId}
+          options={groups.map((g) => ({
+            value: g.id,
+            label: g.name,
+            icon: groupTypeIcon(g.type),
+          }))}
+          onSelect={setAccGroupId}
+          onClose={() => setAccSubPicker(null)}
+        />
+      )}
+
+      {accSubPicker === "currency" && (
+        <PickerSheet
+          title="Currency"
+          value={accCurId}
+          options={currencies.map((c) => ({
+            value: c.id,
+            label: `${c.iso} (${c.symbol})`,
+            subtitle: c.name,
+            rightText: c.isMain ? "Main" : `×${c.rateToMain}`,
+          }))}
+          onSelect={setAccCurId}
+          onClose={() => setAccSubPicker(null)}
+        />
+      )}
+
+      {accSubPicker === "linked" && (
+        <AccountPickerSheet
+          db={db}
+          title="Linked Bank Account"
+          value={accLinkedId}
+          excludeId={editingAcc === "new" ? undefined : editingAcc?.id}
+          allowClear={{ label: "None" }}
+          onSelect={setAccLinkedId}
+          onClose={() => setAccSubPicker(null)}
+        />
+      )}
 
       {deletingGroup && (
         <PickerSheet
@@ -203,7 +508,6 @@ export function AccountGroupManagerSheet({ db, onClose }: AccountGroupManagerShe
             .map((g) => ({
               value: g.id,
               label: g.name,
-              subtitle: ASSET_GROUP_TYPES.find((t) => t.value === g.type)?.label,
               icon: groupTypeIcon(g.type),
             }))}
           onSelect={async (targetGroupId) => {

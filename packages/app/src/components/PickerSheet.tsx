@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from "react";
 import { Check, ChevronRight, Search, X } from "lucide-react";
+import { useBackHandler } from "../utils/backStack";
 
 export interface PickerOption {
   value: string;
@@ -34,6 +35,7 @@ export function PickerSheet({
   headerAction,
   allowClear,
 }: PickerSheetProps) {
+  useBackHandler(onClose);
   const [query, setQuery] = useState("");
   const showSearch = searchable ?? options.length > 8;
 

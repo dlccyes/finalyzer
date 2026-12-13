@@ -36,14 +36,21 @@ function queryRows(db: SqlDatabaseLike, sql: string): Record<string, unknown>[] 
   }
 }
 
-function mapAssetGroupType(mmType: unknown): AssetGroupType {
+function mapAssetGroupType(mmType: unknown, name: string): AssetGroupType {
   const n = Number(mmType);
-  if (n === 1) return "cash";
-  if (n === 2) return "bank";
+  if (n === 11) return "cash";
+  if (n === 2) return "credit";
   if (n === 3) return "debit";
-  if (n === 4 || n === 5) return "credit";
-  if (n === 6 || n === 7) return "investment";
-  if (n === 8 || n === 9) return "loan";
+  if (n === 1 || n === 4) return "bank";
+  if (n === 8) return "investment";
+  if (n === 5 || n === 9) return "loan";
+  const lower = name.toLowerCase();
+  if (lower.includes("cash") || lower.includes("現金")) return "cash";
+  if (lower.includes("debit")) return "debit";
+  if (lower.includes("credit") || lower.includes("card")) return "credit";
+  if (lower.includes("checking") || lower.includes("saving") || lower.includes("bank")) return "bank";
+  if (lower.includes("invest") || lower.includes("broker") || lower.includes("投資")) return "investment";
+  if (lower.includes("loan") || lower.includes("貸款")) return "loan";
   return "other";
 }
 
@@ -125,10 +132,11 @@ export function parseMmbakDatabase(sqlDb: SqlDatabaseLike, now = Date.now()): Mm
   );
   const assetGroups: AssetGroup[] = rawGroups.map((r, idx) => {
     const isDel = Number(r.IS_DEL ?? 0) !== 0;
+    const name = String(r.ACC_GROUP_NAME ?? "Other");
     return {
       id: String(r.uid ?? `grp_${idx}`),
-      name: String(r.ACC_GROUP_NAME ?? "Other"),
-      type: mapAssetGroupType(r.TYPE),
+      name,
+      type: mapAssetGroupType(r.TYPE, name),
       order: Number(r.ORDERSEQ ?? idx),
       updatedAt: now,
       deletedAt: isDel ? now : null,

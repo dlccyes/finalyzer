@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { X, Search } from "lucide-react";
 import type { LedgerRow } from "@finalyzer/core";
 import { usd } from "../utils/format";
+import { useBackHandler } from "../utils/backStack";
 
 interface TxPopupModalProps {
   title: string;
@@ -14,6 +15,7 @@ interface TxPopupModalProps {
 type SortKey = "date" | "cat" | "note" | "account" | "amount";
 
 export function TxPopupModal({ title, subtitle, rows, onClose, onEditTx }: TxPopupModalProps) {
+  useBackHandler(onClose);
   const [query, setQuery] = useState("");
   const [sortKey, setSortKey] = useState<SortKey>("date");
   const [sortDir, setSortDir] = useState<1 | -1>(-1);
@@ -35,11 +37,13 @@ export function TxPopupModal({ title, subtitle, rows, onClose, onEditTx }: TxPop
     return [...filtered].sort((a, b) => {
       let c = 0;
       if (sortKey === "amount") c = a.amount - b.amount;
-      else if (sortKey === "date") c = a.date.localeCompare(b.date);
-      else if (sortKey === "cat") c = catOf(a).localeCompare(catOf(b));
+      else if (sortKey === "date") {
+        c = a.date.localeCompare(b.date);
+        if (c === 0) c = (a.timestamp ?? 0) - (b.timestamp ?? 0);
+      } else if (sortKey === "cat") c = catOf(a).localeCompare(catOf(b));
       else if (sortKey === "note") c = a.note.localeCompare(b.note);
       else c = a.account.localeCompare(b.account);
-      return c * sortDir || b.date.localeCompare(a.date);
+      return c * sortDir || b.date.localeCompare(a.date) || (b.timestamp ?? 0) - (a.timestamp ?? 0);
     });
   }, [rows, query, sortKey, sortDir]);
 

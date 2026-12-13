@@ -1,4 +1,4 @@
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
   BookOpen,
   Wallet,
@@ -15,6 +15,7 @@ import {
   pullFromGitHub,
   subscribeGitHubSync,
 } from "./data/github";
+import { pushBackHandler } from "./utils/backStack";
 import { PullToRefresh } from "./components/PullToRefresh";
 import { LedgerScreen } from "./screens/LedgerScreen";
 import { AccountsScreen } from "./screens/AccountsScreen";
@@ -28,7 +29,7 @@ type TabId = "ledger" | "accounts" | "accounting" | "networth" | "fire" | "setti
 const TAB_TITLES: Record<TabId, string> = {
   ledger: "Ledger",
   accounts: "Accounts & Snapshots",
-  accounting: "Accounting",
+  accounting: "Stats & Report",
   networth: "Net Worth",
   fire: "FIRE Simulator",
   settings: "Settings",
@@ -40,11 +41,31 @@ export function AppRoot() {
   const [tab, setTab] = useState<TabId>("ledger");
   const [toast, setToast] = useState<string | null>(null);
 
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const tabHistoryRef = useRef<TabId[]>(["ledger"]);
+  const lastBackExitAttempt = useRef<number>(0);
+
   const showToast = (msg: string) => {
     setToast(msg);
     window.setTimeout(() => {
       setToast((cur) => (cur === msg ? null : cur));
-    }, 3200);
+    }, 2400);
+  };
+
+  const navigateTab = (next: TabId) => {
+    if (next === tab) {
+      // #10: tapping the active tab scrolls smoothly to the top of the page
+      scrollRef.current?.scrollTo({ top: 0, behavior: "smooth" });
+      return;
+    }
+    const hist = tabHistoryRef.current;
+    if (next === "ledger") {
+      tabHistoryRef.current = ["ledger"];
+    } else if (hist[hist.length - 1] !== next) {
+      tabHistoryRef.current = [...hist.slice(-10), next];
+    }
+    setTab(next);
+    scrollRef.current?.scrollTo({ top: 0, behavior: "auto" });
   };
 
   useEffect(() => {
@@ -52,6 +73,33 @@ export function AppRoot() {
     const stopGitHub = initGitHubAutoBackup();
     return () => stopGitHub();
   }, []);
+
+  // #5: Root Android back handler — navigate tab history back to Ledger; double-press to exit
+  useEffect(() => {
+    return pushBackHandler(() => {
+      const hist = tabHistoryRef.current;
+      if (hist.length > 1) {
+        const nextHist = hist.slice(0, -1);
+        tabHistoryRef.current = nextHist;
+        setTab(nextHist[nextHist.length - 1]);
+        scrollRef.current?.scrollTo({ top: 0, behavior: "auto" });
+        return true;
+      }
+      if (tab !== "ledger") {
+        tabHistoryRef.current = ["ledger"];
+        setTab("ledger");
+        scrollRef.current?.scrollTo({ top: 0, behavior: "auto" });
+        return true;
+      }
+      const now = Date.now();
+      if (now - lastBackExitAttempt.current < 2000) {
+        return false; // Let Android exit app
+      }
+      lastBackExitAttempt.current = now;
+      showToast("Press back again to exit");
+      return true;
+    });
+  }, [tab]);
 
   useEffect(() => {
     const mode = db?.settings.theme ?? "system";
@@ -118,7 +166,7 @@ export function AppRoot() {
           <button
             type="button"
             className={`icon-btn ${tab === "settings" ? "active" : ""}`}
-            onClick={() => setTab((cur) => (cur === "settings" ? "ledger" : "settings"))}
+            onClick={() => navigateTab(tab === "settings" ? "ledger" : "settings")}
             aria-label="Settings"
           >
             <Settings size={20} />
@@ -129,7 +177,7 @@ export function AppRoot() {
       {toast && <div className="toast-banner" role="status">{toast}</div>}
 
       <main className="main-content">
-        <PullToRefresh onRefresh={handleGitPull} disabled={isSyncing}>
+        <PullToRefresh scrollRef={scrollRef} onRefresh={handleGitPull} disabled={isSyncing}>
           {tab === "ledger" && <LedgerScreen db={db} />}
           {tab === "accounts" && <AccountsScreen db={db} />}
           {tab === "accounting" && <AccountingScreen db={db} />}
@@ -142,9 +190,9 @@ export function AppRoot() {
       <nav className="bottom-nav" aria-label="Primary navigation">
         {(
           [
-            ["ledger", "Ledger", BookOpen],
+            ["ledger", "Trans.", BookOpen],
+            ["accounting", "Stats", BarChart3],
             ["accounts", "Accounts", Wallet],
-            ["accounting", "Report", BarChart3],
             ["networth", "Net Worth", TrendingUp],
             ["fire", "FIRE", Flame],
           ] as const
@@ -153,7 +201,7 @@ export function AppRoot() {
             key={id}
             type="button"
             className={`nav-btn ${tab === id ? "active" : ""}`}
-            onClick={() => setTab(id)}
+            onClick={() => navigateTab(id)}
           >
             <Icon size={20} />
             <span>{label}</span>

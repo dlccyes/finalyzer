@@ -4,14 +4,16 @@ import { RefreshCw } from "lucide-react";
 interface PullToRefreshProps {
   onRefresh: () => Promise<void>;
   disabled?: boolean;
+  scrollRef?: React.RefObject<HTMLDivElement>;
   children: React.ReactNode;
 }
 
 const THRESHOLD = 68;
 const MAX_PULL = 110;
 
-export function PullToRefresh({ onRefresh, disabled, children }: PullToRefreshProps) {
-  const containerRef = useRef<HTMLDivElement>(null);
+export function PullToRefresh({ onRefresh, disabled, scrollRef, children }: PullToRefreshProps) {
+  const internalRef = useRef<HTMLDivElement>(null);
+  const containerRef = scrollRef ?? internalRef;
   const startY = useRef<number | null>(null);
   const startX = useRef<number | null>(null);
   const pulling = useRef(false);

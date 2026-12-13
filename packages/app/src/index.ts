@@ -4,3 +4,4 @@ export type { PlatformAdapter, StorageAdapter, SecretStorage, PickedBinaryFile, 
 export * from "./data/db";
 export * from "./data/github";
 export * from "./data/importExport";
+export { dispatchHardwareBack } from "./utils/backStack";

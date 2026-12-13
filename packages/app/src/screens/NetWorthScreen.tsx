@@ -187,7 +187,8 @@ export function NetWorthScreen({ db }: NetWorthScreenProps) {
     series: [
       {
         type: "pie",
-        radius: ["38%", "82%"],
+        radius: ["32%", "70%"],
+        center: ["50%", "50%"],
         label: { show: false },
         itemStyle: { borderColor: cssVar("--surface") || "#181c22", borderWidth: 2 },
         data: pieItems.map((s) => ({

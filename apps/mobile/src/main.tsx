@@ -8,7 +8,7 @@ import { Directory, Encoding, Filesystem } from "@capacitor/filesystem";
 import { Preferences } from "@capacitor/preferences";
 import { Share } from "@capacitor/share";
 import { FilePicker } from "@capawesome/capacitor-file-picker";
-import { AppRoot, DEFAULT_APK_URL, initPlatform } from "@finalyzer/app";
+import { AppRoot, DEFAULT_APK_URL, dispatchHardwareBack, initPlatform } from "@finalyzer/app";
 
 const DB_PATH = "finalyzer-db.json";
 const isNative = Capacitor.isNativePlatform();
@@ -130,9 +130,10 @@ initPlatform({
   isNative,
 });
 
-CapApp.addListener("backButton", ({ canGoBack }) => {
-  if (canGoBack) window.history.back();
-  else void CapApp.exitApp();
+CapApp.addListener("backButton", () => {
+  if (!dispatchHardwareBack()) {
+    void CapApp.exitApp();
+  }
 });
 
 ReactDOM.createRoot(document.getElementById("root")!).render(

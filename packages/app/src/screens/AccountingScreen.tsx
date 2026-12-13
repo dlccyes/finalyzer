@@ -151,7 +151,8 @@ function ExplorerPanel({
       series: [
         {
           type: "pie",
-          radius: ["36%", "80%"],
+          radius: ["32%", "70%"],
+          center: ["50%", "50%"],
           startAngle: 90,
           label: { show: false },
           itemStyle: { borderColor: surface, borderWidth: 2 },
@@ -254,10 +255,11 @@ function ExplorerPanel({
                         className={selectedSlice?.key === s.key ? "active" : ""}
                         onClick={() => setPick((cur) => (cur === s.key ? null : s.key))}
                       >
-                        <i className="swatch" style={{ background: s.color }} />
+                        <span className="mm-pct-badge" style={{ background: s.color }}>
+                          {p >= 0.5 ? `${p.toFixed(0)}%` : "<1%"}
+                        </span>
                         <span className="leg-name">{s.label}</span>
-                        <span className="leg-amt mono">{shortMoney(s.total)}</span>
-                        <span className="leg-pct">{p >= 0.5 ? `${p.toFixed(0)}%` : "<1%"}</span>
+                        <span className="leg-amt mono">{usd(s.total)}</span>
                       </button>
                     </li>
                   );

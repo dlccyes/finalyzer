@@ -20,6 +20,7 @@ export interface LedgerRow {
   txId?: string;
   source: "mm" | "tms" | "smooth";
   date: string;
+  timestamp?: number;
   kind: "i" | "e";
   amount: number;
   category: string;
@@ -545,6 +546,7 @@ export function buildAccountingDataset(
       txId: tx.id,
       source: "mm",
       date: tx.date,
+      timestamp: tx.timestamp,
       kind: tx.type === "income" ? "i" : "e",
       amount: r2(tx.amountMain),
       category,

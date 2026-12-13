@@ -1,36 +1,49 @@
-import { useMemo } from "react";
-import { Banknote, Building2, CreditCard, Landmark, LineChart, Wallet, CircleDollarSign } from "lucide-react";
+import { useMemo, useState } from "react";
+import {
+  Banknote,
+  Building2,
+  Check,
+  ChevronRight,
+  CircleDollarSign,
+  CreditCard,
+  Landmark,
+  LineChart,
+  Pencil,
+  Search,
+  Wallet,
+  X,
+} from "lucide-react";
 import { computeBalances, type AssetGroupType, type FinDb } from "@finalyzer/core";
-import { PickerSheet, type PickerOption } from "./PickerSheet";
 import { usd } from "../utils/format";
+import { useBackHandler } from "../utils/backStack";
 
 export function groupTypeIcon(type?: AssetGroupType) {
   switch (type) {
     case "cash":
-      return <Banknote size={16} />;
+      return <Banknote size={15} />;
     case "bank":
-      return <Landmark size={16} />;
+      return <Landmark size={15} />;
     case "credit":
-      return <CreditCard size={16} />;
+      return <CreditCard size={15} />;
     case "debit":
-      return <Wallet size={16} />;
+      return <Wallet size={15} />;
     case "investment":
-      return <LineChart size={16} />;
+      return <LineChart size={15} />;
     case "loan":
-      return <Building2 size={16} />;
+      return <Building2 size={15} />;
     default:
-      return <CircleDollarSign size={16} />;
+      return <CircleDollarSign size={15} />;
   }
 }
 
 export const ASSET_GROUP_TYPES: Array<{ value: AssetGroupType; label: string; desc: string }> = [
-  { value: "cash", label: "Cash", desc: "Wallet & cash on hand" },
-  { value: "bank", label: "Bank", desc: "Checking & savings accounts" },
-  { value: "credit", label: "Credit Card", desc: "Credit lines & cards" },
-  { value: "debit", label: "Debit Card", desc: "Rolls into linked bank account" },
-  { value: "investment", label: "Investment", desc: "Brokerage, 401k, stocks" },
-  { value: "loan", label: "Loan", desc: "Auto loans, mortgage, debt" },
-  { value: "other", label: "Other", desc: "Prepaid, gift cards, misc" },
+  { value: "cash", label: "Cash", desc: "Wallet & cash" },
+  { value: "credit", label: "Credit Card", desc: "Credit cards" },
+  { value: "debit", label: "Debit Card", desc: "Rolls into linked bank" },
+  { value: "bank", label: "Bank", desc: "Checking & savings" },
+  { value: "investment", label: "Investment", desc: "Brokerage & retirement" },
+  { value: "loan", label: "Loan", desc: "Loans & credit lines" },
+  { value: "other", label: "Other", desc: "Virtual / gift / misc" },
 ];
 
 interface AccountPickerSheetProps {
@@ -47,7 +60,7 @@ interface AccountPickerSheetProps {
 
 export function AccountPickerSheet({
   db,
-  title = "Select Account",
+  title = "Accounts",
   value,
   excludeId,
   includeHidden = false,
@@ -56,41 +69,176 @@ export function AccountPickerSheet({
   onClose,
   onManage,
 }: AccountPickerSheetProps) {
-  const balances = useMemo(() => computeBalances(db, includeHidden), [db, includeHidden]);
+  useBackHandler(onClose);
 
-  const options: PickerOption[] = useMemo(() => {
-    return balances.items
-      .filter((item) => item.account.status !== "deleted" && item.account.id !== excludeId)
-      .map((item) => {
-        const curIso = item.currency?.iso ?? db.settings.mainCurrencyIso;
-        const subtitleParts: string[] = [];
-        if (item.isDebitRolled) subtitleParts.push(`Debit → ${item.linkedAccountName ?? "?"}`);
-        if (curIso !== db.settings.mainCurrencyIso) {
-          subtitleParts.push(`${item.balance.toLocaleString("en-US")} ${curIso}`);
-        }
-        if (item.account.status === "hidden") subtitleParts.push("Hidden");
-        return {
-          value: item.account.id,
-          label: item.account.name,
-          subtitle: subtitleParts.join(" · ") || undefined,
-          rightText: item.isDebitRolled ? undefined : usd(item.balanceMain),
-          rightTone: item.balanceMain < 0 ? "exp" : "muted",
-          group: item.group?.name ?? "Other",
-          icon: groupTypeIcon(item.group?.type),
-        };
-      });
-  }, [balances, db.settings.mainCurrencyIso, excludeId]);
+  const balances = useMemo(() => computeBalances(db, includeHidden), [db, includeHidden]);
+  const groups = useMemo(
+    () => db.assetGroups.filter((g) => !g.deletedAt).sort((a, b) => a.order - b.order),
+    [db.assetGroups],
+  );
+
+  const items = useMemo(
+    () => balances.items.filter((i) => i.account.status !== "deleted" && i.account.id !== excludeId),
+    [balances, excludeId],
+  );
+
+  const groupsWithItems = useMemo(() => {
+    const byGrp = new Map<string, typeof items>();
+    for (const it of items) {
+      const gid = it.account.groupId;
+      const list = byGrp.get(gid) ?? [];
+      list.push(it);
+      byGrp.set(gid, list);
+    }
+    return groups
+      .filter((g) => (byGrp.get(g.id)?.length ?? 0) > 0)
+      .map((g) => ({ group: g, accounts: byGrp.get(g.id)! }));
+  }, [groups, items]);
+
+  const [activeGroupId, setActiveGroupId] = useState<string>(() => {
+    const cur = items.find((i) => i.account.id === value);
+    if (cur) return cur.account.groupId;
+    return groupsWithItems[0]?.group.id ?? "";
+  });
+  const [query, setQuery] = useState("");
+
+  const activeEntry =
+    groupsWithItems.find((g) => g.group.id === activeGroupId) ?? groupsWithItems[0] ?? null;
+
+  const searchMatches = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return null;
+    return items.filter((i) =>
+      [i.account.name, i.group?.name, i.currency?.iso].filter(Boolean).join(" ").toLowerCase().includes(q),
+    );
+  }, [query, items]);
 
   return (
-    <PickerSheet
-      title={title}
-      options={options}
-      value={value}
-      onSelect={onSelect}
-      onClose={onClose}
-      searchable={options.length > 6}
-      allowClear={allowClear}
-      headerAction={onManage ? { label: "Manage", onClick: onManage } : undefined}
-    />
+    <div
+      className="modal-backdrop picker-backdrop"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div className="modal-sheet split-picker-sheet" role="dialog" aria-modal="true" aria-label={title}>
+        <div className="split-picker-bar">
+          <strong>{title}</strong>
+          <div className="modal-header-actions">
+            {allowClear && (
+              <button
+                type="button"
+                className="btn btn-sm btn-ghost"
+                onClick={() => {
+                  onSelect("");
+                  onClose();
+                }}
+              >
+                {allowClear.label}
+              </button>
+            )}
+            {onManage && (
+              <button type="button" className="icon-btn" onClick={onManage} title="Manage accounts & groups">
+                <Pencil size={17} />
+              </button>
+            )}
+            <button type="button" className="icon-btn" onClick={onClose} aria-label="Close">
+              <X size={20} />
+            </button>
+          </div>
+        </div>
+
+        <div className="picker-search-wrap" style={{ paddingBottom: 8 }}>
+          <div className="search-box">
+            <Search size={14} />
+            <input
+              type="search"
+              placeholder="Search accounts…"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+          </div>
+        </div>
+
+        {searchMatches ? (
+          <div className="modal-body picker-body">
+            <div className="picker-list">
+              {searchMatches.map((it) => (
+                <button
+                  key={it.account.id}
+                  type="button"
+                  className={`picker-row ${it.account.id === value ? "selected" : ""}`}
+                  onClick={() => {
+                    onSelect(it.account.id);
+                    onClose();
+                  }}
+                >
+                  <span className="picker-row-icon">{groupTypeIcon(it.group?.type)}</span>
+                  <span className="picker-row-main">
+                    <span className="picker-row-label">{it.account.name}</span>
+                    <span className="picker-row-sub">{it.group?.name}</span>
+                  </span>
+                  {!it.isDebitRolled && (
+                    <span className={`picker-row-right mono ${it.balanceMain < 0 ? "amt-exp" : "muted-sm"}`}>
+                      {usd(it.balanceMain)}
+                    </span>
+                  )}
+                  {it.account.id === value && <Check size={16} className="picker-check" />}
+                </button>
+              ))}
+            </div>
+          </div>
+        ) : (
+          /* Realbyte Money Manager 2-column split panel: Left = Account Groups, Right = Accounts */
+          <div className="split-pane">
+            <div className="split-col split-left">
+              {groupsWithItems.map(({ group, accounts }) => {
+                const isActive = activeEntry?.group.id === group.id;
+                const hasSelected = accounts.some((a) => a.account.id === value);
+                return (
+                  <button
+                    key={group.id}
+                    type="button"
+                    className={`split-item ${isActive ? "active" : ""} ${hasSelected ? "has-sel" : ""}`}
+                    onClick={() => setActiveGroupId(group.id)}
+                  >
+                    <span className="split-item-label">{group.name}</span>
+                    <ChevronRight size={15} className="split-chev" />
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="split-col split-right">
+              {activeEntry?.accounts.map((it) => {
+                const curIso = it.currency?.iso ?? db.settings.mainCurrencyIso;
+                return (
+                  <button
+                    key={it.account.id}
+                    type="button"
+                    className={`split-item split-acc-item ${it.account.id === value ? "selected" : ""}`}
+                    onClick={() => {
+                      onSelect(it.account.id);
+                      onClose();
+                    }}
+                  >
+                    <span className="split-acc-main">
+                      <span className="split-item-label">{it.account.name}</span>
+                      <span className="muted-sm mono">
+                        {it.isDebitRolled
+                          ? `→ ${it.linkedAccountName ?? "Bank"}`
+                          : curIso !== db.settings.mainCurrencyIso
+                            ? `${it.balance.toLocaleString("en-US")} ${curIso}`
+                            : usd(it.balanceMain, 0)}
+                      </span>
+                    </span>
+                    {it.account.id === value && <Check size={15} className="picker-check" />}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
   );
 }
