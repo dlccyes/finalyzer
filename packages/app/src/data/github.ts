@@ -662,6 +662,37 @@ export async function pullFromGitHub(onProgress?: (p: GitHubProgress) => void): 
       };
     }
 
+    // Fresh, untouched device doing its first git pull: adopt remote DB cleanly
+    // so default starter accounts/categories are never merged into or pushed to remote.
+    const isUntouchedLocal =
+      !cfg.lastSyncedSha &&
+      !pendingLocal &&
+      doc.transactions.length === 0 &&
+      doc.valuations.length === 0 &&
+      (doc.settings.lastModifiedAt ?? 0) === 0;
+
+    if (isUntouchedLocal) {
+      const now = Date.now();
+      remoteDb.settings.theme = doc.settings.theme;
+      remoteDb.settings.github = {
+        ...cfg,
+        lastPullAt: now,
+        lastBackupAt: now,
+        lastSyncedSha: head.commitSha,
+      };
+      await saveDb(remoteDb, { markDirty: false });
+      emit({ status: "synced", lastBackupAt: now, lastPullAt: now, lastSyncedSha: head.commitSha });
+      const txCount = remoteDb.transactions.filter((t) => !t.deletedAt).length;
+      const valCount = remoteDb.valuations.filter((v) => !v.deletedAt).length;
+      return {
+        status: "pulled",
+        remoteChanges: txCount + valCount,
+        localPushed: 0,
+        sha: head.commitSha,
+        message: `Pulled ${txCount} tx & ${valCount} snapshots from GitHub`,
+      };
+    }
+
     onProgress?.({ stage: "merging" });
     const merged = mergeDb(doc, remoteDb);
     const now = Date.now();
