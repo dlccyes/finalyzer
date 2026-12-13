@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
-import { X, Trash2, Calculator, ChevronLeft, ChevronRight, Copy, ArrowRightLeft, Delete } from "lucide-react";
+import { ArrowLeft, Trash2, Calculator, Copy, ArrowRightLeft, Delete, X } from "lucide-react";
 import {
-  addDaysIso,
   evaluateAmountExpression,
   todayIso,
   type FinDb,
@@ -9,13 +8,11 @@ import {
   type TxType,
 } from "@finalyzer/core";
 import { deleteTransaction, upsertTransaction } from "../data/db";
-import { PickerField } from "./PickerSheet";
-import { AccountPickerSheet, groupTypeIcon } from "./AccountPickerSheet";
+import { AccountPickerSheet } from "./AccountPickerSheet";
 import { CategoryPickerSheet } from "./CategoryPickerSheet";
 import { CategoryManagerPanel } from "./CategoryManagerSheet";
 import { AccountGroupManagerSheet } from "./AccountGroupManagerSheet";
 import { useBackHandler } from "../utils/backStack";
-import { fmtFullDay } from "../utils/format";
 
 interface TransactionSheetProps {
   db: FinDb;
@@ -32,12 +29,27 @@ function localTimeHHMM(ts?: number): string {
   return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 }
 
+function fmtMmDate(iso: string): string {
+  const [y, m, d] = iso.split("-").map(Number);
+  if (!y || !m || !d) return iso;
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  const dow = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][dt.getUTCDay()] ?? "";
+  return `${String(m).padStart(2, "0")}/${String(d).padStart(2, "0")}/${String(y).slice(2)} (${dow})`;
+}
+
 function combineDateTimeMs(dateIso: string, hhmm: string): number {
   const [y, m, d] = dateIso.split("-").map(Number);
   const [hh, mm] = (hhmm || "12:00").split(":").map(Number);
   const now = new Date();
-  const dt = new Date(y, (m || 1) - 1, d || 1, Number.isFinite(hh) ? hh : 12, Number.isFinite(mm) ? mm : 0, now.getSeconds(), now.getMilliseconds());
-  return dt.getTime();
+  return new Date(
+    y,
+    (m || 1) - 1,
+    d || 1,
+    Number.isFinite(hh) ? hh : 12,
+    Number.isFinite(mm) ? mm : 0,
+    now.getSeconds(),
+    now.getMilliseconds(),
+  ).getTime();
 }
 
 export function TransactionSheet({
@@ -53,16 +65,11 @@ export function TransactionSheet({
     () => db.accounts.filter((a) => !a.deletedAt && a.status !== "deleted").sort((a, b) => a.order - b.order),
     [db.accounts],
   );
-  const groupsById = useMemo(
-    () => new Map(db.assetGroups.filter((g) => !g.deletedAt).map((g) => [g.id, g])),
-    [db.assetGroups],
-  );
   const liveCurrencies = useMemo(
     () => db.currencies.filter((c) => !c.deletedAt).sort((a, b) => a.order - b.order),
     [db.currencies],
   );
   const currenciesById = useMemo(() => new Map(liveCurrencies.map((c) => [c.id, c])), [liveCurrencies]);
-  const currenciesByIso = useMemo(() => new Map(liveCurrencies.map((c) => [c.iso, c])), [liveCurrencies]);
   const categories = useMemo(
     () => db.categories.filter((c) => !c.deletedAt).sort((a, b) => a.order - b.order),
     [db.categories],
@@ -85,11 +92,6 @@ export function TransactionSheet({
   const [toAccountId, setToAccountId] = useState(
     initial?.toAccountId ?? activeAccounts.find((a) => a.id !== (initial?.accountId ?? defaultAccountId))?.id ?? "",
   );
-  const [currencyIso, setCurrencyIso] = useState<string>(() => {
-    if (initial?.currencyIso) return initial.currencyIso;
-    const acc = activeAccounts.find((a) => a.id === (defaultAccountId ?? activeAccounts[0]?.id));
-    return (acc && currenciesById.get(acc.currencyId)?.iso) || db.settings.mainCurrencyIso || "USD";
-  });
   const [customMainOverride, setCustomMainOverride] = useState<string>(() => {
     if (!initial) return "";
     if (initial.currencyIso !== db.settings.mainCurrencyIso && initial.amountMain !== initial.amount) {
@@ -100,7 +102,7 @@ export function TransactionSheet({
   const [categoryId, setCategoryId] = useState(initial?.categoryId ?? "");
   const [note, setNote] = useState(initial?.note ?? "");
   const [memo, setMemo] = useState(initial?.memo ?? "");
-  const [showKeypad, setShowKeypad] = useState(!initial);
+  const [activeField, setActiveField] = useState<"amount" | "note" | "memo" | null>(initial ? null : "amount");
   const [calcOps, setCalcOps] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -111,9 +113,12 @@ export function TransactionSheet({
 
   const selectedAccount = activeAccounts.find((a) => a.id === accountId);
   const selectedToAccount = activeAccounts.find((a) => a.id === toAccountId);
-  const selectedCurrency = currenciesByIso.get(currencyIso);
-  const rateToMain = selectedCurrency?.rateToMain ?? 1;
+  // Currency automatically aligns with the selected account (#6)
+  const selectedCurrency = selectedAccount ? currenciesById.get(selectedAccount.currencyId) : undefined;
   const mainIso = db.settings.mainCurrencyIso || "USD";
+  const currencyIso = selectedCurrency?.iso ?? mainIso;
+  const currencySymbol = selectedCurrency?.symbol ?? "$";
+  const rateToMain = selectedCurrency?.rateToMain ?? 1;
   const isForeign = currencyIso !== mainIso;
   const catKind = type === "income" ? "income" : "expense";
 
@@ -129,21 +134,11 @@ export function TransactionSheet({
     }
   }, [type, catKind, categories, catById, categoryId]);
 
-  const handleSelectAccount = (newAccId: string) => {
-    setAccountId(newAccId);
-    const acc = activeAccounts.find((a) => a.id === newAccId);
-    const accCur = acc ? currenciesById.get(acc.currencyId)?.iso : undefined;
-    if (accCur && !initial) {
-      setCurrencyIso(accCur);
-      setCustomMainOverride("");
-    }
-  };
-
   const categoryDisplay = useMemo(() => {
     const c = catById.get(categoryId);
     if (!c) return "";
     const p = c.parentId ? catById.get(c.parentId) : undefined;
-    return p ? `${p.name} › ${c.name}` : c.name;
+    return p ? `${p.name} / ${c.name}` : c.name;
   }, [categoryId, catById]);
 
   const evaluated = useMemo(() => evaluateAmountExpression(amountExpr), [amountExpr]);
@@ -173,6 +168,7 @@ export function TransactionSheet({
     setError(null);
     if (evaluated === null || evaluated === 0) {
       setError("Enter a valid non-zero amount");
+      setActiveField("amount");
       return;
     }
     if (!accountId) {
@@ -193,7 +189,6 @@ export function TransactionSheet({
     setSaving(true);
     try {
       const ts = combineDateTimeMs(date, timeStr);
-      // Preserve adjust_in/adjust_out if editing a legacy adjustment without switching type
       const finalType: TxType =
         editingId && (initial?.type === "adjust_in" || initial?.type === "adjust_out") && type === initialEntryType
           ? initial.type
@@ -220,7 +215,7 @@ export function TransactionSheet({
         setNote("");
         setMemo("");
         setTimeStr(localTimeHHMM());
-        setShowKeypad(true);
+        setActiveField("amount");
       } else {
         onClose();
       }
@@ -238,27 +233,37 @@ export function TransactionSheet({
     onClose();
   };
 
-  const today = todayIso();
-  const yesterday = addDaysIso(today, -1);
+  const accentClass = type === "income" ? "is-income" : type === "transfer" ? "is-transfer" : "is-expense";
 
   return (
     <div
-      className="modal-backdrop"
+      className="modal-backdrop mm-entry-backdrop"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
       <div
-        className="modal-sheet tall"
+        className={`modal-sheet mm-entry-sheet ${accentClass}`}
         role="dialog"
         aria-modal="true"
         aria-label={editingId ? "Edit transaction" : "New transaction"}
       >
-        <div className="sheet-handle-wrap">
-          <span className="sheet-handle" />
-        </div>
-        <div className="modal-header">
-          <h3>{editingId ? "Edit Transaction" : type === "income" ? "Income" : type === "transfer" ? "Transfer" : "Expense"}</h3>
+        {/* Top bar matching Money Manager: ← Expense */}
+        <div className="mm-entry-header">
+          <div className="modal-header-left">
+            <button type="button" className="icon-btn" onClick={onClose} aria-label="Back">
+              <ArrowLeft size={20} />
+            </button>
+            <h3>
+              {editingId
+                ? "Edit"
+                : type === "income"
+                  ? "Income"
+                  : type === "transfer"
+                    ? "Transfer"
+                    : "Expense"}
+            </h3>
+          </div>
           <div className="modal-header-actions">
             {editingId && (
               <>
@@ -268,7 +273,7 @@ export function TransactionSheet({
                   title="Duplicate as new"
                   onClick={() => {
                     setEditingId(undefined);
-                    setDate(today);
+                    setDate(todayIso());
                     setTimeStr(localTimeHHMM());
                   }}
                 >
@@ -279,14 +284,11 @@ export function TransactionSheet({
                 </button>
               </>
             )}
-            <button type="button" className="icon-btn" onClick={onClose} aria-label="Close">
-              <X size={20} />
-            </button>
           </div>
         </div>
 
-        {/* Clean 3-tab selector matching Realbyte Money Manager: Income | Expense | Transfer */}
-        <div className="seg-tabs tx-type-tabs-3">
+        {/* 3 tabs: Income | Expense | Transfer */}
+        <div className="mm-type-bar">
           {(
             [
               ["income", "Income"],
@@ -305,281 +307,258 @@ export function TransactionSheet({
           ))}
         </div>
 
-        <div className="modal-body">
+        {/* Clean Money Manager underline form */}
+        <div className="mm-entry-body">
           {error && <div className="alert-error">{error}</div>}
 
-          {/* Date + Time row (matching Money Manager: 12/13/26 (Sun) 15:07) */}
-          <div className="field-row">
-            <label>Date &amp; Time</label>
-            <div className="datetime-row">
-              <div className="date-stepper" style={{ flex: 1 }}>
-                <button
-                  type="button"
-                  className="icon-btn"
-                  onClick={() => setDate(addDaysIso(date, -1))}
-                  aria-label="Previous day"
-                >
-                  <ChevronLeft size={17} />
-                </button>
-                <label className="date-display-btn">
-                  <span>{fmtFullDay(date)}</span>
-                  <input
-                    type="date"
-                    className="date-native-overlay"
-                    value={date}
-                    onChange={(e) => {
-                      if (e.target.value) setDate(e.target.value);
-                    }}
-                  />
-                </label>
-                <button
-                  type="button"
-                  className="icon-btn"
-                  onClick={() => setDate(addDaysIso(date, 1))}
-                  aria-label="Next day"
-                >
-                  <ChevronRight size={17} />
-                </button>
-              </div>
-              <input
-                type="time"
-                className="time-input mono"
-                value={timeStr}
-                onChange={(e) => setTimeStr(e.target.value)}
-                aria-label="Transaction time"
-              />
-            </div>
-            <div className="quick-date-chips">
-              <button type="button" className={`mini-chip ${date === today ? "active" : ""}`} onClick={() => setDate(today)}>
-                Today
-              </button>
-              <button type="button" className={`mini-chip ${date === yesterday ? "active" : ""}`} onClick={() => setDate(yesterday)}>
-                Yesterday
-              </button>
-              <button type="button" className="mini-chip" onClick={() => setTimeStr(localTimeHHMM())}>
-                Now
-              </button>
+          {/* Date + Time inline row (zero white box, identical to Money Manager screenshot!) */}
+          <div className="mm-form-row">
+            <span className="mm-form-label">Date</span>
+            <div className="mm-form-field mm-datetime-field">
+              <label className="mm-inline-pick-btn">
+                <span>{fmtMmDate(date)}</span>
+                <input
+                  type="date"
+                  className="date-native-overlay"
+                  value={date}
+                  onChange={(e) => {
+                    if (e.target.value) setDate(e.target.value);
+                  }}
+                />
+              </label>
+              <label className="mm-inline-pick-btn mono">
+                <span>{timeStr}</span>
+                <input
+                  type="time"
+                  className="date-native-overlay"
+                  value={timeStr}
+                  onChange={(e) => {
+                    if (e.target.value) setTimeStr(e.target.value);
+                  }}
+                />
+              </label>
             </div>
           </div>
 
-          {/* Amount + Foreign Currency Conversion */}
-          <div className={`amount-hero type-${type}`} onClick={() => setShowKeypad(true)}>
-            <div className="amount-hero-top">
-              <span className="eyebrow">
-                Amount ({selectedCurrency?.symbol ?? currencyIso} · {currencyIso})
+          {/* Amount underline row (auto currency from account, taps open Money Manager docked numpad) */}
+          <div
+            className={`mm-form-row ${activeField === "amount" ? "focused" : ""}`}
+            onClick={() => setActiveField("amount")}
+          >
+            <span className="mm-form-label">Amount</span>
+            <div className="mm-form-field mm-amount-line">
+              <span className="mm-amount-cur">{currencySymbol}</span>
+              <span className={`mm-amount-val mono ${amountExpr ? "" : "placeholder"}`}>
+                {amountExpr || "0.00"}
               </span>
-              <button
-                type="button"
-                className={`btn btn-sm btn-ghost ${showKeypad ? "active-accent" : ""}`}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setShowKeypad((v) => !v);
-                }}
-              >
-                <Calculator size={14} /> {showKeypad ? "Hide pad" : "Keypad"}
-              </button>
+              {evaluated !== null && amountExpr.match(/[+*/()]|(?<=.)-/g) && (
+                <span className="mm-amount-eval mono">= {evaluated.toFixed(2)}</span>
+              )}
             </div>
-            <input
-              className="amount-hero-input mono"
-              type="text"
-              inputMode="decimal"
-              placeholder="0.00 (prefix − for refund)"
-              value={amountExpr}
-              onChange={(e) => setAmountExpr(e.target.value)}
-            />
-            {evaluated !== null && amountExpr.match(/[+*/()]|(?<=.)-/g) && (
-              <div className="pill-hint">
-                = {evaluated.toFixed(2)} {currencyIso}
-              </div>
-            )}
-            {isForeign && (
-              <div className="fx-convert-row" onClick={(e) => e.stopPropagation()}>
-                <span className="muted-sm">
-                  {mainIso} amount (rate {rateToMain}):
-                </span>
+          </div>
+
+          {isForeign && (
+            <div className="mm-form-row">
+              <span className="mm-form-label">{mainIso}</span>
+              <div className="mm-form-field mm-fx-line">
+                <span className="muted-sm">≈</span>
                 <input
                   type="number"
                   step="0.01"
-                  className="fx-override-input mono"
+                  className="mm-plain-input mono"
                   placeholder={evaluated !== null ? (evaluated * rateToMain).toFixed(2) : "0.00"}
                   value={customMainOverride}
+                  onFocus={() => setActiveField(null)}
                   onChange={(e) => setCustomMainOverride(e.target.value)}
                 />
-              </div>
-            )}
-          </div>
-
-          {/* Realbyte-style Currency Bar + Docked Keypad */}
-          {showKeypad && (
-            <div className="mm-keypad-wrap">
-              <div className="currency-bar">
-                {liveCurrencies.map((c) => (
-                  <button
-                    key={c.id}
-                    type="button"
-                    className={`currency-tab ${currencyIso === c.iso ? "active" : ""}`}
-                    onClick={() => {
-                      setCurrencyIso(c.iso);
-                      setCustomMainOverride("");
-                    }}
-                  >
-                    <span>{c.symbol}</span>
-                    {c.symbol !== c.iso && <span className="currency-iso-mini">{c.iso}</span>}
-                  </button>
-                ))}
-              </div>
-              {calcOps && (
-                <div className="calc-ops-row">
-                  {["+", "*", "/", "(", ")", "="].map((op) => (
-                    <button key={op} type="button" className="calc-op-btn" onClick={() => handleKey(op)}>
-                      {op}
-                    </button>
-                  ))}
-                </div>
-              )}
-              <div className="mm-numpad">
-                {["1", "2", "3"].map((k) => (
-                  <button key={k} type="button" className="numpad-key" onClick={() => handleKey(k)}>{k}</button>
-                ))}
-                <button type="button" className="numpad-key fn" onClick={() => handleKey("⌫")} aria-label="Backspace">
-                  <Delete size={18} />
-                </button>
-
-                {["4", "5", "6"].map((k) => (
-                  <button key={k} type="button" className="numpad-key" onClick={() => handleKey(k)}>{k}</button>
-                ))}
-                <button type="button" className="numpad-key fn" onClick={() => handleKey("-")}>−</button>
-
-                {["7", "8", "9"].map((k) => (
-                  <button key={k} type="button" className="numpad-key" onClick={() => handleKey(k)}>{k}</button>
-                ))}
-                <button
-                  type="button"
-                  className={`numpad-key fn ${calcOps ? "active" : ""}`}
-                  onClick={() => setCalcOps((v) => !v)}
-                  title="Calculator operators"
-                >
-                  <Calculator size={17} />
-                </button>
-
-                <button type="button" className="numpad-key" onClick={() => handleKey("00")}>00</button>
-                <button type="button" className="numpad-key" onClick={() => handleKey("0")}>0</button>
-                <button type="button" className="numpad-key" onClick={() => handleKey(".")}>.</button>
-                <button
-                  type="button"
-                  className="numpad-key done"
-                  onClick={() => {
-                    if (evaluated !== null) setAmountExpr(String(evaluated));
-                    setShowKeypad(false);
-                  }}
-                >
-                  Done
-                </button>
+                <span className="muted-sm">({currencyIso} × {rateToMain})</span>
               </div>
             </div>
           )}
 
-          {/* Category (for Expense / Income) */}
+          {/* Category (Expense / Income) */}
           {type !== "transfer" && (
-            <PickerField
-              label="Category"
-              valueLabel={categoryDisplay}
-              placeholder="Choose category"
+            <div
+              className={`mm-form-row clickable ${picker === "category" ? "focused" : ""}`}
               onClick={() => {
-                setShowKeypad(false);
+                setActiveField(null);
                 setPicker("category");
               }}
-            />
+            >
+              <span className="mm-form-label">Category</span>
+              <div className="mm-form-field">
+                <span className={categoryDisplay ? "mm-field-text" : "mm-field-placeholder"}>
+                  {categoryDisplay || "Select category"}
+                </span>
+              </div>
+            </div>
           )}
 
           {/* Account / From Account */}
-          <PickerField
-            label={type === "transfer" ? "From Account" : "Account"}
-            valueLabel={selectedAccount?.name ?? ""}
-            placeholder="Choose account"
-            subLabel={selectedAccount ? groupsById.get(selectedAccount.groupId)?.name : undefined}
-            icon={groupTypeIcon(selectedAccount ? groupsById.get(selectedAccount.groupId)?.type : undefined)}
+          <div
+            className={`mm-form-row clickable ${picker === "account" ? "focused" : ""}`}
             onClick={() => {
-              setShowKeypad(false);
+              setActiveField(null);
               setPicker("account");
             }}
-          />
-
-          {/* To Account (for Transfer) */}
-          {type === "transfer" && (
-            <div className="transfer-dest-wrap">
-              <PickerField
-                label="To Account"
-                valueLabel={selectedToAccount?.name ?? ""}
-                placeholder="Choose destination account"
-                subLabel={selectedToAccount ? groupsById.get(selectedToAccount.groupId)?.name : undefined}
-                icon={groupTypeIcon(selectedToAccount ? groupsById.get(selectedToAccount.groupId)?.type : undefined)}
-                onClick={() => {
-                  setShowKeypad(false);
-                  setPicker("toAccount");
-                }}
-              />
-              {accountId && toAccountId && (
-                <button
-                  type="button"
-                  className="btn btn-sm btn-ghost"
-                  onClick={() => {
-                    const prevFrom = accountId;
-                    setAccountId(toAccountId);
-                    setToAccountId(prevFrom);
-                  }}
-                >
-                  <ArrowRightLeft size={13} /> Swap From / To
-                </button>
+          >
+            <span className="mm-form-label">{type === "transfer" ? "From" : "Account"}</span>
+            <div className="mm-form-field mm-acc-line">
+              <span className={selectedAccount ? "mm-field-text" : "mm-field-placeholder"}>
+                {selectedAccount?.name || "Select account"}
+              </span>
+              {selectedCurrency && selectedCurrency.iso !== mainIso && (
+                <span className="badge">{selectedCurrency.iso}</span>
               )}
+            </div>
+          </div>
+
+          {/* To Account (Transfer) */}
+          {type === "transfer" && (
+            <div
+              className={`mm-form-row clickable ${picker === "toAccount" ? "focused" : ""}`}
+              onClick={() => {
+                setActiveField(null);
+                setPicker("toAccount");
+              }}
+            >
+              <span className="mm-form-label">To</span>
+              <div className="mm-form-field mm-acc-line">
+                <span className={selectedToAccount ? "mm-field-text" : "mm-field-placeholder"}>
+                  {selectedToAccount?.name || "Select account"}
+                </span>
+                {accountId && toAccountId && (
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    title="Swap From / To"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      const prev = accountId;
+                      setAccountId(toAccountId);
+                      setToAccountId(prev);
+                      setCustomMainOverride("");
+                    }}
+                  >
+                    <ArrowRightLeft size={15} />
+                  </button>
+                )}
+              </div>
             </div>
           )}
 
-          <div className="field-row">
-            <label>Note</label>
-            <input
-              type="text"
-              placeholder="Merchant or description"
-              value={note}
-              onFocus={() => setShowKeypad(false)}
-              onChange={(e) => setNote(e.target.value)}
-            />
+          {/* Note */}
+          <div className={`mm-form-row ${activeField === "note" ? "focused" : ""}`}>
+            <span className="mm-form-label">Note</span>
+            <div className="mm-form-field">
+              <input
+                type="text"
+                className="mm-plain-input"
+                placeholder=""
+                value={note}
+                onFocus={() => setActiveField("note")}
+                onChange={(e) => setNote(e.target.value)}
+              />
+            </div>
           </div>
 
-          <div className="field-row">
-            <label>Description / Memo (optional)</label>
-            <textarea
-              rows={2}
-              placeholder="Extra details"
-              value={memo}
-              onFocus={() => setShowKeypad(false)}
-              onChange={(e) => setMemo(e.target.value)}
-            />
+          {/* Description */}
+          <div className={`mm-form-row ${activeField === "memo" ? "focused" : ""}`} style={{ marginTop: 10 }}>
+            <span className="mm-form-label">Description</span>
+            <div className="mm-form-field">
+              <input
+                type="text"
+                className="mm-plain-input"
+                placeholder=""
+                value={memo}
+                onFocus={() => setActiveField("memo")}
+                onChange={(e) => setMemo(e.target.value)}
+              />
+            </div>
           </div>
-        </div>
 
-        <div className="modal-footer">
-          <button
-            type="button"
-            className="btn btn-primary"
-            style={{ flex: 2 }}
-            onClick={() => void commitSave(false)}
-            disabled={saving}
-          >
-            {saving ? "Saving…" : editingId ? "Save Changes" : "Save"}
-          </button>
-          {!editingId && (
+          {/* Save + Continue buttons (matching Money Manager Screenshot 5) */}
+          <div className="mm-entry-actions">
             <button
               type="button"
-              className="btn"
-              style={{ flex: 1 }}
-              onClick={() => void commitSave(true)}
+              className={`btn mm-save-btn ${accentClass}`}
+              onClick={() => void commitSave(false)}
               disabled={saving}
             >
-              Continue
+              {saving ? "Saving…" : "Save"}
             </button>
-          )}
+            {!editingId && (
+              <button
+                type="button"
+                className="btn mm-continue-btn"
+                onClick={() => void commitSave(true)}
+                disabled={saving}
+              >
+                Continue
+              </button>
+            )}
+          </div>
         </div>
+
+        {/* Money Manager Docked Bottom Numpad (matching Screenshot 3, no manual currency bar) */}
+        {activeField === "amount" && (
+          <div className="mm-docked-keypad">
+            <div className="mm-keypad-bar">
+              <span>Amount ({currencyIso})</span>
+              <button type="button" className="icon-btn" onClick={() => setActiveField(null)} aria-label="Close keypad">
+                <X size={18} />
+              </button>
+            </div>
+            {calcOps && (
+              <div className="calc-ops-row">
+                {["+", "*", "/", "(", ")", "="].map((op) => (
+                  <button key={op} type="button" className="calc-op-btn" onClick={() => handleKey(op)}>
+                    {op}
+                  </button>
+                ))}
+              </div>
+            )}
+            <div className="mm-numpad">
+              {["1", "2", "3"].map((k) => (
+                <button key={k} type="button" className="numpad-key" onClick={() => handleKey(k)}>{k}</button>
+              ))}
+              <button type="button" className="numpad-key fn" onClick={() => handleKey("⌫")} aria-label="Backspace">
+                <Delete size={18} />
+              </button>
+
+              {["4", "5", "6"].map((k) => (
+                <button key={k} type="button" className="numpad-key" onClick={() => handleKey(k)}>{k}</button>
+              ))}
+              <button type="button" className="numpad-key fn" onClick={() => handleKey("-")}>−</button>
+
+              {["7", "8", "9"].map((k) => (
+                <button key={k} type="button" className="numpad-key" onClick={() => handleKey(k)}>{k}</button>
+              ))}
+              <button
+                type="button"
+                className={`numpad-key fn ${calcOps ? "active" : ""}`}
+                onClick={() => setCalcOps((v) => !v)}
+                title="Calculator operators"
+              >
+                <Calculator size={17} />
+              </button>
+
+              <button type="button" className="numpad-key" onClick={() => handleKey("00")}>00</button>
+              <button type="button" className="numpad-key" onClick={() => handleKey("0")}>0</button>
+              <button type="button" className="numpad-key" onClick={() => handleKey(".")}>.</button>
+              <button
+                type="button"
+                className="numpad-key done"
+                onClick={() => {
+                  if (evaluated !== null) setAmountExpr(String(evaluated));
+                  setActiveField(null);
+                }}
+              >
+                Done
+              </button>
+            </div>
+          </div>
+        )}
       </div>
 
       {picker === "account" && (
@@ -587,7 +566,10 @@ export function TransactionSheet({
           db={db}
           title={type === "transfer" ? "From Account" : "Accounts"}
           value={accountId}
-          onSelect={handleSelectAccount}
+          onSelect={(id) => {
+            setAccountId(id);
+            setCustomMainOverride("");
+          }}
           onClose={() => setPicker(null)}
           onManage={() => setPicker("manageAccounts")}
         />

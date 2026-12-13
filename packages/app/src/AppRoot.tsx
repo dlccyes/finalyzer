@@ -54,8 +54,8 @@ export function AppRoot() {
 
   const navigateTab = (next: TabId) => {
     if (next === tab) {
-      // #10: tapping the active tab scrolls smoothly to the top of the page
-      scrollRef.current?.scrollTo({ top: 0, behavior: "smooth" });
+      // #10 & #2: tapping the active tab jumps instantly to the top (no animation)
+      scrollRef.current?.scrollTo({ top: 0, behavior: "auto" });
       return;
     }
     const hist = tabHistoryRef.current;

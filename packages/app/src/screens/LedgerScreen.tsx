@@ -87,6 +87,7 @@ export function LedgerScreen({ db }: LedgerScreenProps) {
   const [searchMinAmt, setSearchMinAmt] = useState("");
   const [searchMaxAmt, setSearchMaxAmt] = useState("");
   const [searchSort, setSearchSort] = useState<SearchSort>("date_desc");
+  const [searchChartGranularity, setSearchChartGranularity] = useState<"auto" | "year" | "month">("auto");
   const [searchShowFilters, setSearchShowFilters] = useState(true);
   const [searchPicker, setSearchPicker] = useState<"catExp" | "catInc" | "account" | null>(null);
 
@@ -264,24 +265,30 @@ export function LedgerScreen({ db }: LedgerScreenProps) {
     db.settings.groupRules,
   ]);
 
-  // Quick Dashboard stats for filtered search results (#8)
+  // Quick Dashboard stats for filtered search results (#8 & #3: full date range, never truncated to 12 months)
   const searchDashboard = useMemo(() => {
     let inc = 0;
     let exp = 0;
     const catTotals = new Map<string, { name: string; total: number; n: number }>();
     const byMonth = new Map<string, { inc: number; exp: number }>();
+    const byYear = new Map<string, { inc: number; exp: number }>();
 
     for (const t of filteredSearchTxs) {
       const m = t.date.slice(0, 7);
+      const y = t.date.slice(0, 4);
       const bm = byMonth.get(m) ?? { inc: 0, exp: 0 };
+      const by = byYear.get(y) ?? { inc: 0, exp: 0 };
       if (t.type === "income") {
         inc += t.amountMain;
         bm.inc += t.amountMain;
+        by.inc += t.amountMain;
       } else if (t.type === "expense") {
         exp += t.amountMain;
         bm.exp += t.amountMain;
+        by.exp += t.amountMain;
       }
       byMonth.set(m, bm);
+      byYear.set(y, by);
 
       if (t.type === "expense" || t.type === "income") {
         const cp = catParts(t);
@@ -297,7 +304,8 @@ export function LedgerScreen({ db }: LedgerScreenProps) {
       .sort((a, b) => b.total - a.total)
       .slice(0, 6);
     const topCatsSum = topCats.reduce((s, c) => s + c.total, 0);
-    const months = [...byMonth.entries()].sort((a, b) => a[0].localeCompare(b[0])).slice(-12);
+    const months = [...byMonth.entries()].sort((a, b) => a[0].localeCompare(b[0]));
+    const years = [...byYear.entries()].sort((a, b) => a[0].localeCompare(b[0]));
 
     return {
       count: filteredSearchTxs.length,
@@ -310,11 +318,20 @@ export function LedgerScreen({ db }: LedgerScreenProps) {
       topCats,
       topCatsSum,
       months,
+      years,
     };
   }, [filteredSearchTxs]);
 
+  const effectiveSearchGranularity: "year" | "month" =
+    searchChartGranularity === "auto"
+      ? searchDashboard.years.length > 1 && searchDashboard.months.length > 14
+        ? "year"
+        : "month"
+      : searchChartGranularity;
+
   const searchBarOption: EChartsCoreOption | null = useMemo(() => {
-    if (searchDashboard.months.length < 2) return null;
+    const seriesSource = effectiveSearchGranularity === "year" ? searchDashboard.years : searchDashboard.months;
+    if (seriesSource.length < 2) return null;
     const muted = cssVar("--muted") || "#8b949e";
     const grid = cssVar("--grid") || "rgba(128,128,128,0.15)";
     return {
@@ -322,8 +339,8 @@ export function LedgerScreen({ db }: LedgerScreenProps) {
       tooltip: { trigger: "axis", confine: true },
       xAxis: {
         type: "category",
-        data: searchDashboard.months.map(([m]) => m.slice(2)),
-        axisLabel: { color: muted, fontSize: 10 },
+        data: seriesSource.map(([k]) => (effectiveSearchGranularity === "year" ? k : k.slice(2))),
+        axisLabel: { color: muted, fontSize: 10, interval: seriesSource.length > 14 ? "auto" : 0 },
         axisTick: { show: false },
       },
       yAxis: {
@@ -335,20 +352,20 @@ export function LedgerScreen({ db }: LedgerScreenProps) {
         {
           name: "Income",
           type: "bar",
-          barMaxWidth: 16,
+          barMaxWidth: 20,
           itemStyle: { color: cssVar("--income") || "#20c997", borderRadius: [3, 3, 0, 0] },
-          data: searchDashboard.months.map(([, v]) => Math.round(v.inc * 100) / 100),
+          data: seriesSource.map(([, v]) => Math.round(v.inc * 100) / 100),
         },
         {
           name: "Expense",
           type: "bar",
-          barMaxWidth: 16,
+          barMaxWidth: 20,
           itemStyle: { color: cssVar("--spend") || "#ff6b6b", borderRadius: [3, 3, 0, 0] },
-          data: searchDashboard.months.map(([, v]) => Math.round(v.exp * 100) / 100),
+          data: seriesSource.map(([, v]) => Math.round(v.exp * 100) / 100),
         },
       ],
     };
-  }, [searchDashboard.months]);
+  }, [searchDashboard.years, searchDashboard.months, effectiveSearchGranularity]);
 
   const activeSearchFilterCount = [
     searchQuery.trim(),
@@ -386,13 +403,25 @@ export function LedgerScreen({ db }: LedgerScreenProps) {
     const timeLabel = fmtTime(tx.timestamp);
 
     return (
-      <button key={tx.id} type="button" className="mm-tx-row" onClick={() => setEditingTx(tx)}>
+      <button key={tx.id} type="button" className={`mm-tx-row ${showDate ? "has-date" : ""}`} onClick={() => setEditingTx(tx)}>
         <div className="mm-tx-cat-col">
-          <div className="mm-tx-cat-main">
-            {isTransfer && <ArrowRightLeft size={11} className="inline-icon" />}
-            {primary}
-          </div>
-          {sub && <div className="mm-tx-cat-sub">{sub}</div>}
+          {showDate ? (
+            <>
+              <div className="mm-search-date mono">{tx.date}</div>
+              <div className="mm-tx-cat-sub">
+                {isTransfer && <ArrowRightLeft size={10} className="inline-icon" />}
+                {sub ? `${primary}/${sub}` : primary}
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="mm-tx-cat-main">
+                {isTransfer && <ArrowRightLeft size={11} className="inline-icon" />}
+                {primary}
+              </div>
+              {sub && <div className="mm-tx-cat-sub">{sub}</div>}
+            </>
+          )}
         </div>
         <div className="mm-tx-mid-col">
           <div className="mm-tx-note">
@@ -400,8 +429,7 @@ export function LedgerScreen({ db }: LedgerScreenProps) {
           </div>
           <div className="mm-tx-meta">
             <span>{isTransfer ? `${accName} → ${toAccName}` : accName}</span>
-            {showDate && <span> · {tx.date}</span>}
-            {timeLabel && <span> · {timeLabel}</span>}
+            {!showDate && timeLabel && <span> · {timeLabel}</span>}
           </div>
         </div>
         <div className={`mm-tx-amt-col ${amtClass}`}>
@@ -764,7 +792,32 @@ export function LedgerScreen({ db }: LedgerScreenProps) {
 
             {searchBarOption && (
               <div style={{ marginTop: 10 }}>
-                <EChart option={searchBarOption} height={150} />
+                {searchDashboard.years.length > 1 && (
+                  <div className="section-head" style={{ marginBottom: 4 }}>
+                    <span className="muted-sm">
+                      {effectiveSearchGranularity === "year"
+                        ? `${searchDashboard.years[0][0]}–${searchDashboard.years[searchDashboard.years.length - 1][0]} by year`
+                        : `${searchDashboard.months[0][0]}–${searchDashboard.months[searchDashboard.months.length - 1][0]} by month`}
+                    </span>
+                    <div className="seg-tabs compact">
+                      <button
+                        type="button"
+                        className={effectiveSearchGranularity === "year" ? "active" : ""}
+                        onClick={() => setSearchChartGranularity("year")}
+                      >
+                        Year
+                      </button>
+                      <button
+                        type="button"
+                        className={effectiveSearchGranularity === "month" ? "active" : ""}
+                        onClick={() => setSearchChartGranularity("month")}
+                      >
+                        Month
+                      </button>
+                    </div>
+                  </div>
+                )}
+                <EChart option={searchBarOption} height={160} />
               </div>
             )}
 

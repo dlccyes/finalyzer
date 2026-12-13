@@ -1,5 +1,6 @@
 :root,
 [data-theme="light"] {
+  color-scheme: light;
   --bg: #f4f6f9;
   --surface: #ffffff;
   --surface-2: #eef2f6;
@@ -16,6 +17,7 @@
 }
 
 [data-theme="dark"] {
+  color-scheme: dark;
   --bg: #0f1319;
   --surface: #171d26;
   --surface-2: #202836;
@@ -396,6 +398,7 @@ input[type="text"],
 input[type="password"],
 input[type="number"],
 input[type="date"],
+input[type="time"],
 input[type="month"],
 input[type="search"],
 select,
@@ -2584,4 +2587,276 @@ textarea {
   color: var(--accent);
   font-weight: 600;
   justify-content: flex-start;
+}
+
+/* ---------- Money Manager Entry Screen & Search Date Column ---------- */
+.mm-tx-row.has-date {
+  grid-template-columns: 96px minmax(0, 1fr) auto;
+}
+
+.mm-search-date {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.mm-entry-backdrop {
+  align-items: stretch;
+}
+
+.mm-entry-sheet {
+  height: 100%;
+  max-height: 100vh;
+  max-width: 560px;
+  border-radius: 0;
+  border: none;
+  background: var(--bg);
+}
+
+@media (min-width: 640px) {
+  .mm-entry-backdrop {
+    align-items: center;
+  }
+  .mm-entry-sheet {
+    height: 90vh;
+    max-height: 820px;
+    border-radius: 16px;
+    border: 1px solid var(--rule);
+  }
+}
+
+.mm-entry-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: calc(10px + env(safe-area-inset-top, 0px)) 12px 8px;
+  background: var(--surface);
+}
+
+.mm-entry-header h3 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 700;
+}
+
+.mm-type-bar {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  padding: 6px 14px 12px;
+  background: var(--surface);
+}
+
+.mm-type-bar button {
+  border: 1px solid var(--rule);
+  background: var(--bg);
+  color: var(--muted);
+  padding: 8px 6px;
+  border-radius: 8px;
+  font-size: 13.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.mm-type-bar button.active.type-expense {
+  border-color: #ff6259;
+  color: #ff6259;
+  background: rgba(255, 98, 89, 0.08);
+}
+
+.mm-type-bar button.active.type-income {
+  border-color: #4dabf7;
+  color: #4dabf7;
+  background: rgba(77, 171, 247, 0.08);
+}
+
+.mm-type-bar button.active.type-transfer {
+  border-color: var(--ink);
+  color: var(--ink);
+  background: var(--surface-2);
+}
+
+.mm-entry-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 8px 16px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.mm-form-row {
+  display: grid;
+  grid-template-columns: 78px minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+  min-height: 46px;
+}
+
+.mm-form-row.clickable {
+  cursor: pointer;
+}
+
+.mm-form-label {
+  font-size: 13px;
+  color: var(--muted);
+  font-weight: 500;
+}
+
+.mm-form-field {
+  min-width: 0;
+  border-bottom: 1px solid var(--rule);
+  padding: 9px 2px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+}
+
+.mm-form-row.focused .mm-form-field {
+  border-bottom: 2px solid #ff6259;
+}
+
+.mm-entry-sheet.is-income .mm-form-row.focused .mm-form-field {
+  border-bottom-color: #4dabf7;
+}
+
+.mm-entry-sheet.is-transfer .mm-form-row.focused .mm-form-field {
+  border-bottom-color: var(--accent);
+}
+
+.mm-datetime-field {
+  gap: 14px;
+}
+
+.mm-inline-pick-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  color: var(--ink);
+  font-size: 14.5px;
+  font-weight: 500;
+  cursor: pointer;
+  padding: 2px 4px;
+  border-radius: 6px;
+}
+
+.mm-inline-pick-btn:active {
+  background: var(--surface-2);
+}
+
+.mm-amount-line {
+  gap: 6px;
+}
+
+.mm-amount-cur {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.mm-amount-val {
+  font-size: 19px;
+  font-weight: 700;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mm-amount-val.placeholder,
+.mm-field-placeholder {
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.mm-amount-eval {
+  font-size: 12.5px;
+  color: var(--accent);
+  margin-left: auto;
+}
+
+.mm-field-text {
+  font-size: 14.5px;
+  font-weight: 500;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mm-acc-line {
+  justify-content: space-between;
+}
+
+.mm-fx-line {
+  gap: 6px;
+}
+
+.mm-plain-input {
+  border: none !important;
+  background: transparent !important;
+  padding: 0 !important;
+  border-radius: 0 !important;
+  font-size: 14.5px !important;
+  color: var(--ink) !important;
+  outline: none;
+  flex: 1;
+  min-width: 0;
+}
+
+.mm-entry-actions {
+  display: flex;
+  gap: 10px;
+  margin-top: 22px;
+}
+
+.mm-save-btn {
+  flex: 2;
+  background: #ff6259;
+  border-color: #ff6259;
+  color: #fff;
+  padding: 12px;
+  font-size: 15px;
+  border-radius: 10px;
+}
+
+.mm-save-btn.is-income {
+  background: #339af0;
+  border-color: #339af0;
+}
+
+.mm-save-btn.is-transfer {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.mm-continue-btn {
+  flex: 1;
+  background: transparent;
+  border: 1px solid var(--rule);
+  color: var(--ink);
+  padding: 12px;
+  font-size: 14px;
+  border-radius: 10px;
+}
+
+.mm-docked-keypad {
+  flex-shrink: 0;
+  border-top: 1px solid var(--rule);
+  background: var(--surface);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.mm-keypad-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 14px;
+  background: var(--surface-2);
+  border-bottom: 1px solid var(--rule);
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--muted);
 }
