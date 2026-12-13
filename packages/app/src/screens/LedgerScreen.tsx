@@ -9,6 +9,7 @@ import {
 } from "@finalyzer/core";
 import { fmtFullDay, fmtMonth, usd } from "../utils/format";
 import { TransactionSheet } from "../components/TransactionSheet";
+import { PillSelector } from "../components/PickerSheet";
 
 interface LedgerScreenProps {
   db: FinDb;
@@ -185,17 +186,16 @@ export function LedgerScreen({ db }: LedgerScreenProps) {
           </button>
         </div>
 
-        <select
-          className="compact-select"
+        <PillSelector
           value={groupFilter}
-          onChange={(e) => setGroupFilter(e.target.value as "all" | TxGroup)}
-          aria-label="Filter group"
-        >
-          <option value="all">All groups</option>
-          <option value="personal">Personal</option>
-          <option value="personal_investing">Investing</option>
-          <option value="dad">Dad</option>
-        </select>
+          onChange={setGroupFilter}
+          options={[
+            { value: "all", label: "All" },
+            { value: "personal", label: "Personal" },
+            { value: "personal_investing", label: "Investing" },
+            { value: "dad", label: "Dad" },
+          ]}
+        />
       </div>
 
       {view !== "search" && (

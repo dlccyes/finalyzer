@@ -14,6 +14,7 @@ import {
 } from "@finalyzer/core";
 import { saveSettings } from "../data/db";
 import { EChart, cssVar } from "../components/EChart";
+import { PickerField, PickerSheet, PillSelector } from "../components/PickerSheet";
 import { shortMoney, usd } from "../utils/format";
 
 interface FireScreenProps {
@@ -69,6 +70,7 @@ export function FireScreen({ db }: FireScreenProps) {
   };
 
   const [inputs, setInputs] = useState<FireInputs>(buildInitial);
+  const [statePickerOpen, setStatePickerOpen] = useState(false);
   const symbol = inputs.country === "TW" ? "NT$" : "$";
 
   const { projection, error } = useMemo(() => {
@@ -208,36 +210,32 @@ export function FireScreen({ db }: FireScreenProps) {
         <div className="sim-grid">
           <div className="field-row">
             <label>Country</label>
-            <select
+            <PillSelector
               value={inputs.country}
-              onChange={(e) => {
-                const c = e.target.value as "US" | "TW";
-                setInputs(c === "TW" ? { ...TW_DEFAULTS } : buildInitial());
-              }}
-            >
-              <option value="US">United States (USD)</option>
-              <option value="TW">Taiwan (TWD)</option>
-            </select>
+              onChange={(c) => setInputs(c === "TW" ? { ...TW_DEFAULTS } : buildInitial())}
+              options={[
+                { value: "US", label: "US (USD)" },
+                { value: "TW", label: "Taiwan (TWD)" },
+              ]}
+            />
           </div>
           {inputs.country === "US" && (
-            <div className="field-row">
-              <label>State</label>
-              <select value={inputs.state} onChange={(e) => setInputs((p) => ({ ...p, state: e.target.value }))}>
-                {US_STATE_CODES.map((s) => (
-                  <option key={s} value={s}>{s}</option>
-                ))}
-              </select>
-            </div>
+            <PickerField
+              label="State"
+              valueLabel={inputs.state || "Select state"}
+              onClick={() => setStatePickerOpen(true)}
+            />
           )}
           <div className="field-row">
             <label>Filing Status</label>
-            <select
+            <PillSelector
               value={inputs.filingStatus}
-              onChange={(e) => setInputs((p) => ({ ...p, filingStatus: e.target.value as "single" | "married" }))}
-            >
-              <option value="single">Single</option>
-              <option value="married">Married</option>
-            </select>
+              onChange={(f) => setInputs((p) => ({ ...p, filingStatus: f }))}
+              options={[
+                { value: "single", label: "Single" },
+                { value: "married", label: "Married" },
+              ]}
+            />
           </div>
           <div className="field-row">
             <label>Current Age</label>
@@ -425,6 +423,18 @@ export function FireScreen({ db }: FireScreenProps) {
             </div>
           </section>
         </>
+      )}
+
+      {statePickerOpen && (
+        <PickerSheet
+          title="US State"
+          value={inputs.state}
+          searchable
+          layout="grid"
+          options={US_STATE_CODES.map((code) => ({ value: code, label: code }))}
+          onSelect={(state) => setInputs((p) => ({ ...p, state }))}
+          onClose={() => setStatePickerOpen(false)}
+        />
       )}
     </div>
   );

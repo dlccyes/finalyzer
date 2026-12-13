@@ -1,30 +1,36 @@
 import { useMemo, useState } from "react";
-import { Plus, Trash2, Edit2, CalendarCheck, X } from "lucide-react";
+import { Plus, Trash2, Edit2, CalendarCheck, X, Layers, Briefcase } from "lucide-react";
 import {
   computeBalances,
   todayIso,
   type Account,
-  type AssetGroupType,
-  type CategoryKind,
   type FinDb,
+  type Portfolio,
   type TrackedAsset,
   type TrackedAssetKind,
+  type Transaction,
   type Valuation,
 } from "@finalyzer/core";
 import {
-  deleteCategory,
+  deleteAccount,
+  deleteCurrency,
+  deletePortfolio,
   deleteTrackedAsset,
   deleteValuation,
   upsertAccount,
-  upsertAssetGroup,
-  upsertCategory,
   upsertCurrency,
+  upsertPortfolio,
   upsertTrackedAsset,
   upsertTransaction,
   upsertValuation,
   upsertValuationsBatch,
 } from "../data/db";
 import { usd } from "../utils/format";
+import { PickerField, PickerSheet, PillSelector } from "../components/PickerSheet";
+import { AccountPickerSheet, ASSET_GROUP_TYPES, groupTypeIcon } from "../components/AccountPickerSheet";
+import { AccountGroupManagerSheet } from "../components/AccountGroupManagerSheet";
+import { CategoryManagerPanel } from "../components/CategoryManagerSheet";
+import { TransactionSheet } from "../components/TransactionSheet";
 
 interface AccountsScreenProps {
   db: FinDb;
@@ -32,9 +38,24 @@ interface AccountsScreenProps {
 
 type SubTab = "accounts" | "snapshots" | "categories";
 
+const ASSET_KIND_OPTIONS: Array<{ value: TrackedAssetKind; label: string }> = [
+  { value: "brokerage", label: "Brokerage" },
+  { value: "retirement", label: "Retirement" },
+  { value: "stock", label: "Stock" },
+  { value: "crypto", label: "Crypto" },
+  { value: "cash", label: "Cash / HYSA" },
+  { value: "other", label: "Other" },
+];
+
 export function AccountsScreen({ db }: AccountsScreenProps) {
   const [subTab, setSubTab] = useState<SubTab>("accounts");
   const [showHidden, setShowHidden] = useState(false);
+
+  // Managers & Drill-downs
+  const [manageGroupsOpen, setManageGroupsOpen] = useState(false);
+  const [managePortfoliosOpen, setManagePortfoliosOpen] = useState(false);
+  const [inspectAccountId, setInspectAccountId] = useState<string | null>(null);
+  const [editingTx, setEditingTx] = useState<Transaction | "new" | null>(null);
 
   // Account editing modal
   const [editingAccount, setEditingAccount] = useState<Account | "new" | null>(null);
@@ -45,18 +66,22 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
   const [accLinkedId, setAccLinkedId] = useState("");
   const [accOpening, setAccOpening] = useState("0");
   const [accMemo, setAccMemo] = useState("");
+  const [accPicker, setAccPicker] = useState<"group" | "currency" | "linked" | null>(null);
 
   // Quick Balance Adjustment modal
   const [adjustTarget, setAdjustTarget] = useState<{ account: Account; currentBal: number } | null>(null);
   const [targetBalStr, setTargetBalStr] = useState("");
 
-  // Group/Currency quick-add
-  const [newGroupName, setNewGroupName] = useState("");
-  const [newGroupType, setNewGroupType] = useState<AssetGroupType>("bank");
+  // Currency quick-add
   const [newCurIso, setNewCurIso] = useState("");
   const [newCurRate, setNewCurRate] = useState("1");
 
-  // TrackMyStats state
+  // TrackMyStats Portfolio editor
+  const [newPfName, setNewPfName] = useState("");
+  const [newPfOwn, setNewPfOwn] = useState("100");
+  const [editingPf, setEditingPf] = useState<Portfolio | null>(null);
+
+  // TrackMyStats Assets & Valuations
   const [pfFilter, setPfFilter] = useState<string>("all");
   const [selectedAssetId, setSelectedAssetId] = useState<string | null>(null);
   const [editingAsset, setEditingAsset] = useState<TrackedAsset | "new" | null>(null);
@@ -65,6 +90,7 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
   const [taKind, setTaKind] = useState<TrackedAssetKind>("brokerage");
   const [taIsCash, setTaIsCash] = useState(false);
   const [taMmAccountId, setTaMmAccountId] = useState("");
+  const [taMmPickerOpen, setTaMmPickerOpen] = useState(false);
 
   // Valuation form
   const [valDate, setValDate] = useState(() => todayIso());
@@ -77,11 +103,6 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
   const [batchOpen, setBatchOpen] = useState(false);
   const [batchDate, setBatchDate] = useState(() => todayIso());
   const [batchValues, setBatchValues] = useState<Record<string, { qty: string; debt: string }>>({});
-
-  // Categories state
-  const [catKind, setCatKind] = useState<CategoryKind>("expense");
-  const [newCatName, setNewCatName] = useState("");
-  const [newCatParentId, setNewCatParentId] = useState("");
 
   const balances = useMemo(() => computeBalances(db, showHidden), [db, showHidden]);
   const liveGroups = useMemo(
@@ -105,28 +126,41 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
     [db.trackedAssets],
   );
   const liveVals = useMemo(() => db.valuations.filter((v) => !v.deletedAt), [db.valuations]);
+  const catById = useMemo(() => new Map(db.categories.map((c) => [c.id, c])), [db.categories]);
 
   const groupedBalances = useMemo(() => {
-    const map = new Map<string, { groupName: string; items: typeof balances.items; totalMain: number }>();
+    const map = new Map<
+      string,
+      { groupId: string; groupName: string; groupType: (typeof liveGroups)[number]["type"] | undefined; items: typeof balances.items; totalMain: number }
+    >();
+    // Show all active groups even if empty so newly created account types are immediately visible
+    for (const g of liveGroups) {
+      map.set(g.id, { groupId: g.id, groupName: g.name, groupType: g.type, items: [], totalMain: 0 });
+    }
     for (const item of balances.items) {
       const gId = item.group?.id ?? "other";
-      const gName = item.group?.name ?? "Other";
       let entry = map.get(gId);
       if (!entry) {
-        entry = { groupName: gName, items: [], totalMain: 0 };
+        entry = {
+          groupId: gId,
+          groupName: item.group?.name ?? "Other",
+          groupType: item.group?.type,
+          items: [],
+          totalMain: 0,
+        };
         map.set(gId, entry);
       }
       entry.items.push(item);
       if (!item.isDebitRolled) entry.totalMain += item.balanceMain;
     }
     return [...map.values()];
-  }, [balances]);
+  }, [balances, liveGroups]);
 
-  const openAccountEditor = (acc: Account | "new") => {
+  const openAccountEditor = (acc: Account | "new", prefillGroupId?: string) => {
     if (acc === "new") {
       setEditingAccount("new");
       setAccName("");
-      setAccGroupId(liveGroups[0]?.id ?? "");
+      setAccGroupId(prefillGroupId ?? liveGroups[0]?.id ?? "");
       setAccCurId(liveCurrencies[0]?.id ?? "");
       setAccStatus("active");
       setAccLinkedId("");
@@ -245,9 +279,7 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
       if (!Number.isFinite(qty)) continue;
       entries.push({ assetId: a.id, date: batchDate, quantity: qty, debt });
     }
-    if (entries.length > 0) {
-      await upsertValuationsBatch(entries);
-    }
+    if (entries.length > 0) await upsertValuationsBatch(entries);
     setBatchOpen(false);
   };
 
@@ -283,11 +315,21 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
     setValNote("");
   };
 
-  const liveCats = useMemo(
-    () => db.categories.filter((c) => !c.deletedAt && c.type === catKind).sort((a, b) => a.order - b.order),
-    [db.categories, catKind],
-  );
-  const parentCats = useMemo(() => liveCats.filter((c) => !c.parentId), [liveCats]);
+  const inspectedItem = inspectAccountId
+    ? balances.items.find((i) => i.account.id === inspectAccountId) ?? null
+    : null;
+  const inspectedTxs = useMemo(() => {
+    if (!inspectAccountId) return [];
+    return db.transactions
+      .filter((t) => !t.deletedAt && (t.accountId === inspectAccountId || t.toAccountId === inspectAccountId))
+      .sort((a, b) => (a.date !== b.date ? (a.date > b.date ? -1 : 1) : b.timestamp - a.timestamp))
+      .slice(0, 120);
+  }, [db.transactions, inspectAccountId]);
+
+  const selectedAccGroup = liveGroups.find((g) => g.id === accGroupId);
+  const selectedAccCurrency = liveCurrencies.find((c) => c.id === accCurId);
+  const selectedLinkedAccount = liveAccounts.find((a) => a.id === accLinkedId);
+  const selectedTaMmAccount = liveAccounts.find((a) => a.id === taMmAccountId);
 
   return (
     <div className="page-pad">
@@ -320,130 +362,136 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
             </div>
           </div>
 
-          <div className="action-bar">
+          <div className="action-bar wrap">
             <label className="inline-check">
               <input type="checkbox" checked={showHidden} onChange={(e) => setShowHidden(e.target.checked)} />
               Show hidden
             </label>
-            <button type="button" className="btn btn-sm btn-primary" onClick={() => openAccountEditor("new")}>
-              <Plus size={15} /> Add Account
-            </button>
-          </div>
-
-          {groupedBalances.map((grp) => (
-            <div key={grp.groupName} className="card group-card">
-              <div className="group-head">
-                <strong>{grp.groupName}</strong>
-                <span>{usd(grp.totalMain)}</span>
-              </div>
-              <div className="acc-list">
-                {grp.items.map((item) => (
-                  <div key={item.account.id} className="acc-row">
-                    <div className="acc-info">
-                      <div className="acc-name">
-                        {item.account.name}
-                        {item.account.status !== "active" && (
-                          <span className="badge">{item.account.status}</span>
-                        )}
-                      </div>
-                      <div className="muted-sm">
-                        {item.isDebitRolled
-                          ? `Debit → ${item.linkedAccountName ?? "?"}`
-                          : item.lastTxDate
-                            ? `Last tx ${item.lastTxDate}`
-                            : "No transactions yet"}
-                      </div>
-                    </div>
-                    <div className="acc-right">
-                      <div className={`acc-bal ${item.balanceMain < 0 ? "amt-exp" : ""}`}>
-                        {usd(item.balanceMain)}
-                      </div>
-                      {item.currency && item.currency.iso !== db.settings.mainCurrencyIso && (
-                        <div className="muted-sm">
-                          {item.balance.toLocaleString("en-US")} {item.currency.iso}
-                        </div>
-                      )}
-                      <div className="row-actions">
-                        <button
-                          type="button"
-                          className="btn-link"
-                          onClick={() => {
-                            setAdjustTarget({ account: item.account, currentBal: item.balance });
-                            setTargetBalStr(String(item.balance));
-                          }}
-                        >
-                          Adjust
-                        </button>
-                        <button
-                          type="button"
-                          className="btn-link"
-                          onClick={() => openAccountEditor(item.account)}
-                        >
-                          Edit
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          ))}
-
-          <div className="card">
-            <h4 className="section-mini-title">Add Asset Group</h4>
-            <div className="inline-form">
-              <input
-                type="text"
-                placeholder="Group name (e.g. Brokerage)"
-                value={newGroupName}
-                onChange={(e) => setNewGroupName(e.target.value)}
-              />
-              <select value={newGroupType} onChange={(e) => setNewGroupType(e.target.value as AssetGroupType)}>
-                <option value="cash">Cash</option>
-                <option value="bank">Bank</option>
-                <option value="credit">Credit Card</option>
-                <option value="debit">Debit Card</option>
-                <option value="investment">Investment</option>
-                <option value="loan">Loan</option>
-                <option value="other">Other</option>
-              </select>
-              <button
-                type="button"
-                className="btn btn-sm"
-                onClick={async () => {
-                  if (!newGroupName.trim()) return;
-                  await upsertAssetGroup({
-                    name: newGroupName.trim(),
-                    type: newGroupType,
-                    order: liveGroups.length,
-                  });
-                  setNewGroupName("");
-                }}
-              >
-                Add
+            <div className="row-actions">
+              <button type="button" className="btn btn-sm" onClick={() => setManageGroupsOpen(true)}>
+                <Layers size={14} /> Account Types
+              </button>
+              <button type="button" className="btn btn-sm btn-primary" onClick={() => openAccountEditor("new")}>
+                <Plus size={15} /> Add Account
               </button>
             </div>
           </div>
 
+          {groupedBalances.map((grp) => (
+            <div key={grp.groupId} className="card group-card">
+              <div className="group-head">
+                <div className="group-head-left">
+                  <span className="group-icon">{groupTypeIcon(grp.groupType)}</span>
+                  <strong>{grp.groupName}</strong>
+                </div>
+                <div className="row-actions">
+                  <span className="mono">{usd(grp.totalMain)}</span>
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    title={`Add account to ${grp.groupName}`}
+                    onClick={() => openAccountEditor("new", grp.groupId)}
+                  >
+                    <Plus size={16} />
+                  </button>
+                </div>
+              </div>
+              {grp.items.length === 0 ? (
+                <p className="muted-sm" style={{ padding: "4px 2px" }}>
+                  No accounts in this group yet.
+                </p>
+              ) : (
+                <div className="acc-list">
+                  {grp.items.map((item) => (
+                    <div
+                      key={item.account.id}
+                      className="acc-row clickable"
+                      onClick={() => setInspectAccountId(item.account.id)}
+                    >
+                      <div className="acc-info">
+                        <div className="acc-name">
+                          {item.account.name}
+                          {item.account.status !== "active" && (
+                            <span className="badge">{item.account.status}</span>
+                          )}
+                        </div>
+                        <div className="muted-sm">
+                          {item.isDebitRolled
+                            ? `Debit → ${item.linkedAccountName ?? "?"}`
+                            : item.lastTxDate
+                              ? `Last tx ${item.lastTxDate}`
+                              : "No transactions yet"}
+                        </div>
+                      </div>
+                      <div className="acc-right">
+                        <div className={`acc-bal ${item.balanceMain < 0 ? "amt-exp" : ""}`}>
+                          {usd(item.balanceMain)}
+                        </div>
+                        {item.currency && item.currency.iso !== db.settings.mainCurrencyIso && (
+                          <div className="muted-sm">
+                            {item.balance.toLocaleString("en-US")} {item.currency.iso}
+                          </div>
+                        )}
+                        <div className="row-actions" onClick={(e) => e.stopPropagation()}>
+                          <button
+                            type="button"
+                            className="btn-link"
+                            onClick={() => {
+                              setAdjustTarget({ account: item.account, currentBal: item.balance });
+                              setTargetBalStr(String(item.balance));
+                            }}
+                          >
+                            Adjust
+                          </button>
+                          <button
+                            type="button"
+                            className="btn-link"
+                            onClick={() => openAccountEditor(item.account)}
+                          >
+                            Edit
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          ))}
+
           <div className="card">
-            <h4 className="section-mini-title">Currencies & Exchange Rates (to {db.settings.mainCurrencyIso})</h4>
+            <h4 className="section-mini-title">Currencies &amp; Exchange Rates (to {db.settings.mainCurrencyIso})</h4>
             <div className="cur-list">
               {liveCurrencies.map((c) => (
                 <div key={c.id} className="cur-row">
                   <strong>{c.iso}</strong>
                   <span className="muted-sm">{c.name}</span>
-                  <input
-                    type="number"
-                    step="0.0001"
-                    disabled={c.isMain}
-                    defaultValue={c.rateToMain}
-                    onBlur={(e) => {
-                      const r = Number(e.target.value);
-                      if (Number.isFinite(r) && r > 0 && r !== c.rateToMain) {
-                        void upsertCurrency({ ...c, rateToMain: r });
-                      }
-                    }}
-                  />
+                  <div className="row-actions">
+                    <input
+                      type="number"
+                      step="0.0001"
+                      disabled={c.isMain}
+                      defaultValue={c.rateToMain}
+                      style={{ maxWidth: 96 }}
+                      onBlur={(e) => {
+                        const r = Number(e.target.value);
+                        if (Number.isFinite(r) && r > 0 && r !== c.rateToMain) {
+                          void upsertCurrency({ ...c, rateToMain: r });
+                        }
+                      }}
+                    />
+                    {!c.isMain && (
+                      <button
+                        type="button"
+                        className="icon-btn danger"
+                        onClick={() => {
+                          if (confirm(`Delete currency ${c.iso}?`)) void deleteCurrency(c.id);
+                        }}
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    )}
+                  </div>
                 </div>
               ))}
             </div>
@@ -490,21 +538,20 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
       {subTab === "snapshots" && (
         <>
           <div className="action-bar wrap">
-            <select
-              className="compact-select"
+            <PillSelector
               value={pfFilter}
-              onChange={(e) => setPfFilter(e.target.value)}
-            >
-              <option value="all">All portfolios</option>
-              {livePortfolios.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name} ({p.ownership}%)
-                </option>
-              ))}
-            </select>
+              onChange={setPfFilter}
+              options={[
+                { value: "all", label: "All" },
+                ...livePortfolios.map((p) => ({ value: p.id, label: `${p.name} (${p.ownership}%)` })),
+              ]}
+            />
             <div className="row-actions">
+              <button type="button" className="btn btn-sm" onClick={() => setManagePortfoliosOpen(true)}>
+                <Briefcase size={14} /> Portfolios
+              </button>
               <button type="button" className="btn btn-sm" onClick={openBatchModal} disabled={liveAssets.length === 0}>
-                <CalendarCheck size={15} /> Month-End Update
+                <CalendarCheck size={15} /> Month-End
               </button>
               <button type="button" className="btn btn-sm btn-primary" onClick={() => openAssetEditor("new")}>
                 <Plus size={15} /> Add Asset
@@ -668,167 +715,272 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
         </>
       )}
 
-      {subTab === "categories" && (
-        <div className="card">
-          <div className="seg-tabs" style={{ marginBottom: 12 }}>
-            <button type="button" className={catKind === "expense" ? "active" : ""} onClick={() => setCatKind("expense")}>
-              Expense Categories
-            </button>
-            <button type="button" className={catKind === "income" ? "active" : ""} onClick={() => setCatKind("income")}>
-              Income Categories
-            </button>
-          </div>
+      {subTab === "categories" && <CategoryManagerPanel db={db} />}
 
-          <div className="inline-form" style={{ marginBottom: 14 }}>
-            <input
-              type="text"
-              placeholder="New category or subcategory name"
-              value={newCatName}
-              onChange={(e) => setNewCatName(e.target.value)}
-            />
-            <select value={newCatParentId} onChange={(e) => setNewCatParentId(e.target.value)}>
-              <option value="">Top-level</option>
-              {parentCats.map((p) => (
-                <option key={p.id} value={p.id}>
-                  Under: {p.name}
-                </option>
-              ))}
-            </select>
-            <button
-              type="button"
-              className="btn btn-sm btn-primary"
-              onClick={async () => {
-                if (!newCatName.trim()) return;
-                await upsertCategory({
-                  type: catKind,
-                  parentId: newCatParentId || null,
-                  name: newCatName.trim(),
-                  order: liveCats.length,
-                });
-                setNewCatName("");
-              }}
-            >
-              Add
-            </button>
-          </div>
+      {/* Account Group / Type Manager Sheet */}
+      {manageGroupsOpen && (
+        <AccountGroupManagerSheet db={db} onClose={() => setManageGroupsOpen(false)} />
+      )}
 
-          <div className="cat-tree">
-            {parentCats.map((p) => {
-              const subs = liveCats.filter((c) => c.parentId === p.id);
-              return (
-                <div key={p.id} className="cat-node">
-                  <div className="cat-node-row">
-                    <strong>{p.name}</strong>
-                    <button
-                      type="button"
-                      className="btn-link danger"
-                      onClick={() => {
-                        if (confirm(`Delete "${p.name}" and its subcategories?`)) void deleteCategory(p.id);
-                      }}
-                    >
-                      Delete
-                    </button>
-                  </div>
-                  {subs.length > 0 && (
-                    <div className="cat-subs">
-                      {subs.map((s) => (
-                        <div key={s.id} className="cat-sub-chip">
-                          <span>{s.name}</span>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              if (confirm(`Delete subcategory "${s.name}"?`)) void deleteCategory(s.id);
-                            }}
-                          >
-                            ×
-                          </button>
+      {/* Account Transactions Drill-Down Sheet */}
+      {inspectedItem && (
+        <div
+          className="modal-backdrop"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setInspectAccountId(null);
+          }}
+        >
+          <div className="modal-sheet tall wide">
+            <div className="sheet-handle-wrap"><span className="sheet-handle" /></div>
+            <div className="modal-header">
+              <div>
+                <h3>{inspectedItem.account.name}</h3>
+                <p className="muted-sm">
+                  {inspectedItem.group?.name} · Balance: <strong>{usd(inspectedItem.balanceMain)}</strong>
+                </p>
+              </div>
+              <div className="modal-header-actions">
+                <button
+                  type="button"
+                  className="btn btn-sm btn-primary"
+                  onClick={() => setEditingTx("new")}
+                >
+                  <Plus size={14} /> Add Tx
+                </button>
+                <button type="button" className="icon-btn" onClick={() => setInspectAccountId(null)}>
+                  <X size={20} />
+                </button>
+              </div>
+            </div>
+            <div className="modal-body">
+              {inspectedTxs.length === 0 ? (
+                <p className="muted-sm" style={{ textAlign: "center", padding: 20 }}>
+                  No transactions on this account yet.
+                </p>
+              ) : (
+                <div className="tx-list">
+                  {inspectedTxs.map((tx) => {
+                    const c = tx.categoryId ? catById.get(tx.categoryId) : undefined;
+                    const p = c?.parentId ? catById.get(c.parentId) : undefined;
+                    const catText =
+                      tx.type === "transfer"
+                        ? "Transfer"
+                        : c
+                          ? p
+                            ? `${p.name} › ${c.name}`
+                            : c.name
+                          : tx.type;
+                    const isOut =
+                      tx.type === "expense" ||
+                      tx.type === "adjust_out" ||
+                      (tx.type === "transfer" && tx.accountId === inspectedItem.account.id);
+                    return (
+                      <button
+                        key={tx.id}
+                        type="button"
+                        className="tx-row"
+                        onClick={() => setEditingTx(tx)}
+                      >
+                        <div className="tx-left">
+                          <div className="tx-cat">{tx.date} · {catText}</div>
+                          <div className="tx-note">{tx.note || "(no note)"}</div>
                         </div>
-                      ))}
-                    </div>
-                  )}
+                        <div className={`tx-right ${isOut ? "amt-exp" : "amt-inc"}`}>
+                          <div className="tx-amt">
+                            {isOut ? "−" : "+"}
+                            {usd(Math.abs(tx.amountMain))}
+                          </div>
+                        </div>
+                      </button>
+                    );
+                  })}
                 </div>
-              );
-            })}
+              )}
+            </div>
           </div>
         </div>
       )}
 
-      {/* Account Editor Modal */}
+      {editingTx && (
+        <TransactionSheet
+          db={db}
+          initial={editingTx === "new" ? null : editingTx}
+          defaultAccountId={inspectAccountId ?? undefined}
+          onClose={() => setEditingTx(null)}
+        />
+      )}
+
+      {/* Account Editor Modal (ZERO <select> elements!) */}
       {editingAccount && (
-        <div className="modal-backdrop" onClick={(e) => { if (e.target === e.currentTarget) setEditingAccount(null); }}>
+        <div
+          className="modal-backdrop"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setEditingAccount(null);
+          }}
+        >
           <div className="modal-sheet">
+            <div className="sheet-handle-wrap"><span className="sheet-handle" /></div>
             <div className="modal-header">
               <h3>{editingAccount === "new" ? "Add Account" : "Edit Account"}</h3>
-              <button type="button" className="icon-btn" onClick={() => setEditingAccount(null)}>
-                <X size={20} />
-              </button>
+              <div className="modal-header-actions">
+                {editingAccount !== "new" && (
+                  <button
+                    type="button"
+                    className="icon-btn danger"
+                    onClick={async () => {
+                      if (!confirm(`Delete account "${editingAccount.name}"?`)) return;
+                      await deleteAccount(editingAccount.id);
+                      setEditingAccount(null);
+                    }}
+                  >
+                    <Trash2 size={18} />
+                  </button>
+                )}
+                <button type="button" className="icon-btn" onClick={() => setEditingAccount(null)}>
+                  <X size={20} />
+                </button>
+              </div>
             </div>
             <div className="modal-body">
               <div className="field-row">
                 <label>Account Name</label>
-                <input type="text" value={accName} onChange={(e) => setAccName(e.target.value)} />
+                <input
+                  type="text"
+                  placeholder="e.g. Chase Sapphire, Amex Savings"
+                  value={accName}
+                  onChange={(e) => setAccName(e.target.value)}
+                />
               </div>
-              <div className="field-grid-2">
-                <div className="field-row">
-                  <label>Group</label>
-                  <select value={accGroupId} onChange={(e) => setAccGroupId(e.target.value)}>
-                    {liveGroups.map((g) => (
-                      <option key={g.id} value={g.id}>{g.name}</option>
-                    ))}
-                  </select>
-                </div>
-                <div className="field-row">
-                  <label>Currency</label>
-                  <select value={accCurId} onChange={(e) => setAccCurId(e.target.value)}>
-                    {liveCurrencies.map((c) => (
-                      <option key={c.id} value={c.id}>{c.iso}</option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-              <div className="field-grid-2">
-                <div className="field-row">
-                  <label>Opening Balance</label>
-                  <input type="number" step="0.01" value={accOpening} onChange={(e) => setAccOpening(e.target.value)} />
-                </div>
-                <div className="field-row">
-                  <label>Status</label>
-                  <select value={accStatus} onChange={(e) => setAccStatus(e.target.value as "active" | "hidden" | "deleted")}>
-                    <option value="active">Active</option>
-                    <option value="hidden">Hidden</option>
-                    <option value="deleted">Deleted</option>
-                  </select>
-                </div>
-              </div>
+
+              <PickerField
+                label="Account Type (Group)"
+                valueLabel={selectedAccGroup?.name ?? ""}
+                subLabel={
+                  selectedAccGroup
+                    ? ASSET_GROUP_TYPES.find((t) => t.value === selectedAccGroup.type)?.label
+                    : undefined
+                }
+                icon={groupTypeIcon(selectedAccGroup?.type)}
+                onClick={() => setAccPicker("group")}
+              />
+
+              <PickerField
+                label="Currency"
+                valueLabel={selectedAccCurrency ? `${selectedAccCurrency.iso} — ${selectedAccCurrency.name}` : ""}
+                onClick={() => setAccPicker("currency")}
+              />
+
               <div className="field-row">
-                <label>Linked Bank Account (for debit/credit cards)</label>
-                <select value={accLinkedId} onChange={(e) => setAccLinkedId(e.target.value)}>
-                  <option value="">None</option>
-                  {liveAccounts.map((a) => (
-                    <option key={a.id} value={a.id}>{a.name}</option>
-                  ))}
-                </select>
+                <label>Opening Balance</label>
+                <input
+                  type="number"
+                  step="0.01"
+                  value={accOpening}
+                  onChange={(e) => setAccOpening(e.target.value)}
+                />
               </div>
+
+              <div className="field-row">
+                <label>Status</label>
+                <PillSelector
+                  value={accStatus}
+                  onChange={setAccStatus}
+                  options={[
+                    { value: "active", label: "Active" },
+                    { value: "hidden", label: "Hidden" },
+                    { value: "deleted", label: "Deleted" },
+                  ]}
+                />
+              </div>
+
+              <PickerField
+                label="Linked Bank Account (for debit/credit cards)"
+                valueLabel={selectedLinkedAccount?.name ?? ""}
+                placeholder="None"
+                onClick={() => setAccPicker("linked")}
+              />
+
               <div className="field-row">
                 <label>Memo</label>
                 <input type="text" value={accMemo} onChange={(e) => setAccMemo(e.target.value)} />
               </div>
             </div>
             <div className="modal-footer">
-              <button type="button" className="btn btn-ghost" onClick={() => setEditingAccount(null)}>Cancel</button>
-              <button type="button" className="btn btn-primary" onClick={saveAccount}>Save</button>
+              <button type="button" className="btn btn-ghost" onClick={() => setEditingAccount(null)}>
+                Cancel
+              </button>
+              <button type="button" className="btn btn-primary" onClick={saveAccount}>
+                Save
+              </button>
             </div>
           </div>
+
+          {accPicker === "group" && (
+            <PickerSheet
+              title="Account Type (Group)"
+              value={accGroupId}
+              options={liveGroups.map((g) => ({
+                value: g.id,
+                label: g.name,
+                subtitle: ASSET_GROUP_TYPES.find((t) => t.value === g.type)?.desc,
+                icon: groupTypeIcon(g.type),
+              }))}
+              headerAction={{
+                label: "Manage Types",
+                onClick: () => {
+                  setAccPicker(null);
+                  setManageGroupsOpen(true);
+                },
+              }}
+              onSelect={setAccGroupId}
+              onClose={() => setAccPicker(null)}
+            />
+          )}
+
+          {accPicker === "currency" && (
+            <PickerSheet
+              title="Currency"
+              value={accCurId}
+              options={liveCurrencies.map((c) => ({
+                value: c.id,
+                label: `${c.iso} (${c.symbol})`,
+                subtitle: c.name,
+                rightText: c.isMain ? "Main" : `×${c.rateToMain}`,
+              }))}
+              onSelect={setAccCurId}
+              onClose={() => setAccPicker(null)}
+            />
+          )}
+
+          {accPicker === "linked" && (
+            <AccountPickerSheet
+              db={db}
+              title="Linked Bank Account"
+              value={accLinkedId}
+              excludeId={editingAccount === "new" ? undefined : editingAccount.id}
+              allowClear={{ label: "None (unlinked)" }}
+              onSelect={setAccLinkedId}
+              onClose={() => setAccPicker(null)}
+            />
+          )}
         </div>
       )}
 
       {/* Balance Adjustment Modal */}
       {adjustTarget && (
-        <div className="modal-backdrop" onClick={(e) => { if (e.target === e.currentTarget) setAdjustTarget(null); }}>
+        <div
+          className="modal-backdrop"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setAdjustTarget(null);
+          }}
+        >
           <div className="modal-sheet small">
+            <div className="sheet-handle-wrap"><span className="sheet-handle" /></div>
             <div className="modal-header">
               <h3>Adjust Balance · {adjustTarget.account.name}</h3>
-              <button type="button" className="icon-btn" onClick={() => setAdjustTarget(null)}><X size={20} /></button>
+              <button type="button" className="icon-btn" onClick={() => setAdjustTarget(null)}>
+                <X size={20} />
+              </button>
             </div>
             <div className="modal-body">
               <p className="muted-sm">Current balance: {adjustTarget.currentBal.toFixed(2)}</p>
@@ -844,79 +996,212 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
               </div>
             </div>
             <div className="modal-footer">
-              <button type="button" className="btn btn-ghost" onClick={() => setAdjustTarget(null)}>Cancel</button>
-              <button type="button" className="btn btn-primary" onClick={applyBalanceAdjust}>Record Difference</button>
+              <button type="button" className="btn btn-ghost" onClick={() => setAdjustTarget(null)}>
+                Cancel
+              </button>
+              <button type="button" className="btn btn-primary" onClick={applyBalanceAdjust}>
+                Record Difference
+              </button>
             </div>
           </div>
         </div>
       )}
 
-      {/* Tracked Asset Editor Modal */}
-      {editingAsset && (
-        <div className="modal-backdrop" onClick={(e) => { if (e.target === e.currentTarget) setEditingAsset(null); }}>
+      {/* TrackMyStats Portfolios Manager Modal */}
+      {managePortfoliosOpen && (
+        <div
+          className="modal-backdrop picker-backdrop"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setManagePortfoliosOpen(false);
+          }}
+        >
           <div className="modal-sheet">
+            <div className="sheet-handle-wrap"><span className="sheet-handle" /></div>
+            <div className="modal-header">
+              <h3>TrackMyStats Portfolios</h3>
+              <button type="button" className="icon-btn" onClick={() => setManagePortfoliosOpen(false)}>
+                <X size={20} />
+              </button>
+            </div>
+            <div className="modal-body">
+              <div className="cat-mgr-list">
+                {livePortfolios.map((p) => (
+                  <div key={p.id} className="cat-mgr-card">
+                    <div className="cat-mgr-row">
+                      <div className="cat-mgr-title">
+                        <strong>{p.name}</strong>
+                        <span className="muted-sm">{p.ownership}% ownership</span>
+                      </div>
+                      <div className="mgr-actions">
+                        <button
+                          type="button"
+                          className="icon-btn"
+                          onClick={() => {
+                            setEditingPf(p);
+                            setNewPfName(p.name);
+                            setNewPfOwn(String(p.ownership));
+                          }}
+                        >
+                          <Edit2 size={15} />
+                        </button>
+                        {livePortfolios.length > 1 && (
+                          <button
+                            type="button"
+                            className="icon-btn danger"
+                            onClick={() => {
+                              if (confirm(`Delete portfolio "${p.name}"?`)) void deletePortfolio(p.id);
+                            }}
+                          >
+                            <Trash2 size={15} />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+              <div className="inline-form" style={{ marginTop: 8 }}>
+                <input
+                  type="text"
+                  placeholder="Portfolio name (e.g. joint)"
+                  value={newPfName}
+                  onChange={(e) => setNewPfName(e.target.value)}
+                />
+                <input
+                  type="number"
+                  min={1}
+                  max={100}
+                  placeholder="Ownership %"
+                  value={newPfOwn}
+                  onChange={(e) => setNewPfOwn(e.target.value)}
+                  style={{ maxWidth: 100 }}
+                />
+                <button
+                  type="button"
+                  className="btn btn-sm btn-primary"
+                  onClick={async () => {
+                    if (!newPfName.trim()) return;
+                    const own = Math.max(1, Math.min(100, Number(newPfOwn) || 100));
+                    await upsertPortfolio({
+                      id: editingPf?.id,
+                      name: newPfName.trim(),
+                      ownership: own,
+                      order: editingPf?.order ?? livePortfolios.length,
+                    });
+                    setEditingPf(null);
+                    setNewPfName("");
+                    setNewPfOwn("100");
+                  }}
+                >
+                  {editingPf ? "Update" : "Add"}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Tracked Asset Editor Modal (ZERO <select> elements!) */}
+      {editingAsset && (
+        <div
+          className="modal-backdrop"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setEditingAsset(null);
+          }}
+        >
+          <div className="modal-sheet">
+            <div className="sheet-handle-wrap"><span className="sheet-handle" /></div>
             <div className="modal-header">
               <h3>{editingAsset === "new" ? "Add Tracked Asset" : "Edit Tracked Asset"}</h3>
-              <button type="button" className="icon-btn" onClick={() => setEditingAsset(null)}><X size={20} /></button>
+              <button type="button" className="icon-btn" onClick={() => setEditingAsset(null)}>
+                <X size={20} />
+              </button>
             </div>
             <div className="modal-body">
               <div className="field-row">
                 <label>Asset Name</label>
-                <input type="text" placeholder="e.g. Robinhood Individual" value={taName} onChange={(e) => setTaName(e.target.value)} />
+                <input
+                  type="text"
+                  placeholder="e.g. Robinhood Individual"
+                  value={taName}
+                  onChange={(e) => setTaName(e.target.value)}
+                />
               </div>
-              <div className="field-grid-2">
-                <div className="field-row">
-                  <label>Portfolio</label>
-                  <select value={taPfId} onChange={(e) => setTaPfId(e.target.value)}>
-                    {livePortfolios.map((p) => (
-                      <option key={p.id} value={p.id}>{p.name} ({p.ownership}%)</option>
-                    ))}
-                  </select>
-                </div>
-                <div className="field-row">
-                  <label>Kind</label>
-                  <select value={taKind} onChange={(e) => setTaKind(e.target.value as TrackedAssetKind)}>
-                    <option value="brokerage">Brokerage</option>
-                    <option value="retirement">Retirement (401k/IRA/HSA)</option>
-                    <option value="stock">Employer Stock</option>
-                    <option value="crypto">Crypto</option>
-                    <option value="cash">Cash / HYSA</option>
-                    <option value="other">Other</option>
-                  </select>
-                </div>
-              </div>
+
               <div className="field-row">
-                <label>Replaces Money Manager Brokerage Account (optional)</label>
-                <select value={taMmAccountId} onChange={(e) => setTaMmAccountId(e.target.value)}>
-                  <option value="">None</option>
-                  {liveAccounts.map((a) => (
-                    <option key={a.id} value={a.id}>{a.name}</option>
-                  ))}
-                </select>
-                <span className="muted-sm">
-                  When linked, transfers into this account count as investment deposits and snapshot change minus transfers counts as investment gain.
-                </span>
+                <label>Portfolio</label>
+                <PillSelector
+                  value={taPfId}
+                  onChange={setTaPfId}
+                  options={livePortfolios.map((p) => ({
+                    value: p.id,
+                    label: `${p.name} (${p.ownership}%)`,
+                  }))}
+                />
               </div>
+
+              <div className="field-row">
+                <label>Asset Kind</label>
+                <PillSelector value={taKind} onChange={setTaKind} options={ASSET_KIND_OPTIONS} />
+              </div>
+
+              <PickerField
+                label="Replaces Money Manager Brokerage Account (optional)"
+                valueLabel={selectedTaMmAccount?.name ?? ""}
+                placeholder="None"
+                onClick={() => setTaMmPickerOpen(true)}
+              />
+              <span className="muted-sm">
+                When linked, transfers into this account count as investment deposits and snapshot change minus transfers counts as investment gain.
+              </span>
+
               <label className="inline-check">
-                <input type="checkbox" checked={taIsCash || taKind === "cash"} onChange={(e) => setTaIsCash(e.target.checked)} />
-                Cash account (include in Net Worth only; Money Manager already tracks its income/spending)
+                <input
+                  type="checkbox"
+                  checked={taIsCash || taKind === "cash"}
+                  onChange={(e) => setTaIsCash(e.target.checked)}
+                />
+                Cash account (Net Worth only; Money Manager already tracks cash entries)
               </label>
             </div>
             <div className="modal-footer">
-              <button type="button" className="btn btn-ghost" onClick={() => setEditingAsset(null)}>Cancel</button>
-              <button type="button" className="btn btn-primary" onClick={saveTrackedAsset}>Save</button>
+              <button type="button" className="btn btn-ghost" onClick={() => setEditingAsset(null)}>
+                Cancel
+              </button>
+              <button type="button" className="btn btn-primary" onClick={saveTrackedAsset}>
+                Save
+              </button>
             </div>
           </div>
+
+          {taMmPickerOpen && (
+            <AccountPickerSheet
+              db={db}
+              title="Link Money Manager Account"
+              value={taMmAccountId}
+              allowClear={{ label: "None (not linked)" }}
+              onSelect={setTaMmAccountId}
+              onClose={() => setTaMmPickerOpen(false)}
+            />
+          )}
         </div>
       )}
 
       {/* Batch Month-End Update Modal */}
       {batchOpen && (
-        <div className="modal-backdrop" onClick={(e) => { if (e.target === e.currentTarget) setBatchOpen(false); }}>
+        <div
+          className="modal-backdrop"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setBatchOpen(false);
+          }}
+        >
           <div className="modal-sheet tall">
+            <div className="sheet-handle-wrap"><span className="sheet-handle" /></div>
             <div className="modal-header">
               <h3>Month-End Snapshot Update</h3>
-              <button type="button" className="icon-btn" onClick={() => setBatchOpen(false)}><X size={20} /></button>
+              <button type="button" className="icon-btn" onClick={() => setBatchOpen(false)}>
+                <X size={20} />
+              </button>
             </div>
             <div className="modal-body">
               <div className="field-row">
@@ -963,8 +1248,12 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
               </div>
             </div>
             <div className="modal-footer">
-              <button type="button" className="btn btn-ghost" onClick={() => setBatchOpen(false)}>Cancel</button>
-              <button type="button" className="btn btn-primary" onClick={saveBatchSnapshots}>Save All Snapshots</button>
+              <button type="button" className="btn btn-ghost" onClick={() => setBatchOpen(false)}>
+                Cancel
+              </button>
+              <button type="button" className="btn btn-primary" onClick={saveBatchSnapshots}>
+                Save All Snapshots
+              </button>
             </div>
           </div>
         </div>

@@ -198,6 +198,58 @@ export async function upsertAssetGroup(
   return saved;
 }
 
+export async function deleteAssetGroup(id: string, reassignToGroupId?: string): Promise<void> {
+  await updateDb((db, now) => {
+    const grp = db.assetGroups.find((g) => g.id === id);
+    if (!grp) return;
+    if (reassignToGroupId) {
+      for (const a of db.accounts) {
+        if (!a.deletedAt && a.groupId === id) {
+          a.groupId = reassignToGroupId;
+          a.updatedAt = now;
+        }
+      }
+    }
+    grp.deletedAt = now;
+    grp.updatedAt = now;
+  });
+}
+
+export async function reorderAssetGroups(orderedIds: string[]): Promise<void> {
+  await updateDb((db, now) => {
+    orderedIds.forEach((id, idx) => {
+      const g = db.assetGroups.find((x) => x.id === id);
+      if (g && g.order !== idx) {
+        g.order = idx;
+        g.updatedAt = now;
+      }
+    });
+  });
+}
+
+export async function deleteAccount(id: string): Promise<void> {
+  await updateDb((db, now) => {
+    const a = db.accounts.find((x) => x.id === id);
+    if (a) {
+      a.status = "deleted";
+      a.deletedAt = now;
+      a.updatedAt = now;
+    }
+  });
+}
+
+export async function reorderAccounts(orderedIds: string[]): Promise<void> {
+  await updateDb((db, now) => {
+    orderedIds.forEach((id, idx) => {
+      const a = db.accounts.find((x) => x.id === id);
+      if (a && a.order !== idx) {
+        a.order = idx;
+        a.updatedAt = now;
+      }
+    });
+  });
+}
+
 export async function upsertCurrency(
   input: Omit<Currency, "id" | "updatedAt"> & { id?: string },
 ): Promise<Currency> {
@@ -212,6 +264,16 @@ export async function upsertCurrency(
   return saved;
 }
 
+export async function deleteCurrency(id: string): Promise<void> {
+  await updateDb((db, now) => {
+    const c = db.currencies.find((x) => x.id === id);
+    if (c && !c.isMain) {
+      c.deletedAt = now;
+      c.updatedAt = now;
+    }
+  });
+}
+
 export async function upsertCategory(
   input: Omit<Category, "id" | "updatedAt"> & { id?: string },
 ): Promise<Category> {
@@ -224,6 +286,18 @@ export async function upsertCategory(
     else db.categories.push(saved);
   });
   return saved;
+}
+
+export async function reorderCategories(orderedIds: string[]): Promise<void> {
+  await updateDb((db, now) => {
+    orderedIds.forEach((id, idx) => {
+      const c = db.categories.find((x) => x.id === id);
+      if (c && c.order !== idx) {
+        c.order = idx;
+        c.updatedAt = now;
+      }
+    });
+  });
 }
 
 export async function deleteCategory(id: string): Promise<void> {
@@ -249,6 +323,16 @@ export async function upsertPortfolio(
     else db.portfolios.push(saved);
   });
   return saved;
+}
+
+export async function deletePortfolio(id: string): Promise<void> {
+  await updateDb((db, now) => {
+    const p = db.portfolios.find((x) => x.id === id);
+    if (p) {
+      p.deletedAt = now;
+      p.updatedAt = now;
+    }
+  });
 }
 
 export async function upsertTrackedAsset(

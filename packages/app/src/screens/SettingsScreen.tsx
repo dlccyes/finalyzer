@@ -1,7 +1,9 @@
 import { useState, useSyncExternalStore } from "react";
-import { RefreshCw, Upload, Download, Trash2, Plus, Github } from "lucide-react";
-import { newId, type FinDb, type ThemeMode } from "@finalyzer/core";
+import { RefreshCw, Upload, Download, Trash2, Plus, Github, Layers, Tags, ChevronRight } from "lucide-react";
+import { newId, type CategoryKind, type FinDb, type ThemeMode } from "@finalyzer/core";
 import { clearAllLocalData, saveSettings } from "../data/db";
+import { AccountGroupManagerSheet } from "../components/AccountGroupManagerSheet";
+import { CategoryManagerPanel } from "../components/CategoryManagerSheet";
 import {
   backupToGitHub,
   connectGitHub,
@@ -46,6 +48,8 @@ export function SettingsScreen({ db, onToast }: SettingsScreenProps) {
   const [ghRepo, setGhRepo] = useState(db.settings.github?.repo ?? DEFAULT_GITHUB_REPO);
   const [ghBranch, setGhBranch] = useState(db.settings.github?.branch ?? DEFAULT_GITHUB_BRANCH);
   const [ghToken, setGhToken] = useState("");
+  const [manageGroupsOpen, setManageGroupsOpen] = useState(false);
+  const [manageCatsKind, setManageCatsKind] = useState<CategoryKind | null>(null);
 
   // Group rules & smoothing editor
   const [dadTerms, setDadTerms] = useState(db.settings.groupRules.dadTerms.join(", "));
@@ -75,6 +79,45 @@ export function SettingsScreen({ db, onToast }: SettingsScreenProps) {
 
   return (
     <div className="page-pad">
+      {/* Configuration (Realbyte Money Manager parity: direct access to Account Types & Categories) */}
+      <section className="card section-card">
+        <h3>Configuration</h3>
+        <div className="settings-nav-list">
+          <button type="button" className="settings-nav-row" onClick={() => setManageGroupsOpen(true)}>
+            <span className="settings-nav-icon"><Layers size={18} /></span>
+            <span className="settings-nav-text">
+              <strong>Account Types (Groups)</strong>
+              <span className="muted-sm">
+                {db.assetGroups.filter((g) => !g.deletedAt).length} types · add, rename, change behavior, reorder
+              </span>
+            </span>
+            <ChevronRight size={17} className="picker-trigger-chev" />
+          </button>
+          <button type="button" className="settings-nav-row" onClick={() => setManageCatsKind("expense")}>
+            <span className="settings-nav-icon"><Tags size={18} /></span>
+            <span className="settings-nav-text">
+              <strong>Expense Categories &amp; Subcategories</strong>
+              <span className="muted-sm">
+                {db.categories.filter((c) => !c.deletedAt && c.type === "expense" && !c.parentId).length} categories ·{" "}
+                {db.categories.filter((c) => !c.deletedAt && c.type === "expense" && Boolean(c.parentId)).length} subcategories
+              </span>
+            </span>
+            <ChevronRight size={17} className="picker-trigger-chev" />
+          </button>
+          <button type="button" className="settings-nav-row" onClick={() => setManageCatsKind("income")}>
+            <span className="settings-nav-icon"><Tags size={18} /></span>
+            <span className="settings-nav-text">
+              <strong>Income Categories &amp; Subcategories</strong>
+              <span className="muted-sm">
+                {db.categories.filter((c) => !c.deletedAt && c.type === "income" && !c.parentId).length} categories ·{" "}
+                {db.categories.filter((c) => !c.deletedAt && c.type === "income" && Boolean(c.parentId)).length} subcategories
+              </span>
+            </span>
+            <ChevronRight size={17} className="picker-trigger-chev" />
+          </button>
+        </div>
+      </section>
+
       {/* GitHub Sync */}
       <section className="card section-card">
         <div className="section-head">
@@ -490,6 +533,19 @@ export function SettingsScreen({ db, onToast }: SettingsScreenProps) {
           Clear All Local Data
         </button>
       </section>
+
+      {manageGroupsOpen && (
+        <AccountGroupManagerSheet db={db} onClose={() => setManageGroupsOpen(false)} />
+      )}
+
+      {manageCatsKind && (
+        <CategoryManagerPanel
+          db={db}
+          initialKind={manageCatsKind}
+          asModal
+          onClose={() => setManageCatsKind(null)}
+        />
+      )}
     </div>
   );
 }
