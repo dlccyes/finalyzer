@@ -1,6 +1,18 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import type { EChartsCoreOption } from "echarts";
-import { ChevronLeft, ChevronRight, Plus, Search, SlidersHorizontal, ArrowRightLeft, X } from "lucide-react";
+import {
+  ArrowLeft,
+  ArrowRightLeft,
+  CheckSquare,
+  ChevronLeft,
+  ChevronRight,
+  MoreVertical,
+  Plus,
+  Search,
+  SlidersHorizontal,
+  Trash2,
+  X,
+} from "lucide-react";
 import {
   classifyTransaction,
   shiftMonths,
@@ -9,8 +21,11 @@ import {
   type Transaction,
   type TxGroup,
 } from "@finalyzer/core";
+import { deleteTransactionsBatch, updateTransactionsBatch } from "../data/db";
 import { fmtFullDay, fmtMonth, pct, shortMoney, usd } from "../utils/format";
+import { useBackHandler } from "../utils/backStack";
 import { TransactionSheet } from "../components/TransactionSheet";
+import { MonthYearPickerModal } from "../components/MonthYearPickerModal";
 import { PickerField, PillSelector } from "../components/PickerSheet";
 import { CategoryPickerSheet } from "../components/CategoryPickerSheet";
 import { AccountPickerSheet } from "../components/AccountPickerSheet";
@@ -18,12 +33,14 @@ import { EChart, cssVar } from "../components/EChart";
 
 interface LedgerScreenProps {
   db: FinDb;
+  onToast?: (msg: string) => void;
 }
 
 type ViewMode = "daily" | "calendar" | "monthly" | "search";
 type SearchPeriod = "ALL" | "1M" | "6M" | "YTD" | "1Y" | "CUSTOM";
 type SearchType = "all" | "expense" | "income" | "transfer";
 type SearchSort = "date_desc" | "date_asc" | "amt_desc" | "amt_asc";
+type BulkModal = null | "date" | "category" | "account" | "note";
 
 const BADGE_COLORS = ["#ff6b6b", "#ff922b", "#fcc419", "#94d82d", "#20c997", "#22b8cf", "#5c7cfa", "#cc5de8"];
 
@@ -38,6 +55,15 @@ function fmtTime(ts: number): string {
   const d = new Date(ts);
   if (Number.isNaN(d.getTime())) return "";
   return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+}
+
+function replaceDateKeepTimeMs(dateIso: string, oldTs: number): number {
+  const [y, m, d] = dateIso.split("-").map(Number);
+  const old = oldTs ? new Date(oldTs) : new Date();
+  const hh = Number.isNaN(old.getTime()) ? 12 : old.getHours();
+  const mm = Number.isNaN(old.getTime()) ? 0 : old.getMinutes();
+  const ss = Number.isNaN(old.getTime()) ? 0 : old.getSeconds();
+  return new Date(y, (m || 1) - 1, d || 1, hh, mm, ss).getTime();
 }
 
 function dayBadgeParts(iso: string): { day: string; dow: string; my: string; isSun: boolean; isSat: boolean } {
@@ -59,7 +85,7 @@ function sortTxsNewest(a: Transaction, b: Transaction): number {
   return b.id.localeCompare(a.id);
 }
 
-export function LedgerScreen({ db }: LedgerScreenProps) {
+export function LedgerScreen({ db, onToast }: LedgerScreenProps) {
   const latestDate = useMemo(() => {
     let maxD = "";
     for (const t of db.transactions) {
@@ -74,8 +100,23 @@ export function LedgerScreen({ db }: LedgerScreenProps) {
   const [showGroupBar, setShowGroupBar] = useState(false);
   const [selectedDay, setSelectedDay] = useState<string | null>(null);
   const [editingTx, setEditingTx] = useState<Transaction | null | "new">(null);
+  const [monthPickerOpen, setMonthPickerOpen] = useState(false);
 
-  // Full Search & Filter state (#8)
+  // Multi-select & bulk edit state
+  const [selectionMode, setSelectionMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  const [bulkMenuOpen, setBulkMenuOpen] = useState(false);
+  const [bulkModal, setBulkModal] = useState<BulkModal>(null);
+  const [bulkCatKind, setBulkCatKind] = useState<"expense" | "income">("expense");
+  const [bulkDateVal, setBulkDateVal] = useState(() => todayIso());
+  const [bulkNoteVal, setBulkNoteVal] = useState("");
+
+  // Long-press gesture refs
+  const longPressTimerRef = useRef<number | null>(null);
+  const longPressStartRef = useRef<{ x: number; y: number } | null>(null);
+  const suppressNextClickRef = useRef(false);
+
+  // Full Search & Filter state
   const [searchQuery, setSearchQuery] = useState("");
   const [searchPeriod, setSearchPeriod] = useState<SearchPeriod>("ALL");
   const [searchFrom, setSearchFrom] = useState("");
@@ -91,8 +132,20 @@ export function LedgerScreen({ db }: LedgerScreenProps) {
   const [searchShowFilters, setSearchShowFilters] = useState(true);
   const [searchPicker, setSearchPicker] = useState<"catExp" | "catInc" | "account" | null>(null);
 
+  const exitSelectionMode = () => {
+    setSelectionMode(false);
+    setSelectedIds(new Set());
+    setBulkMenuOpen(false);
+    setBulkModal(null);
+  };
+
+  useBackHandler(() => setBulkMenuOpen(false), bulkMenuOpen);
+  useBackHandler(() => setBulkModal(null), bulkModal === "date" || bulkModal === "note");
+  useBackHandler(exitSelectionMode, selectionMode);
+
   const accMap = useMemo(() => new Map(db.accounts.map((a) => [a.id, a])), [db.accounts]);
   const catMap = useMemo(() => new Map(db.categories.map((c) => [c.id, c])), [db.categories]);
+  const curMap = useMemo(() => new Map(db.currencies.map((c) => [c.id, c])), [db.currencies]);
 
   const catParts = (tx: Transaction): { primary: string; sub: string } => {
     if (tx.type === "transfer") return { primary: "Transfer", sub: "" };
@@ -104,6 +157,7 @@ export function LedgerScreen({ db }: LedgerScreenProps) {
   };
 
   const liveTxs = useMemo(() => db.transactions.filter((t) => !t.deletedAt), [db.transactions]);
+  const liveTxById = useMemo(() => new Map(liveTxs.map((t) => [t.id, t])), [liveTxs]);
 
   const scopedTxs = useMemo(() => {
     if (groupFilter === "all") return liveTxs;
@@ -185,7 +239,7 @@ export function LedgerScreen({ db }: LedgerScreenProps) {
     return out;
   }, [scopedTxs, activeYear]);
 
-  // Full Search & Filter computation (#8)
+  // Full Search & Filter computation
   const searchDateBounds = useMemo<[string, string] | null>(() => {
     if (searchPeriod === "ALL") return null;
     if (searchPeriod === "1M") return [shiftMonths(latestDate, -1), latestDate];
@@ -201,7 +255,6 @@ export function LedgerScreen({ db }: LedgerScreenProps) {
     const minVal = searchMinAmt.trim() !== "" ? Number(searchMinAmt) : null;
     const maxVal = searchMaxAmt.trim() !== "" ? Number(searchMaxAmt) : null;
 
-    // Matching a parent category also includes all its subcategories!
     const matchCatIds = new Set<string>();
     if (searchCategoryId) {
       matchCatIds.add(searchCategoryId);
@@ -265,7 +318,6 @@ export function LedgerScreen({ db }: LedgerScreenProps) {
     db.settings.groupRules,
   ]);
 
-  // Quick Dashboard stats for filtered search results (#8 & #3: full date range, never truncated to 12 months)
   const searchDashboard = useMemo(() => {
     let inc = 0;
     let exp = 0;
@@ -392,6 +444,169 @@ export function LedgerScreen({ db }: LedgerScreenProps) {
     setSearchSort("date_desc");
   };
 
+  // Multi-select helpers
+  const visibleSelectableIds = useMemo(() => {
+    if (view === "search") return filteredSearchTxs.slice(0, 250).map((t) => t.id);
+    if (view === "daily" || view === "calendar") return groupedByDay.flatMap((g) => g.items.map((t) => t.id));
+    return [];
+  }, [view, filteredSearchTxs, groupedByDay]);
+
+  const selectedList = useMemo(() => {
+    const out: Transaction[] = [];
+    for (const id of selectedIds) {
+      const tx = liveTxById.get(id);
+      if (tx) out.push(tx);
+    }
+    return out;
+  }, [selectedIds, liveTxById]);
+
+  const selectedCount = selectedList.length;
+
+  const toggleSelectTx = (id: string) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const toggleSelectGroup = (ids: string[]) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      const allIn = ids.length > 0 && ids.every((id) => next.has(id));
+      for (const id of ids) {
+        if (allIn) next.delete(id);
+        else next.add(id);
+      }
+      return next;
+    });
+  };
+
+  const clearLongPress = () => {
+    if (longPressTimerRef.current !== null) {
+      window.clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+    longPressStartRef.current = null;
+  };
+
+  const startLongPress = (tx: Transaction, e: React.PointerEvent) => {
+    if (selectionMode) return;
+    if (e.button !== 0 && e.pointerType === "mouse") return;
+    clearLongPress();
+    longPressStartRef.current = { x: e.clientX, y: e.clientY };
+    longPressTimerRef.current = window.setTimeout(() => {
+      longPressTimerRef.current = null;
+      suppressNextClickRef.current = true;
+      setSelectionMode(true);
+      setSelectedIds(new Set([tx.id]));
+    }, 380);
+  };
+
+  const moveLongPress = (e: React.PointerEvent) => {
+    const start = longPressStartRef.current;
+    if (!start) return;
+    if (Math.hypot(e.clientX - start.x, e.clientY - start.y) > 10) {
+      clearLongPress();
+    }
+  };
+
+  // Bulk actions
+  const handleBulkDelete = async () => {
+    if (selectedCount === 0) return;
+    if (!confirm(`Delete ${selectedCount} selected transaction${selectedCount === 1 ? "" : "s"}?`)) return;
+    const ids = selectedList.map((t) => t.id);
+    const n = await deleteTransactionsBatch(ids);
+    exitSelectionMode();
+    onToast?.(`Deleted ${n} transaction${n === 1 ? "" : "s"}`);
+  };
+
+  const openBulkDate = () => {
+    setBulkMenuOpen(false);
+    setBulkDateVal(selectedList[0]?.date ?? todayIso());
+    setBulkModal("date");
+  };
+
+  const applyBulkDate = async () => {
+    if (!bulkDateVal || selectedCount === 0) return;
+    const ids = selectedList.map((t) => t.id);
+    const n = await updateTransactionsBatch(ids, (tx) => {
+      tx.date = bulkDateVal;
+      tx.timestamp = replaceDateKeepTimeMs(bulkDateVal, tx.timestamp);
+    });
+    exitSelectionMode();
+    onToast?.(`Updated date on ${n} transaction${n === 1 ? "" : "s"}`);
+  };
+
+  const openBulkCategory = () => {
+    setBulkMenuOpen(false);
+    const nonXfer = selectedList.filter((t) => t.type === "income" || t.type === "expense");
+    const allIncome = nonXfer.length > 0 && nonXfer.every((t) => t.type === "income");
+    setBulkCatKind(allIncome ? "income" : "expense");
+    setBulkModal("category");
+  };
+
+  const applyBulkCategory = async (categoryId: string) => {
+    if (!categoryId || selectedCount === 0) return;
+    const chosen = catMap.get(categoryId);
+    const ids = selectedList.map((t) => t.id);
+    const n = await updateTransactionsBatch(ids, (tx) => {
+      if (tx.type === "transfer" || tx.type === "adjust_in" || tx.type === "adjust_out") return false;
+      tx.categoryId = categoryId;
+      if (chosen && (chosen.type === "expense" || chosen.type === "income")) {
+        tx.type = chosen.type;
+      }
+      return true;
+    });
+    exitSelectionMode();
+    onToast?.(`Updated category on ${n} transaction${n === 1 ? "" : "s"}`);
+  };
+
+  const openBulkAccount = () => {
+    setBulkMenuOpen(false);
+    setBulkModal("account");
+  };
+
+  const applyBulkAccount = async (accountId: string) => {
+    if (!accountId || selectedCount === 0) return;
+    const acc = accMap.get(accountId);
+    const cur = acc ? curMap.get(acc.currencyId) : undefined;
+    const mainIso = db.settings.mainCurrencyIso || "USD";
+    const nextIso = cur?.iso ?? mainIso;
+    const rate = cur?.rateToMain ?? 1;
+
+    const ids = selectedList.map((t) => t.id);
+    const n = await updateTransactionsBatch(ids, (tx) => {
+      if (tx.type === "transfer" && tx.toAccountId === accountId) return false;
+      tx.accountId = accountId;
+      if (tx.currencyIso !== nextIso) {
+        tx.currencyIso = nextIso;
+        tx.amountMain = nextIso === mainIso ? tx.amount : Math.round(tx.amount * rate * 100) / 100;
+      }
+      return true;
+    });
+    exitSelectionMode();
+    onToast?.(`Updated account on ${n} transaction${n === 1 ? "" : "s"}`);
+  };
+
+  const openBulkNote = () => {
+    setBulkMenuOpen(false);
+    setBulkNoteVal(selectedList[0]?.note ?? "");
+    setBulkModal("note");
+  };
+
+  const applyBulkNote = async () => {
+    if (selectedCount === 0) return;
+    const nextNote = bulkNoteVal.trim();
+    const ids = selectedList.map((t) => t.id);
+    const n = await updateTransactionsBatch(ids, (tx) => {
+      tx.note = nextNote;
+    });
+    exitSelectionMode();
+    onToast?.(`Updated note on ${n} transaction${n === 1 ? "" : "s"}`);
+  };
+
   const renderMoneyManagerRow = (tx: Transaction, showDate = false) => {
     const accName = accMap.get(tx.accountId)?.name ?? "?";
     const toAccName = tx.toAccountId ? accMap.get(tx.toAccountId)?.name ?? "?" : "";
@@ -401,13 +616,36 @@ export function LedgerScreen({ db }: LedgerScreenProps) {
     const isTransfer = tx.type === "transfer";
     const amtClass = isInc ? "mm-amt-inc" : isExp ? "mm-amt-exp" : "mm-amt-xfer";
     const timeLabel = fmtTime(tx.timestamp);
+    const isSelected = selectionMode && selectedIds.has(tx.id);
 
     return (
-      <button key={tx.id} type="button" className={`mm-tx-row ${showDate ? "has-date" : ""}`} onClick={() => setEditingTx(tx)}>
+      <button
+        key={tx.id}
+        type="button"
+        className={`mm-tx-row ${showDate ? "has-date" : ""} ${isSelected ? "selected" : ""}`}
+        onPointerDown={(e) => startLongPress(tx, e)}
+        onPointerMove={moveLongPress}
+        onPointerUp={clearLongPress}
+        onPointerCancel={clearLongPress}
+        onContextMenu={(e) => {
+          e.preventDefault();
+        }}
+        onClick={() => {
+          if (suppressNextClickRef.current) {
+            suppressNextClickRef.current = false;
+            return;
+          }
+          if (selectionMode) {
+            toggleSelectTx(tx.id);
+          } else {
+            setEditingTx(tx);
+          }
+        }}
+      >
         <div className="mm-tx-cat-col">
           {showDate ? (
             <>
-              <div className="mm-search-date mono">{tx.date}</div>
+              <div className="mm-search-date tabular">{tx.date}</div>
               <div className="mm-tx-cat-sub">
                 {isTransfer && <ArrowRightLeft size={10} className="inline-icon" />}
                 {sub ? `${primary}/${sub}` : primary}
@@ -416,7 +654,7 @@ export function LedgerScreen({ db }: LedgerScreenProps) {
           ) : (
             <>
               <div className="mm-tx-cat-main">
-                {isTransfer && <ArrowRightLeft size={11} className="inline-icon" />}
+                {isTransfer && <ArrowRightLeft size={10} className="inline-icon" />}
                 {primary}
               </div>
               {sub && <div className="mm-tx-cat-sub">{sub}</div>}
@@ -433,11 +671,11 @@ export function LedgerScreen({ db }: LedgerScreenProps) {
           </div>
         </div>
         <div className={`mm-tx-amt-col ${amtClass}`}>
-          <div className="mm-tx-amt mono">
+          <div className="mm-tx-amt tabular">
             {usd(tx.amountMain)}
           </div>
           {tx.currencyIso !== db.settings.mainCurrencyIso && (
-            <div className="mm-tx-native mono">
+            <div className="mm-tx-native tabular">
               {tx.amount.toLocaleString("en-US")} {tx.currencyIso}
             </div>
           )}
@@ -454,79 +692,190 @@ export function LedgerScreen({ db }: LedgerScreenProps) {
     return p ? `${p.name} › ${c.name}` : c.name;
   }, [searchCategoryId, catMap]);
 
+  const allVisibleSelected =
+    visibleSelectableIds.length > 0 && visibleSelectableIds.every((id) => selectedIds.has(id));
+
   return (
-    <div className="page-pad">
-      {/* Realbyte-style Top Month/Year Bar + Quick Icons */}
-      {view !== "search" && (
-        <div className="mm-ledger-top card">
-          <div className="mm-month-nav">
-            <button
-              type="button"
-              className="icon-btn"
-              onClick={() => {
-                setYm(view === "monthly" ? `${Number(activeYear) - 1}-01` : shiftYm(ym, -1));
-                setSelectedDay(null);
-              }}
-              aria-label="Previous"
-            >
-              <ChevronLeft size={20} />
-            </button>
-            <strong>{view === "monthly" ? activeYear : fmtMonth(ym)}</strong>
-            <button
-              type="button"
-              className="icon-btn"
-              onClick={() => {
-                setYm(view === "monthly" ? `${Number(activeYear) + 1}-01` : shiftYm(ym, 1));
-                setSelectedDay(null);
-              }}
-              aria-label="Next"
-            >
-              <ChevronRight size={20} />
-            </button>
+    <div className="page-pad ledger-pad">
+      {/* Multi-Select Sticky Action Bar (matches Money Manager Screenshot 2) */}
+      {selectionMode && (
+        <div className="mm-sel-sticky">
+          <div className="mm-sel-bar">
+            <div className="mm-sel-left">
+              <button type="button" className="icon-btn mm-sel-icon" onClick={exitSelectionMode} aria-label="Exit selection">
+                <ArrowLeft size={19} />
+              </button>
+              <strong>Edit</strong>
+            </div>
+            <div className="mm-sel-right">
+              <button
+                type="button"
+                className="icon-btn mm-sel-icon"
+                disabled={selectedCount === 0}
+                onClick={() => void handleBulkDelete()}
+                aria-label="Delete selected"
+                title="Delete selected"
+              >
+                <Trash2 size={18} />
+              </button>
+              <button
+                type="button"
+                className="icon-btn mm-sel-icon"
+                disabled={selectedCount === 0}
+                onClick={() => setBulkMenuOpen((v) => !v)}
+                aria-label="Bulk edit options"
+                title="Bulk edit options"
+              >
+                <MoreVertical size={18} />
+              </button>
+            </div>
           </div>
-          <div className="row-actions">
-            <button
-              type="button"
-              className={`icon-btn ${groupFilter !== "all" || showGroupBar ? "active" : ""}`}
-              onClick={() => setShowGroupBar((v) => !v)}
-              title="Filter by group"
-            >
-              <SlidersHorizontal size={18} />
-            </button>
-            <button
-              type="button"
-              className="icon-btn"
-              onClick={() => setView("search")}
-              title="Full search & filters"
-            >
-              <Search size={18} />
-            </button>
+
+          <div className="mm-sel-subbar">
+            <span>{selectedCount}(s) selected</span>
+            {visibleSelectableIds.length > 0 && (
+              <button
+                type="button"
+                className="mm-sel-all-btn"
+                onClick={() => toggleSelectGroup(visibleSelectableIds)}
+              >
+                {allVisibleSelected ? "Deselect all" : "Select all"}
+              </button>
+            )}
           </div>
+
+          {bulkMenuOpen && (
+            <>
+              <div className="mm-menu-scrim" onClick={() => setBulkMenuOpen(false)} />
+              <div className="mm-sel-menu" role="menu">
+                <button type="button" role="menuitem" onClick={openBulkDate}>
+                  Edit All Dates
+                </button>
+                <button type="button" role="menuitem" onClick={openBulkCategory}>
+                  Edit All Categories
+                </button>
+                <button type="button" role="menuitem" onClick={openBulkAccount}>
+                  Edit All Accounts
+                </button>
+                <button type="button" role="menuitem" onClick={openBulkNote}>
+                  Edit All Notes
+                </button>
+              </div>
+            </>
+          )}
         </div>
       )}
 
-      {/* Sub-tabs matching Screenshot 1: Daily | Calendar | Monthly | Search */}
-      <div className="mm-subtabs">
-        {(
-          [
-            ["daily", "Daily"],
-            ["calendar", "Calendar"],
-            ["monthly", "Monthly"],
-            ["search", "Search"],
-          ] as const
-        ).map(([id, label]) => (
-          <button
-            key={id}
-            type="button"
-            className={view === id ? "active" : ""}
-            onClick={() => setView(id)}
-          >
-            {label}
-          </button>
-        ))}
+      {/* Unified Compact Header Block (Month bar + Subtabs + Income/Expenses/Total bar) */}
+      <div className="mm-header-block">
+        {!selectionMode && view !== "search" && (
+          <div className="mm-ledger-top">
+            <div className="mm-month-nav">
+              <button
+                type="button"
+                className="icon-btn"
+                onClick={() => {
+                  setYm(view === "monthly" ? `${Number(activeYear) - 1}-01` : shiftYm(ym, -1));
+                  setSelectedDay(null);
+                }}
+                aria-label="Previous"
+              >
+                <ChevronLeft size={18} />
+              </button>
+              <button
+                type="button"
+                className="mm-month-trigger"
+                onClick={() => setMonthPickerOpen(true)}
+                aria-label="Pick month and year"
+              >
+                {view === "monthly" ? activeYear : fmtMonth(ym)}
+              </button>
+              <button
+                type="button"
+                className="icon-btn"
+                onClick={() => {
+                  setYm(view === "monthly" ? `${Number(activeYear) + 1}-01` : shiftYm(ym, 1));
+                  setSelectedDay(null);
+                }}
+                aria-label="Next"
+              >
+                <ChevronRight size={18} />
+              </button>
+            </div>
+            <div className="row-actions">
+              {(view === "daily" || view === "calendar") && (
+                <button
+                  type="button"
+                  className="icon-btn"
+                  onClick={() => setSelectionMode(true)}
+                  title="Multi-select transactions"
+                  aria-label="Multi-select transactions"
+                >
+                  <CheckSquare size={17} />
+                </button>
+              )}
+              <button
+                type="button"
+                className={`icon-btn ${groupFilter !== "all" || showGroupBar ? "active" : ""}`}
+                onClick={() => setShowGroupBar((v) => !v)}
+                title="Filter by group"
+              >
+                <SlidersHorizontal size={17} />
+              </button>
+              <button
+                type="button"
+                className="icon-btn"
+                onClick={() => setView("search")}
+                title="Full search & filters"
+              >
+                <Search size={17} />
+              </button>
+            </div>
+          </div>
+        )}
+
+        {!selectionMode && (
+          <div className="mm-subtabs">
+            {(
+              [
+                ["daily", "Daily"],
+                ["calendar", "Calendar"],
+                ["monthly", "Monthly"],
+                ["search", "Search"],
+              ] as const
+            ).map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                className={view === id ? "active" : ""}
+                onClick={() => setView(id)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {/* Summary strip for Daily / Calendar — flat full-width Money Manager bar */}
+        {(view === "daily" || view === "calendar") && (
+          <div className="summary-strip mm-flat-strip">
+            <div className="strip-cell">
+              <span className="eyebrow">Income</span>
+              <span className="val mm-amt-inc">{usd(monthTotals.inc)}</span>
+            </div>
+            <div className="strip-cell">
+              <span className="eyebrow">Expenses</span>
+              <span className="val mm-amt-exp">{usd(monthTotals.exp)}</span>
+            </div>
+            <div className="strip-cell">
+              <span className="eyebrow">Total</span>
+              <span className="val">{usd(monthTotals.net)}</span>
+            </div>
+          </div>
+        )}
       </div>
 
-      {showGroupBar && view !== "search" && (
+      {showGroupBar && view !== "search" && !selectionMode && (
         <PillSelector
           value={groupFilter}
           onChange={setGroupFilter}
@@ -537,24 +886,6 @@ export function LedgerScreen({ db }: LedgerScreenProps) {
             { value: "dad", label: "Dad" },
           ]}
         />
-      )}
-
-      {/* Summary strip for Daily / Calendar */}
-      {(view === "daily" || view === "calendar") && (
-        <div className="summary-strip">
-          <div className="strip-cell">
-            <span className="eyebrow">Income</span>
-            <span className="val mm-amt-inc">{usd(monthTotals.inc)}</span>
-          </div>
-          <div className="strip-cell">
-            <span className="eyebrow">Expenses</span>
-            <span className="val mm-amt-exp">{usd(monthTotals.exp)}</span>
-          </div>
-          <div className="strip-cell">
-            <span className="eyebrow">Total</span>
-            <span className="val">{usd(monthTotals.net)}</span>
-          </div>
-        </div>
       )}
 
       {/* Calendar View */}
@@ -590,7 +921,7 @@ export function LedgerScreen({ db }: LedgerScreenProps) {
       {view === "monthly" && (
         <div className="card">
           {yearMonths.length === 0 ? (
-            <p className="muted-sm" style={{ textAlign: "center", padding: 16 }}>
+            <p className="muted-sm" style={{ textAlign: "center", padding: 14 }}>
               No transactions in {activeYear}.
             </p>
           ) : (
@@ -610,8 +941,8 @@ export function LedgerScreen({ db }: LedgerScreenProps) {
                     <div className="muted-sm">{m.n} entries</div>
                   </div>
                   <div className="tx-right">
-                    <div className="mono mm-amt-inc">+{usd(m.inc, 0)}</div>
-                    <div className="mono mm-amt-exp">−{usd(m.exp, 0)}</div>
+                    <div className="tabular mm-amt-inc">+{usd(m.inc, 0)}</div>
+                    <div className="tabular mm-amt-exp">−{usd(m.exp, 0)}</div>
                   </div>
                 </button>
               ))}
@@ -620,7 +951,7 @@ export function LedgerScreen({ db }: LedgerScreenProps) {
         </div>
       )}
 
-      {/* Full Search & Filter Tool + Quick Filtered Dashboard (#8) */}
+      {/* Full Search & Filter Tool + Quick Filtered Dashboard */}
       {view === "search" && (
         <>
           <div className="card stack-form">
@@ -760,7 +1091,7 @@ export function LedgerScreen({ db }: LedgerScreenProps) {
             )}
           </div>
 
-          {/* Quick Dashboard for Filtered Search Results (#8) */}
+          {/* Quick Dashboard for Filtered Search Results */}
           <div className="card section-card">
             <div className="section-head">
               <div>
@@ -771,27 +1102,23 @@ export function LedgerScreen({ db }: LedgerScreenProps) {
                 </p>
               </div>
             </div>
-            <div className="kpi-grid">
-              <div className="kpi-tile">
-                <span className="eyebrow">Matches</span>
-                <span className="kpi-val">{searchDashboard.count}</span>
-              </div>
-              <div className="kpi-tile">
+            <div className="summary-strip mm-boxed-strip">
+              <div className="strip-cell">
                 <span className="eyebrow">Income</span>
-                <span className="kpi-val mm-amt-inc">{usd(searchDashboard.inc, 0)}</span>
+                <span className="val mm-amt-inc">{usd(searchDashboard.inc)}</span>
               </div>
-              <div className="kpi-tile">
+              <div className="strip-cell">
                 <span className="eyebrow">Expenses</span>
-                <span className="kpi-val mm-amt-exp">{usd(searchDashboard.exp, 0)}</span>
+                <span className="val mm-amt-exp">{usd(searchDashboard.exp)}</span>
               </div>
-              <div className="kpi-tile">
+              <div className="strip-cell">
                 <span className="eyebrow">Net</span>
-                <span className="kpi-val">{usd(searchDashboard.net, 0)}</span>
+                <span className="val">{usd(searchDashboard.net)}</span>
               </div>
             </div>
 
             {searchBarOption && (
-              <div style={{ marginTop: 10 }}>
+              <div style={{ marginTop: 8 }}>
                 {searchDashboard.years.length > 1 && (
                   <div className="section-head" style={{ marginBottom: 4 }}>
                     <span className="muted-sm">
@@ -817,12 +1144,12 @@ export function LedgerScreen({ db }: LedgerScreenProps) {
                     </div>
                   </div>
                 )}
-                <EChart option={searchBarOption} height={160} />
+                <EChart option={searchBarOption} height={150} />
               </div>
             )}
 
             {searchDashboard.topCats.length > 0 && (
-              <div className="mm-pct-list" style={{ marginTop: 10 }}>
+              <div className="mm-pct-list" style={{ marginTop: 8 }}>
                 {searchDashboard.topCats.map((c, idx) => {
                   const p = Math.round(pct(c.total, searchDashboard.topCatsSum));
                   return (
@@ -835,7 +1162,7 @@ export function LedgerScreen({ db }: LedgerScreenProps) {
                       </span>
                       <span className="mm-pct-name">{c.name}</span>
                       <span className="muted-sm">{c.n}</span>
-                      <span className="mm-pct-amt mono">{usd(c.total)}</span>
+                      <span className="mm-pct-amt tabular">{usd(c.total)}</span>
                     </div>
                   );
                 })}
@@ -846,12 +1173,16 @@ export function LedgerScreen({ db }: LedgerScreenProps) {
           {/* Matching Transactions List */}
           <div className="card day-card">
             <div className="day-head">
-              <span>Results (showing up to 250)</span>
-              <span className="muted-sm">{filteredSearchTxs.length} total</span>
+              <span>Results ({filteredSearchTxs.length}{filteredSearchTxs.length > 250 ? ", top 250" : ""})</span>
+              {!selectionMode && filteredSearchTxs.length > 0 && (
+                <button type="button" className="btn-link" onClick={() => setSelectionMode(true)}>
+                  <CheckSquare size={13} /> Select
+                </button>
+              )}
             </div>
             <div className="tx-list">
               {filteredSearchTxs.length === 0 ? (
-                <p className="muted-sm" style={{ padding: 18, textAlign: "center" }}>
+                <p className="muted-sm" style={{ padding: 16, textAlign: "center" }}>
                   No transactions match the current filters.
                 </p>
               ) : (
@@ -873,9 +1204,15 @@ export function LedgerScreen({ db }: LedgerScreenProps) {
           <div className="day-groups">
             {groupedByDay.map((g) => {
               const b = dayBadgeParts(g.date);
+              const dayIds = g.items.map((t) => t.id);
               return (
                 <div key={g.date} className="card day-card">
-                  <div className="mm-day-head">
+                  <div
+                    className={`mm-day-head ${selectionMode ? "clickable" : ""}`}
+                    onClick={() => {
+                      if (selectionMode) toggleSelectGroup(dayIds);
+                    }}
+                  >
                     <div className="mm-day-left">
                       <span className="mm-day-num">{b.day}</span>
                       <span className={`mm-dow-pill ${b.isSun ? "sun" : b.isSat ? "sat" : ""}`}>{b.dow}</span>
@@ -893,9 +1230,23 @@ export function LedgerScreen({ db }: LedgerScreenProps) {
           </div>
         ))}
 
-      <button type="button" className="fab" onClick={() => setEditingTx("new")} aria-label="Add transaction">
-        <Plus size={24} />
-      </button>
+      {!selectionMode && (
+        <button type="button" className="fab" onClick={() => setEditingTx("new")} aria-label="Add transaction">
+          <Plus size={22} />
+        </button>
+      )}
+
+      {/* Month / Year Picker Modal (Screenshot 1) */}
+      {monthPickerOpen && (
+        <MonthYearPickerModal
+          value={ym}
+          onSelect={(nextYm) => {
+            setYm(nextYm);
+            setSelectedDay(null);
+          }}
+          onClose={() => setMonthPickerOpen(false)}
+        />
+      )}
 
       {editingTx && (
         <TransactionSheet
@@ -903,6 +1254,109 @@ export function LedgerScreen({ db }: LedgerScreenProps) {
           initial={editingTx === "new" ? null : editingTx}
           defaultDate={selectedDay ?? (ym === todayIso().slice(0, 7) ? todayIso() : `${ym}-01`)}
           onClose={() => setEditingTx(null)}
+        />
+      )}
+
+      {/* Bulk Edit: Date */}
+      {bulkModal === "date" && (
+        <div
+          className="modal-backdrop picker-backdrop"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setBulkModal(null);
+          }}
+        >
+          <div className="modal-sheet mm-bulk-dialog" role="dialog" aria-modal="true" aria-label="Edit All Dates">
+            <div className="modal-header">
+              <h3>Edit All Dates ({selectedCount})</h3>
+              <button type="button" className="icon-btn" onClick={() => setBulkModal(null)} aria-label="Close">
+                <X size={18} />
+              </button>
+            </div>
+            <div className="modal-body">
+              <div className="field-row">
+                <label>New Date</label>
+                <input
+                  type="date"
+                  value={bulkDateVal}
+                  onChange={(e) => setBulkDateVal(e.target.value)}
+                />
+              </div>
+              <p className="muted-sm">Each transaction keeps its original time of day.</p>
+              <div className="modal-footer-row">
+                <button type="button" className="btn btn-ghost" onClick={() => setBulkModal(null)}>
+                  Cancel
+                </button>
+                <button type="button" className="btn btn-primary" onClick={() => void applyBulkDate()}>
+                  Apply
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Bulk Edit: Note */}
+      {bulkModal === "note" && (
+        <div
+          className="modal-backdrop picker-backdrop"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setBulkModal(null);
+          }}
+        >
+          <div className="modal-sheet mm-bulk-dialog" role="dialog" aria-modal="true" aria-label="Edit All Notes">
+            <div className="modal-header">
+              <h3>Edit All Notes ({selectedCount})</h3>
+              <button type="button" className="icon-btn" onClick={() => setBulkModal(null)} aria-label="Close">
+                <X size={18} />
+              </button>
+            </div>
+            <div className="modal-body">
+              <div className="field-row">
+                <label>New Note</label>
+                <input
+                  type="text"
+                  autoFocus
+                  placeholder="Leave empty to clear note"
+                  value={bulkNoteVal}
+                  onChange={(e) => setBulkNoteVal(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") void applyBulkNote();
+                  }}
+                />
+              </div>
+              <div className="modal-footer-row">
+                <button type="button" className="btn btn-ghost" onClick={() => setBulkModal(null)}>
+                  Cancel
+                </button>
+                <button type="button" className="btn btn-primary" onClick={() => void applyBulkNote()}>
+                  Apply
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Bulk Edit: Category (with quick Expense / Income switch if needed) */}
+      {bulkModal === "category" && (
+        <CategoryPickerSheet
+          db={db}
+          kind={bulkCatKind}
+          value=""
+          onSelect={(catId) => void applyBulkCategory(catId)}
+          onClose={() => setBulkModal(null)}
+          onSwitchKind={() => setBulkCatKind((k) => (k === "expense" ? "income" : "expense"))}
+        />
+      )}
+
+      {/* Bulk Edit: Account */}
+      {bulkModal === "account" && (
+        <AccountPickerSheet
+          db={db}
+          title={`Edit Account (${selectedCount})`}
+          value=""
+          onSelect={(accId) => void applyBulkAccount(accId)}
+          onClose={() => setBulkModal(null)}
         />
       )}
 

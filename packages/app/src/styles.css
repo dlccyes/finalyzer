@@ -2920,3 +2920,588 @@ textarea {
   background: var(--accent);
   transition: width 0.15s ease;
 }
+
+/* ---------- Compact Money Manager Density, Full-Value Summary Strip, Month/Year Picker & Multi-Select ---------- */
+
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Compact top bar, page shell, cards, nav, and FAB */
+.top-bar {
+  padding: calc(6px + env(safe-area-inset-top, 0px)) 10px 6px;
+}
+
+.top-bar h1 {
+  font-size: 15.5px;
+}
+
+.sync-pill {
+  padding: 4px 8px;
+  font-size: 11px;
+}
+
+.icon-btn {
+  width: 31px;
+  height: 31px;
+}
+
+.page-pad {
+  padding: 8px 8px 78px;
+  gap: 8px;
+}
+
+.page-pad.ledger-pad {
+  padding: 0 0 74px;
+  gap: 6px;
+}
+
+.page-pad.ledger-pad > .card,
+.page-pad.ledger-pad > .pill-selector {
+  margin-left: 6px;
+  margin-right: 6px;
+}
+
+.page-pad.ledger-pad > .day-groups {
+  gap: 6px;
+}
+
+.page-pad.ledger-pad > .day-groups > .day-card {
+  border-radius: 0;
+  border-left: none;
+  border-right: none;
+}
+
+@media (min-width: 640px) {
+  .page-pad {
+    padding: 12px 14px 84px;
+    gap: 10px;
+  }
+  .page-pad.ledger-pad {
+    padding: 8px 12px 84px;
+    gap: 8px;
+  }
+  .page-pad.ledger-pad > .card,
+  .page-pad.ledger-pad > .pill-selector {
+    margin-left: 0;
+    margin-right: 0;
+  }
+  .page-pad.ledger-pad > .day-groups > .day-card {
+    border-radius: 10px;
+    border-left: 1px solid var(--rule);
+    border-right: 1px solid var(--rule);
+  }
+}
+
+.card {
+  border-radius: 10px;
+  padding: 10px 11px;
+}
+
+.section-head {
+  margin-bottom: 6px;
+  gap: 6px;
+}
+
+.section-card h3 {
+  font-size: 14px;
+  margin: 0 0 3px;
+}
+
+.nav-btn {
+  padding: 6px 2px 5px;
+  gap: 2px;
+  font-size: 10.5px;
+}
+
+.fab {
+  width: 48px;
+  height: 48px;
+  right: 14px;
+  bottom: calc(60px + env(safe-area-inset-bottom, 0px));
+}
+
+/* Unified Money Manager Header Block (Month bar + Subtabs + Summary strip) */
+.mm-header-block {
+  background: var(--surface);
+  border-bottom: 1px solid var(--rule);
+}
+
+@media (min-width: 640px) {
+  .mm-header-block {
+    border: 1px solid var(--rule);
+    border-radius: 10px;
+    overflow: hidden;
+  }
+}
+
+.mm-ledger-top {
+  padding: 4px 6px 2px;
+}
+
+.mm-month-nav {
+  gap: 2px;
+  font-size: 15px;
+}
+
+.mm-month-trigger {
+  border: none;
+  background: transparent;
+  color: var(--ink);
+  font-size: 15.5px;
+  font-weight: 700;
+  padding: 4px 8px;
+  border-radius: 7px;
+  cursor: pointer;
+  letter-spacing: -0.01em;
+}
+
+.mm-month-trigger:active {
+  background: var(--surface-2);
+}
+
+.mm-subtabs {
+  margin: 0;
+  border-bottom: 1px solid var(--rule);
+}
+
+.mm-subtabs button {
+  padding: 6px 4px;
+  font-size: 12.5px;
+}
+
+/* Unified Full-Value Summary Strip (never clips >4-digit numbers!) */
+.summary-strip {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0;
+  background: var(--surface);
+  border: 1px solid var(--rule);
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+.summary-strip.mm-flat-strip {
+  border: none;
+  border-radius: 0;
+  background: transparent;
+}
+
+.summary-strip.mm-boxed-strip {
+  margin-top: 2px;
+}
+
+.strip-cell {
+  background: transparent;
+  border: none;
+  border-right: 1px solid var(--rule);
+  border-radius: 0;
+  padding: 6px 3px;
+  text-align: center;
+  min-width: 0;
+  overflow: visible;
+}
+
+.strip-cell:last-child {
+  border-right: none;
+}
+
+.strip-cell .eyebrow {
+  font-size: 10px;
+  letter-spacing: 0.02em;
+  text-transform: none;
+  font-weight: 600;
+  margin-bottom: 1px;
+}
+
+.strip-cell .val {
+  display: block;
+  font-family: inherit;
+  font-variant-numeric: tabular-nums;
+  font-size: clamp(11.5px, 3.35vw, 15px);
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  line-height: 1.25;
+  white-space: nowrap;
+  overflow: visible;
+  text-overflow: clip;
+}
+
+/* Tighter KPI Tiles with full-value proportional tabular numbers */
+.kpi-grid {
+  gap: 6px;
+}
+
+.kpi-tile {
+  border-radius: 10px;
+  padding: 8px 9px;
+  gap: 2px;
+}
+
+.kpi-val {
+  font-family: inherit;
+  font-variant-numeric: tabular-nums;
+  font-size: clamp(14px, 4.1vw, 19px);
+  letter-spacing: -0.02em;
+  overflow: visible;
+  text-overflow: clip;
+}
+
+/* Compact Money Manager Day Header & Transaction Rows */
+.mm-day-head {
+  padding: 5px 10px;
+}
+
+.mm-day-head.clickable {
+  cursor: pointer;
+}
+
+.mm-day-num {
+  font-size: 15.5px;
+  font-family: inherit;
+  font-variant-numeric: tabular-nums;
+}
+
+.mm-dow-pill {
+  font-size: 10px;
+  padding: 1px 5px;
+  border-radius: 4px;
+}
+
+.mm-day-my {
+  font-size: 10.5px;
+  font-family: inherit;
+  font-variant-numeric: tabular-nums;
+}
+
+.day-sums {
+  font-family: inherit;
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  font-weight: 600;
+  gap: 8px;
+}
+
+.mm-tx-row {
+  grid-template-columns: 78px minmax(0, 1fr) auto;
+  gap: 6px;
+  padding: 7px 10px;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.mm-tx-row.has-date {
+  grid-template-columns: 84px minmax(0, 1fr) auto;
+}
+
+.mm-tx-row.selected {
+  background: rgba(255, 98, 89, 0.22);
+  box-shadow: inset 3px 0 0 #ff6259;
+}
+
+[data-theme="light"] .mm-tx-row.selected {
+  background: rgba(224, 49, 49, 0.12);
+}
+
+.mm-tx-cat-main {
+  font-size: 11.5px;
+  line-height: 1.25;
+}
+
+.mm-tx-cat-sub {
+  font-size: 10.5px;
+  line-height: 1.25;
+}
+
+.mm-search-date {
+  font-size: 11px;
+  line-height: 1.25;
+}
+
+.mm-tx-note {
+  font-size: 13px;
+  line-height: 1.25;
+}
+
+.mm-tx-meta {
+  font-size: 10.5px;
+  line-height: 1.25;
+}
+
+.mm-tx-amt {
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  line-height: 1.25;
+}
+
+.mm-tx-native {
+  font-size: 10px;
+  line-height: 1.2;
+}
+
+/* Compact Transaction Entry Form & Accounts Rows */
+.mm-entry-header {
+  padding: calc(7px + env(safe-area-inset-top, 0px)) 10px 6px;
+}
+
+.mm-type-bar {
+  padding: 4px 12px 9px;
+  gap: 6px;
+}
+
+.mm-type-bar button {
+  padding: 6px 4px;
+  font-size: 13px;
+}
+
+.mm-entry-body {
+  padding: 6px 14px 16px;
+}
+
+.mm-form-row {
+  min-height: 40px;
+  grid-template-columns: 74px minmax(0, 1fr);
+}
+
+.mm-form-field {
+  padding: 7px 2px;
+  min-height: 36px;
+}
+
+.mm-entry-actions {
+  margin-top: 16px;
+}
+
+.mm-save-btn {
+  padding: 10px;
+  font-size: 14.5px;
+}
+
+.numpad-key {
+  padding: 11px 0;
+  font-size: 17px;
+}
+
+.acc-row {
+  padding: 7px 2px;
+}
+
+.tx-row {
+  padding: 8px 10px;
+}
+
+/* Month / Year Picker Dialog (Money Manager Screenshot 1) */
+.mm-ym-backdrop {
+  align-items: flex-start;
+  justify-content: center;
+  padding: calc(48px + env(safe-area-inset-top, 0px)) 14px 14px;
+  z-index: 230;
+}
+
+.mm-ym-dialog {
+  width: 100%;
+  max-width: 340px;
+  background: var(--surface);
+  border: 1px solid var(--rule);
+  border-radius: 10px;
+  overflow: hidden;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.45);
+}
+
+.mm-ym-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 10px 8px 16px;
+  background: #2a314d;
+  color: #f8f9fa;
+}
+
+[data-theme="light"] .mm-ym-header {
+  background: #364168;
+}
+
+.mm-ym-title {
+  font-size: 15.5px;
+  font-weight: 600;
+}
+
+.mm-ym-header-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.mm-ym-today-btn {
+  border: none;
+  background: transparent;
+  color: #f8f9fa;
+  font-size: 12.5px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  padding: 5px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.mm-ym-today-btn:active {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.mm-ym-close {
+  color: #f8f9fa !important;
+}
+
+.mm-ym-year-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--rule);
+}
+
+.mm-ym-year-val {
+  font-size: 16px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.mm-ym-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  padding: 8px 6px 12px;
+  gap: 4px;
+}
+
+.mm-ym-cell {
+  border: none;
+  background: transparent;
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 600;
+  padding: 13px 4px;
+  border-radius: 8px;
+  cursor: pointer;
+  letter-spacing: 0.02em;
+}
+
+.mm-ym-cell:active {
+  background: var(--surface-2);
+}
+
+.mm-ym-cell.active {
+  color: #ff6259;
+  font-weight: 800;
+  background: rgba(255, 98, 89, 0.1);
+}
+
+/* Multi-Select Sticky Bar & Bulk Menu (Money Manager Screenshot 2) */
+.mm-sel-sticky {
+  position: sticky;
+  top: 0;
+  z-index: 60;
+  background: #2b3354;
+  color: #fff;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.28);
+}
+
+[data-theme="light"] .mm-sel-sticky {
+  background: #364168;
+}
+
+.mm-sel-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 8px;
+}
+
+.mm-sel-left,
+.mm-sel-right {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.mm-sel-left strong {
+  font-size: 16px;
+  font-weight: 600;
+  margin-left: 4px;
+}
+
+.mm-sel-icon {
+  color: #fff !important;
+}
+
+.mm-sel-icon:disabled {
+  opacity: 0.4;
+}
+
+.mm-sel-subbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 5px 14px;
+  background: rgba(0, 0, 0, 0.18);
+  font-size: 12.5px;
+  color: rgba(255, 255, 255, 0.9);
+}
+
+.mm-sel-all-btn {
+  border: none;
+  background: transparent;
+  color: #9dc1ff;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  padding: 2px 4px;
+}
+
+.mm-menu-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 65;
+}
+
+.mm-sel-menu {
+  position: absolute;
+  top: 42px;
+  right: 8px;
+  z-index: 70;
+  min-width: 196px;
+  background: var(--surface);
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.42);
+  padding: 4px 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.mm-sel-menu button {
+  border: none;
+  background: transparent;
+  color: var(--ink);
+  text-align: left;
+  padding: 12px 16px;
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.mm-sel-menu button:active {
+  background: var(--surface-2);
+}
+
+.mm-bulk-dialog {
+  max-width: 380px;
+}
+
+.modal-footer-row {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 8px;
+}

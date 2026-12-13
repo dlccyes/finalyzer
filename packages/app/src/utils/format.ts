@@ -23,7 +23,7 @@ export function fmtMonth(ym: string): string {
   if (!y || !m) return ym;
   return new Date(Date.UTC(y, m - 1, 1)).toLocaleString("en-US", {
     timeZone: "UTC",
-    month: "long",
+    month: "short",
     year: "numeric",
   });
 }

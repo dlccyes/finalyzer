@@ -213,7 +213,7 @@ export function AppRoot() {
 
       <main className="main-content">
         <PullToRefresh scrollRef={scrollRef} onRefresh={handleGitPull} disabled={isSyncing}>
-          {tab === "ledger" && <LedgerScreen db={db} />}
+          {tab === "ledger" && <LedgerScreen db={db} onToast={showToast} />}
           {tab === "accounts" && <AccountsScreen db={db} />}
           {tab === "accounting" && <AccountingScreen db={db} />}
           {tab === "networth" && <NetWorthScreen db={db} />}

@@ -84,6 +84,7 @@ export function TransactionSheet({
         : "expense";
 
   const [editingId, setEditingId] = useState<string | undefined>(initial?.id);
+  const [isDuplicate, setIsDuplicate] = useState(false);
   const [type, setType] = useState<EntryType>(initialEntryType);
   const [date, setDate] = useState(initial?.date ?? defaultDate ?? todayIso());
   const [timeStr, setTimeStr] = useState(() => localTimeHHMM(initial?.timestamp));
@@ -164,7 +165,7 @@ export function TransactionSheet({
     setAmountExpr((prev) => prev + k);
   };
 
-  const commitSave = async (keepOpenForNext: boolean) => {
+  const commitSave = async () => {
     setError(null);
     if (evaluated === null || evaluated === 0) {
       setError("Enter a valid non-zero amount");
@@ -208,17 +209,7 @@ export function TransactionSheet({
         note: note.trim(),
         memo: memo.trim(),
       });
-      if (keepOpenForNext) {
-        setEditingId(undefined);
-        setAmountExpr("");
-        setCustomMainOverride("");
-        setNote("");
-        setMemo("");
-        setTimeStr(localTimeHHMM());
-        setActiveField("amount");
-      } else {
-        onClose();
-      }
+      onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to save transaction");
     } finally {
@@ -257,11 +248,13 @@ export function TransactionSheet({
             <h3>
               {editingId
                 ? "Edit"
-                : type === "income"
-                  ? "Income"
-                  : type === "transfer"
-                    ? "Transfer"
-                    : "Expense"}
+                : isDuplicate
+                  ? "Duplicate"
+                  : type === "income"
+                    ? "Income"
+                    : type === "transfer"
+                      ? "Transfer"
+                      : "Expense"}
             </h3>
           </div>
           <div className="modal-header-actions">
@@ -269,15 +262,16 @@ export function TransactionSheet({
               <>
                 <button
                   type="button"
-                  className="icon-btn"
-                  title="Duplicate as new"
+                  className="btn btn-sm btn-ghost"
+                  title="Duplicate as new transaction"
                   onClick={() => {
                     setEditingId(undefined);
+                    setIsDuplicate(true);
                     setDate(todayIso());
                     setTimeStr(localTimeHHMM());
                   }}
                 >
-                  <Copy size={17} />
+                  <Copy size={14} /> Copy
                 </button>
                 <button type="button" className="icon-btn danger" onClick={handleDelete} aria-label="Delete">
                   <Trash2 size={18} />
@@ -477,26 +471,16 @@ export function TransactionSheet({
             </div>
           </div>
 
-          {/* Save + Continue buttons (matching Money Manager Screenshot 5) */}
+          {/* Save button */}
           <div className="mm-entry-actions">
             <button
               type="button"
               className={`btn mm-save-btn ${accentClass}`}
-              onClick={() => void commitSave(false)}
+              onClick={() => void commitSave()}
               disabled={saving}
             >
               {saving ? "Saving…" : "Save"}
             </button>
-            {!editingId && (
-              <button
-                type="button"
-                className="btn mm-continue-btn"
-                onClick={() => void commitSave(true)}
-                disabled={saving}
-              >
-                Continue
-              </button>
-            )}
           </div>
         </div>
 

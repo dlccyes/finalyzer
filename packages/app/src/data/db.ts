@@ -170,6 +170,43 @@ export async function deleteTransaction(id: string): Promise<void> {
   });
 }
 
+export async function deleteTransactionsBatch(ids: string[]): Promise<number> {
+  const idSet = new Set(ids);
+  if (idSet.size === 0) return 0;
+  let count = 0;
+  await updateDb((db, now) => {
+    for (const t of db.transactions) {
+      if (idSet.has(t.id) && !t.deletedAt) {
+        t.deletedAt = now;
+        t.updatedAt = now;
+        count++;
+      }
+    }
+  });
+  return count;
+}
+
+export async function updateTransactionsBatch(
+  ids: string[],
+  mutator: (tx: Transaction, db: FinDb) => boolean | void,
+): Promise<number> {
+  const idSet = new Set(ids);
+  if (idSet.size === 0) return 0;
+  let count = 0;
+  await updateDb((db, now) => {
+    for (const t of db.transactions) {
+      if (idSet.has(t.id) && !t.deletedAt) {
+        const changed = mutator(t, db);
+        if (changed !== false) {
+          t.updatedAt = now;
+          count++;
+        }
+      }
+    }
+  });
+  return count;
+}
+
 export async function upsertAccount(
   input: Omit<Account, "id" | "updatedAt"> & { id?: string },
 ): Promise<Account> {

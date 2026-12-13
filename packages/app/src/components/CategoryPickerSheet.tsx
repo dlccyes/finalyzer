@@ -12,6 +12,7 @@ interface CategoryPickerSheetProps {
   onClose: () => void;
   onManage?: () => void;
   allowClear?: { label: string };
+  onSwitchKind?: () => void;
 }
 
 /** Split leading emoji (if present) from the category text */
@@ -29,6 +30,7 @@ export function CategoryPickerSheet({
   onClose,
   onManage,
   allowClear,
+  onSwitchKind,
 }: CategoryPickerSheetProps) {
   useBackHandler(onClose);
 
@@ -105,6 +107,11 @@ export function CategoryPickerSheet({
         <div className="split-picker-bar">
           <strong>{kind === "income" ? "Income Category" : "Category"}</strong>
           <div className="modal-header-actions">
+            {onSwitchKind && (
+              <button type="button" className="btn btn-sm btn-ghost" onClick={onSwitchKind}>
+                {kind === "expense" ? "Income" : "Expense"}
+              </button>
+            )}
             {allowClear && (
               <button
                 type="button"
