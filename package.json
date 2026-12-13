@@ -1,0 +1,20 @@
+{
+  "name": "finalyzer-monorepo",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "dev": "npm run dev -w @finalyzer/web",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "build:web": "npm run build -w @finalyzer/web",
+    "build:mobile": "npm run build -w @finalyzer/mobile",
+    "test": "npm run test --workspaces --if-present"
+  },
+  "devDependencies": {
+    "typescript": "^5.6.3"
+  }
+}

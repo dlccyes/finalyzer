@@ -1,0 +1,35 @@
+{
+  "name": "@finalyzer/mobile",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "typecheck": "tsc --noEmit",
+    "cap:sync": "cap sync android",
+    "android:debug": "cd android && ./gradlew assembleDebug"
+  },
+  "dependencies": {
+    "@finalyzer/app": "*",
+    "@finalyzer/core": "*",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "@capacitor/core": "^6",
+    "@capacitor/app": "^6",
+    "@capacitor/filesystem": "^6",
+    "@capacitor/preferences": "^6",
+    "@capacitor/browser": "^6",
+    "@capacitor/share": "^6",
+    "@capawesome/capacitor-file-picker": "^6"
+  },
+  "devDependencies": {
+    "@capacitor/android": "^6",
+    "@capacitor/cli": "^6",
+    "@vitejs/plugin-react": "^4.3.4",
+    "@types/react": "^18.3.12",
+    "@types/react-dom": "^18.3.1",
+    "typescript": "^5.6.3",
+    "vite": "^5.4.11"
+  }
+}

@@ -1,0 +1,786 @@
+import type {
+  Account,
+  Category,
+  FinDb,
+  GroupRules,
+  Portfolio,
+  SmoothingRule,
+  TrackedAsset,
+  Transaction,
+  TxGroup,
+} from "./model";
+
+const r2 = (v: number) => Math.round(v * 100) / 100;
+
+export type DateRange = [string, string];
+export type PeriodPreset = "1M" | "6M" | "YTD" | "1Y" | "ALL" | "CUSTOM";
+
+export interface LedgerRow {
+  id: string;
+  txId?: string;
+  source: "mm" | "tms" | "smooth";
+  date: string;
+  kind: "i" | "e";
+  amount: number;
+  category: string;
+  subcategory: string;
+  account: string;
+  note: string;
+  group: TxGroup;
+  opening?: boolean;
+}
+
+export interface DepositRow {
+  date: string;
+  amount: number;
+  account: string;
+  from: string;
+  note: string;
+  group: TxGroup;
+}
+
+export interface CategorySubNode {
+  name: string;
+  total: number;
+  n: number;
+}
+
+export interface CategoryTreeNode {
+  name: string;
+  total: number;
+  n: number;
+  subs: CategorySubNode[];
+}
+
+export interface PeriodAggregate {
+  income: number;
+  expense: number;
+  nIncome: number;
+  nExpense: number;
+  spend: CategoryTreeNode[];
+  incomeTree: CategoryTreeNode[];
+  refunds: { n: number; total: number };
+  topExpenses: LedgerRow[];
+  topIncome: LedgerRow[];
+}
+
+export interface MonthSpan {
+  m: string;
+  start: string;
+  end: string;
+  weeks: DateRange[];
+}
+
+export interface YearSpan {
+  y: string;
+  start: string;
+  end: string;
+}
+
+export interface GroupTotal {
+  income: number;
+  expense: number;
+}
+
+export interface AccountingDataset {
+  scopeStart: string;
+  scopeEnd: string;
+  dataThrough: string;
+  years: YearSpan[];
+  months: MonthSpan[];
+  personalRows: LedgerRow[];
+  dadRows: LedgerRow[];
+  investingRows: LedgerRow[];
+  allRows: LedgerRow[];
+  deposits: DepositRow[];
+  dadDeposits: DepositRow[];
+  openings: Array<{ acc: string; d: string; a: number }>;
+  groups: Record<TxGroup, GroupTotal>;
+  dadSpend: CategoryTreeNode[];
+  dadIncome: CategoryTreeNode[];
+  tmsThrough: string;
+  appliedSmoothing: Array<{
+    rule: SmoothingRule;
+    total: number;
+    months: number;
+    entries: number;
+    accounts: number;
+  }>;
+}
+
+export interface NetWorthMonth {
+  m: string;
+  d: string;
+}
+
+export interface NetWorthAccountSeries {
+  id: string;
+  portfolio: string;
+  group: string;
+  name: string;
+  label: string;
+  first: string;
+  last: string;
+  values: number[];
+  asof: Array<string | null>;
+}
+
+export interface NetWorthSeries {
+  through: string;
+  months: NetWorthMonth[];
+  accounts: NetWorthAccountSeries[];
+}
+
+/* ---------- Date helpers (UTC-safe YYYY-MM-DD) ---------- */
+
+export function isIsoDate(s: string): boolean {
+  if (typeof s !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
+  const d = new Date(`${s}T00:00:00Z`);
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s;
+}
+
+export function todayIso(now = new Date()): string {
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, "0");
+  const d = String(now.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+export function addDaysIso(iso: string, delta: number): string {
+  const d = new Date(`${iso}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + delta);
+  return d.toISOString().slice(0, 10);
+}
+
+export function clampDate(s: string, min: string, max: string): string {
+  return s < min ? min : s > max ? max : s;
+}
+
+export function lastDayOfMonth(ym: string): string {
+  const [y, m] = ym.split("-").map(Number);
+  return new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10);
+}
+
+export function shiftMonths(iso: string, delta: number): string {
+  const [y, m, d] = iso.split("-").map(Number);
+  const t = new Date(Date.UTC(y, m - 1 + delta, 1));
+  const last = new Date(Date.UTC(t.getUTCFullYear(), t.getUTCMonth() + 1, 0)).getUTCDate();
+  return new Date(Date.UTC(t.getUTCFullYear(), t.getUTCMonth(), Math.min(d, last)))
+    .toISOString()
+    .slice(0, 10);
+}
+
+export function weeksIn(first: string, last: string): DateRange[] {
+  const out: DateRange[] = [];
+  let a = first;
+  while (a <= last) {
+    const dt = new Date(`${a}T00:00:00Z`);
+    const weekdayMon0 = (dt.getUTCDay() + 6) % 7; // Mon=0..Sun=6
+    const bCand = addDaysIso(a, 6 - weekdayMon0);
+    const b = bCand < last ? bCand : last;
+    out.push([a, b]);
+    a = addDaysIso(b, 1);
+  }
+  return out;
+}
+
+export function monthsIn(start: string, end: string): MonthSpan[] {
+  const out: MonthSpan[] = [];
+  let y = Number(start.slice(0, 4));
+  let m = Number(start.slice(5, 7));
+  const endY = Number(end.slice(0, 4));
+  const endM = Number(end.slice(5, 7));
+  while (y < endY || (y === endY && m <= endM)) {
+    const ym = `${y}-${String(m).padStart(2, "0")}`;
+    const first = `${ym}-01` < start ? start : `${ym}-01`;
+    const moEnd = lastDayOfMonth(ym);
+    const last = moEnd > end ? end : moEnd;
+    out.push({ m: ym, start: first, end: last, weeks: weeksIn(first, last) });
+    if (m === 12) {
+      y++;
+      m = 1;
+    } else {
+      m++;
+    }
+  }
+  return out;
+}
+
+export function yearsIn(start: string, end: string): YearSpan[] {
+  const out: YearSpan[] = [];
+  const y0 = Number(start.slice(0, 4));
+  const y1 = Number(end.slice(0, 4));
+  for (let y = y0; y <= y1; y++) {
+    const ys = `${y}-01-01`;
+    const ye = `${y}-12-31`;
+    out.push({
+      y: String(y),
+      start: ys < start ? start : ys,
+      end: ye > end ? end : ye,
+    });
+  }
+  return out;
+}
+
+export function resolveAccountingWindow(opts: {
+  range: PeriodPreset;
+  cfrom?: string;
+  cto?: string;
+  scopeStart: string;
+  scopeEnd: string;
+  through: string;
+}): DateRange {
+  const { range, cfrom, cto, scopeStart, scopeEnd, through } = opts;
+  const end = clampDate(through || scopeEnd, scopeStart, scopeEnd);
+  if (range === "1M") return [clampDate(shiftMonths(end, -1), scopeStart, end), end];
+  if (range === "6M") return [clampDate(shiftMonths(end, -6), scopeStart, end), end];
+  if (range === "1Y") return [clampDate(shiftMonths(end, -12), scopeStart, end), end];
+  if (range === "YTD") return [clampDate(`${end.slice(0, 4)}-01-01`, scopeStart, end), end];
+  if (range === "CUSTOM") {
+    let a = cfrom && isIsoDate(cfrom) ? clampDate(cfrom, scopeStart, scopeEnd) : scopeStart;
+    let b = cto && isIsoDate(cto) ? clampDate(cto, scopeStart, scopeEnd) : end;
+    if (a > b) [a, b] = [b, a];
+    return [a, b];
+  }
+  return [scopeStart, scopeEnd];
+}
+
+export function clipRange(a: DateRange, win: DateRange): DateRange | null {
+  if (a[0] > win[1] || a[1] < win[0]) return null;
+  return [a[0] > win[0] ? a[0] : win[0], a[1] < win[1] ? a[1] : win[1]];
+}
+
+export function clipAccountingTimeline(
+  years: YearSpan[],
+  months: MonthSpan[],
+  win: DateRange,
+): { years: YearSpan[]; months: MonthSpan[] } {
+  const cy: YearSpan[] = [];
+  const cm: MonthSpan[] = [];
+  for (const y of years) {
+    const r = clipRange([y.start, y.end], win);
+    if (r) cy.push({ ...y, start: r[0], end: r[1] });
+  }
+  for (const m of months) {
+    const r = clipRange([m.start, m.end], win);
+    if (r) {
+      cm.push({
+        ...m,
+        start: r[0],
+        end: r[1],
+        weeks: m.weeks.map((w) => clipRange(w, r)).filter((w): w is DateRange => Boolean(w)),
+      });
+    }
+  }
+  return { years: cy, months: cm };
+}
+
+/* ---------- Classification ---------- */
+
+const RETIREMENT_RE = /\b(IRA|401k|HSA)\b/i;
+const STOCK_RE = /\bstock$/i;
+
+export function classifyTransaction(
+  tx: Transaction,
+  accMap: Map<string, Account>,
+  catMap: Map<string, Category>,
+  rules: GroupRules,
+): TxGroup {
+  if (rules.dadTxIds.includes(tx.id)) return "dad";
+  if (rules.dadAccountIds.includes(tx.accountId)) return "dad";
+  if (tx.toAccountId && rules.dadAccountIds.includes(tx.toAccountId)) return "dad";
+
+  const cat = tx.categoryId ? catMap.get(tx.categoryId) : undefined;
+  const parent = cat?.parentId ? catMap.get(cat.parentId) : undefined;
+  const acc = accMap.get(tx.accountId);
+  const toAcc = tx.toAccountId ? accMap.get(tx.toAccountId) : undefined;
+
+  const texts = [cat?.name, parent?.name, acc?.name, toAcc?.name]
+    .filter((s): s is string => Boolean(s))
+    .map((s) => s.toLowerCase());
+
+  for (const term of rules.dadTerms) {
+    const needle = term.toLowerCase();
+    if (needle && texts.some((t) => t.includes(needle))) return "dad";
+  }
+
+  const invTerm = (rules.investingCategoryTerm || "investing").toLowerCase();
+  const catTexts = [cat?.name, parent?.name]
+    .filter((s): s is string => Boolean(s))
+    .map((s) => s.toLowerCase());
+  if (invTerm && catTexts.some((t) => t.includes(invTerm))) return "personal_investing";
+
+  return "personal";
+}
+
+export function classifyTrackedAsset(
+  portfolioName: string,
+  asset: TrackedAsset,
+): { group: TxGroup; category: string } | null {
+  if (asset.isCash || asset.kind === "cash") return null;
+  const pf = portfolioName.toLowerCase();
+  if (pf === "dad") return { group: "dad", category: "📈 Investment gains" };
+  if (asset.kind === "retirement" || RETIREMENT_RE.test(asset.name)) {
+    return { group: "personal", category: "🏦 Retirement" };
+  }
+  if (asset.kind === "stock" || STOCK_RE.test(asset.name)) {
+    return { group: "personal", category: "🥜 Comp" };
+  }
+  return { group: "personal", category: "📈 Investment gains" };
+}
+
+export function trackedAssetLabel(portfolioName: string, assetName: string): string {
+  return portfolioName.toLowerCase() === "me" ? assetName : `${assetName} (${portfolioName})`;
+}
+
+export function netWorthGroup(portfolioName: string, asset: TrackedAsset): string {
+  if (portfolioName.toLowerCase() !== "me") {
+    return portfolioName.charAt(0).toUpperCase() + portfolioName.slice(1);
+  }
+  return asset.kind === "retirement" || RETIREMENT_RE.test(asset.name) ? "Retirement" : "Personal";
+}
+
+/* ---------- Tree & Period Aggregation ---------- */
+
+export function treeFromRows(rows: LedgerRow[]): CategoryTreeNode[] {
+  const cats = new Map<
+    string,
+    { name: string; total: number; n: number; subs: Map<string, CategorySubNode> }
+  >();
+  for (const row of rows) {
+    let c = cats.get(row.category);
+    if (!c) {
+      c = { name: row.category, total: 0, n: 0, subs: new Map() };
+      cats.set(row.category, c);
+    }
+    c.total += row.amount;
+    c.n += 1;
+    let s = c.subs.get(row.subcategory);
+    if (!s) {
+      s = { name: row.subcategory, total: 0, n: 0 };
+      c.subs.set(row.subcategory, s);
+    }
+    s.total += row.amount;
+    s.n += 1;
+  }
+  return [...cats.values()]
+    .map((c) => ({
+      name: c.name,
+      total: r2(c.total),
+      n: c.n,
+      subs: [...c.subs.values()]
+        .map((s) => ({ ...s, total: r2(s.total) }))
+        .sort((a, b) => b.total - a.total),
+    }))
+    .sort((a, b) => b.total - a.total);
+}
+
+export function aggregateRows(rows: LedgerRow[], range?: DateRange): PeriodAggregate {
+  const filtered = range
+    ? rows.filter((x) => x.date >= range[0] && x.date <= range[1])
+    : rows;
+  const exp = filtered.filter((x) => x.kind === "e");
+  const inc = filtered.filter((x) => x.kind === "i");
+  const refunds = exp.filter((x) => x.amount < 0);
+  return {
+    income: r2(inc.reduce((s, x) => s + x.amount, 0)),
+    expense: r2(exp.reduce((s, x) => s + x.amount, 0)),
+    nIncome: inc.length,
+    nExpense: exp.length,
+    spend: treeFromRows(exp),
+    incomeTree: treeFromRows(inc),
+    refunds: { n: refunds.length, total: r2(refunds.reduce((s, x) => s + x.amount, 0)) },
+    topExpenses: [...exp].filter((x) => x.amount > 0).sort((a, b) => b.amount - a.amount).slice(0, 10),
+    topIncome: [...inc].filter((x) => x.amount > 0).sort((a, b) => b.amount - a.amount).slice(0, 10),
+  };
+}
+
+/* ---------- Full Accounting Dataset Builder ---------- */
+
+export function buildAccountingDataset(
+  db: FinDb,
+  opts?: { applySmoothing?: boolean; includeTms?: boolean },
+): AccountingDataset {
+  const includeTms = opts?.includeTms ?? true;
+  const applySmoothing = opts?.applySmoothing ?? false;
+
+  const accMap = new Map(db.accounts.filter((a) => !a.deletedAt).map((a) => [a.id, a]));
+  const catMap = new Map(db.categories.filter((c) => !c.deletedAt).map((c) => [c.id, c]));
+  const pfMap = new Map<string, Portfolio>(
+    db.portfolios.filter((p) => !p.deletedAt).map((p) => [p.id, p]),
+  );
+
+  // Build TrackMyStats derived rows & replaced Money Manager account IDs
+  const replacedAccIds = new Set<string>();
+  const tmsRows: LedgerRow[] = [];
+  const deposits: DepositRow[] = [];
+  const dadDeposits: DepositRow[] = [];
+  const openings: Array<{ acc: string; d: string; a: number }> = [];
+  let tmsThrough = "";
+
+  const liveTxs = db.transactions.filter((t) => !t.deletedAt);
+
+  if (includeTms) {
+    const liveAssets = db.trackedAssets.filter((a) => !a.deletedAt);
+    const liveVals = db.valuations.filter((v) => !v.deletedAt);
+
+    for (const asset of liveAssets) {
+      const pf = pfMap.get(asset.portfolioId);
+      if (!pf) continue;
+      const role = classifyTrackedAsset(pf.name, asset);
+      if (!role) continue;
+      if (asset.mmAccountId) replacedAccIds.add(asset.mmAccountId);
+
+      const label = trackedAssetLabel(pf.name, asset.name);
+      const share = (pf.ownership ?? 100) / 100;
+
+      // Transfers into (+) or out of (-) the linked Money Manager brokerage account
+      const moves: Array<{ date: string; amount: number; other: string; note: string }> = [];
+      if (asset.mmAccountId) {
+        for (const tx of liveTxs) {
+          if (tx.type !== "transfer") continue;
+          if (tx.accountId === tx.toAccountId) continue;
+          if (tx.toAccountId === asset.mmAccountId) {
+            moves.push({
+              date: tx.date,
+              amount: r2(tx.amountMain),
+              other: accMap.get(tx.accountId)?.name ?? "",
+              note: tx.note,
+            });
+          } else if (tx.accountId === asset.mmAccountId) {
+            moves.push({
+              date: tx.date,
+              amount: r2(-tx.amountMain),
+              other: (tx.toAccountId && accMap.get(tx.toAccountId)?.name) || "",
+              note: tx.note,
+            });
+          }
+        }
+        moves.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+        for (const m of moves) {
+          const dep: DepositRow = {
+            date: m.date,
+            amount: m.amount,
+            account: label,
+            from: m.other,
+            note: m.note,
+            group: role.group,
+          };
+          if (role.group === "dad") dadDeposits.push(dep);
+          else deposits.push(dep);
+        }
+      }
+
+      const vals = liveVals
+        .filter((v) => v.assetId === asset.id)
+        .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+
+      let prev: number | null = null;
+      let prevDate = "";
+      for (const v of vals) {
+        const netVal = r2((v.quantity - (v.debt || 0)) * share);
+        if (v.date > tmsThrough) tmsThrough = v.date;
+        const moved = r2(
+          moves
+            .filter((m) => m.date > prevDate && m.date <= v.date)
+            .reduce((s, m) => s + m.amount, 0),
+        );
+        const delta = r2(netVal - (prev ?? 0) - moved);
+        const opening = prev === null && netVal !== 0;
+        if (delta !== 0) {
+          let note =
+            prev === null
+              ? `First snapshot: $${netVal.toLocaleString("en-US", { minimumFractionDigits: 2 })}`
+              : `Snapshot $${prev.toLocaleString("en-US", { minimumFractionDigits: 2 })} → $${netVal.toLocaleString("en-US", { minimumFractionDigits: 2 })}`;
+          if (asset.mmAccountId) {
+            note +=
+              moved >= 0
+                ? `, less $${moved.toLocaleString("en-US", { minimumFractionDigits: 2 })} deposited`
+                : `, plus $${(-moved).toLocaleString("en-US", { minimumFractionDigits: 2 })} withdrawn`;
+          }
+          tmsRows.push({
+            id: `tms_${v.id}`,
+            source: "tms",
+            date: v.date,
+            kind: "i",
+            amount: delta,
+            category: role.category,
+            subcategory: label,
+            account: label,
+            note,
+            group: role.group,
+            opening,
+          });
+          if (opening) openings.push({ acc: label, d: v.date, a: delta });
+        }
+        prev = netVal;
+        prevDate = v.date;
+      }
+    }
+  }
+
+  deposits.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+  dadDeposits.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+
+  // Build Money Manager income/expense rows (skipping accounts replaced by TrackMyStats)
+  const mmRows: LedgerRow[] = [];
+  let maxMmDate = "";
+  let minDate = "";
+
+  for (const tx of liveTxs) {
+    if (tx.date > maxMmDate) maxMmDate = tx.date;
+    if (tx.type !== "income" && tx.type !== "expense") continue;
+    if (replacedAccIds.has(tx.accountId)) continue;
+    if (!minDate || tx.date < minDate) minDate = tx.date;
+
+    const group = classifyTransaction(tx, accMap, catMap, db.settings.groupRules);
+    const cat = tx.categoryId ? catMap.get(tx.categoryId) : undefined;
+    const parent = cat?.parentId ? catMap.get(cat.parentId) : undefined;
+    const category = parent?.name ?? cat?.name ?? "(none)";
+    const subcategory = parent ? (cat?.name ?? "no subcategory") : "no subcategory";
+    const account = accMap.get(tx.accountId)?.name ?? "";
+
+    mmRows.push({
+      id: tx.id,
+      txId: tx.id,
+      source: "mm",
+      date: tx.date,
+      kind: tx.type === "income" ? "i" : "e",
+      amount: r2(tx.amountMain),
+      category,
+      subcategory,
+      account,
+      note: tx.note || "",
+      group,
+    });
+  }
+
+  for (const r of tmsRows) {
+    if (!minDate || r.date < minDate) minDate = r.date;
+  }
+
+  const today = todayIso();
+  const dataThrough = maxMmDate || tmsThrough || today;
+  const firstYear = minDate ? Number(minDate.slice(0, 4)) : Number(today.slice(0, 4));
+  const lastYear = Math.max(firstYear, Number((dataThrough > today ? dataThrough : today).slice(0, 4)));
+  const scopeStart = `${firstYear}-01-01`;
+  const scopeEnd = `${lastYear}-12-31`;
+
+  let allRows = [...mmRows, ...tmsRows].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+
+  // Smoothing rules (e.g., spreading lumpy car payments over ownership months)
+  const appliedSmoothing: AccountingDataset["appliedSmoothing"] = [];
+  const activeRules = (db.settings.smoothingRules || []).filter((r) => r.enabled);
+  if (activeRules.length > 0) {
+    const dropIds = new Set<string>();
+    const syntheticRows: LedgerRow[] = [];
+
+    for (const rule of activeRules) {
+      const subLower = rule.subcategory.trim().toLowerCase();
+      const matched = allRows.filter(
+        (r) =>
+          r.source === "mm" &&
+          r.group === "personal" &&
+          r.kind === "e" &&
+          r.subcategory.toLowerCase() === subLower &&
+          r.date >= rule.matchStart &&
+          r.date <= rule.matchEnd,
+      );
+      if (matched.length === 0) continue;
+
+      const [y0, m0] = rule.fromMonth.split("-").map(Number);
+      const [y1, m1] = rule.toMonth.split("-").map(Number);
+      const targetMonths: Array<[number, number]> = [];
+      let y = y0;
+      let m = m0;
+      while (y < y1 || (y === y1 && m <= m1)) {
+        targetMonths.push([y, m]);
+        if (m === 12) {
+          y++;
+          m = 1;
+        } else {
+          m++;
+        }
+      }
+      const n = targetMonths.length;
+      if (n <= 0) continue;
+
+      const totals = new Map<string, { acc: string; cat: string; sub: string; total: number }>();
+      for (const r of matched) {
+        const key = `${r.account}|${r.category}|${r.subcategory}`;
+        const cur = totals.get(key) ?? { acc: r.account, cat: r.category, sub: r.subcategory, total: 0 };
+        cur.total = r2(cur.total + r.amount);
+        totals.set(key, cur);
+      }
+
+      const nonZeroAccounts = [...totals.values()].filter((t) => t.total !== 0);
+      const grandTotal = r2(matched.reduce((s, r) => s + r.amount, 0));
+
+      appliedSmoothing.push({
+        rule,
+        total: grandTotal,
+        months: n,
+        entries: matched.length,
+        accounts: nonZeroAccounts.length,
+      });
+
+      if (applySmoothing) {
+        for (const r of matched) dropIds.add(r.id);
+        for (const item of nonZeroAccounts) {
+          const share = r2(item.total / n);
+          const lastShare = r2(item.total - share * (n - 1));
+          targetMonths.forEach(([yr, mo], idx) => {
+            const d = `${yr}-${String(mo).padStart(2, "0")}-01`;
+            syntheticRows.push({
+              id: `smooth_${rule.id}_${item.acc}_${yr}_${mo}`,
+              source: "smooth",
+              date: d,
+              kind: "e",
+              amount: idx === n - 1 ? lastShare : share,
+              category: item.cat,
+              subcategory: item.sub,
+              account: item.acc,
+              note: `${rule.label} (${item.total >= 0 ? "$" : "-$"}${Math.abs(item.total).toFixed(2)}), spread ${idx + 1}/${n}`,
+              group: "personal",
+            });
+          });
+        }
+      }
+    }
+
+    if (applySmoothing && (dropIds.size > 0 || syntheticRows.length > 0)) {
+      allRows = allRows
+        .filter((r) => !dropIds.has(r.id))
+        .concat(syntheticRows)
+        .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+    }
+  }
+
+  const personalRows = allRows.filter((r) => r.group === "personal");
+  const dadRows = allRows.filter((r) => r.group === "dad");
+  const investingRows = allRows.filter((r) => r.group === "personal_investing");
+
+  const sumKind = (arr: LedgerRow[], k: "i" | "e") =>
+    r2(arr.filter((r) => r.kind === k).reduce((s, r) => s + r.amount, 0));
+
+  const groups: Record<TxGroup, GroupTotal> = {
+    personal: { income: sumKind(personalRows, "i"), expense: sumKind(personalRows, "e") },
+    personal_investing: { income: sumKind(investingRows, "i"), expense: sumKind(investingRows, "e") },
+    dad: { income: sumKind(dadRows, "i"), expense: sumKind(dadRows, "e") },
+  };
+
+  return {
+    scopeStart,
+    scopeEnd,
+    dataThrough,
+    years: yearsIn(scopeStart, scopeEnd),
+    months: monthsIn(scopeStart, scopeEnd),
+    personalRows,
+    dadRows,
+    investingRows,
+    allRows,
+    deposits,
+    dadDeposits,
+    openings,
+    groups,
+    dadSpend: treeFromRows(dadRows.filter((r) => r.kind === "e")),
+    dadIncome: treeFromRows(dadRows.filter((r) => r.kind === "i")),
+    tmsThrough,
+    appliedSmoothing,
+  };
+}
+
+/* ---------- Net Worth Monthly Series ---------- */
+
+export function buildNetWorthSeries(db: FinDb): NetWorthSeries | null {
+  const pfMap = new Map(db.portfolios.filter((p) => !p.deletedAt).map((p) => [p.id, p]));
+  const liveAssets = db.trackedAssets.filter((a) => !a.deletedAt);
+  const liveVals = db.valuations.filter((v) => !v.deletedAt);
+
+  interface TempAcct {
+    id: string;
+    portfolio: string;
+    group: string;
+    name: string;
+    label: string;
+    first: string;
+    last: string;
+    pts: Array<{ d: string; v: number }>;
+  }
+
+  const accts: TempAcct[] = [];
+  let first = "9999-99-99";
+  let through = "";
+
+  for (const asset of liveAssets) {
+    const pf = pfMap.get(asset.portfolioId);
+    if (!pf) continue;
+    const share = (pf.ownership ?? 100) / 100;
+    const pts = liveVals
+      .filter((v) => v.assetId === asset.id)
+      .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0))
+      .map((v) => ({ d: v.date, v: r2((v.quantity - (v.debt || 0)) * share) }));
+
+    if (pts.length === 0) continue;
+    if (pts[0].d < first) first = pts[0].d;
+    const lastDate = pts[pts.length - 1].d;
+    if (lastDate > through) through = lastDate;
+
+    accts.push({
+      id: asset.id,
+      portfolio: pf.name,
+      group: netWorthGroup(pf.name, asset),
+      name: asset.name,
+      label: trackedAssetLabel(pf.name, asset.name),
+      first: pts[0].d,
+      last: lastDate,
+      pts,
+    });
+  }
+
+  if (accts.length === 0 || !through) return null;
+
+  const months: NetWorthMonth[] = [];
+  let y = Number(first.slice(0, 4));
+  let m = Number(first.slice(5, 7));
+  const endYm = through.slice(0, 7);
+  while (`${y}-${String(m).padStart(2, "0")}` <= endYm) {
+    const ym = `${y}-${String(m).padStart(2, "0")}`;
+    months.push({ m: ym, d: lastDayOfMonth(ym) });
+    if (m === 12) {
+      y++;
+      m = 1;
+    } else {
+      m++;
+    }
+  }
+
+  const accounts: NetWorthAccountSeries[] = accts.map((a) => {
+    const values: number[] = [];
+    const asof: Array<string | null> = [];
+    for (const mo of months) {
+      let found: { d: string; v: number } | null = null;
+      for (let i = a.pts.length - 1; i >= 0; i--) {
+        if (a.pts[i].d <= mo.d) {
+          found = a.pts[i];
+          break;
+        }
+      }
+      values.push(found ? found.v : 0);
+      asof.push(found ? found.d : null);
+    }
+    return {
+      id: a.id,
+      portfolio: a.portfolio,
+      group: a.group,
+      name: a.name,
+      label: a.label,
+      first: a.first,
+      last: a.last,
+      values,
+      asof,
+    };
+  });
+
+  return { through, months, accounts };
+}

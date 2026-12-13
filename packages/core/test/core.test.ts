@@ -1,0 +1,407 @@
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import {
+  aggregateRows,
+  buildAccountingDataset,
+  buildNetWorthSeries,
+  computeBalances,
+  createEmptyDb,
+  evaluateAmountExpression,
+  mergeDb,
+  parseMmbakDatabase,
+  parseTrackMyStatsJson,
+  projectFire,
+  resolveAccountingWindow,
+  type FinDb,
+  type SqlDatabaseLike,
+} from "../src/index";
+
+describe("calculator expression evaluator", () => {
+  it("evaluates arithmetic expressions safely", () => {
+    assert.equal(evaluateAmountExpression("12.50 + 4.25"), 16.75);
+    assert.equal(evaluateAmountExpression("(100 - 20) / 4 * 2"), 40);
+    assert.equal(evaluateAmountExpression("-15.5"), -15.5);
+    assert.equal(evaluateAmountExpression("10 / 0"), null);
+    assert.equal(evaluateAmountExpression("alert(1)"), null);
+  });
+});
+
+describe("balances and debit card roll-up", () => {
+  it("computes balances across income, expense, transfer, and debit cards", () => {
+    const db = createEmptyDb(1000);
+    db.accounts.push({
+      id: "acc_debit",
+      groupId: "grp_debit",
+      name: "BofA Debit",
+      currencyId: "cur_usd",
+      openingBalance: 0,
+      linkedAccountId: "acc_checking",
+      status: "active",
+      order: 10,
+      updatedAt: 1000,
+    });
+    db.transactions.push(
+      {
+        id: "t1",
+        date: "2026-01-01",
+        timestamp: 1001,
+        type: "income",
+        amount: 5000,
+        amountMain: 5000,
+        currencyIso: "USD",
+        accountId: "acc_checking",
+        categoryId: "cat_salary_pay",
+        note: "Paycheck",
+        memo: "",
+        updatedAt: 1001,
+      },
+      {
+        id: "t2",
+        date: "2026-01-02",
+        timestamp: 1002,
+        type: "expense",
+        amount: 200,
+        amountMain: 200,
+        currencyIso: "USD",
+        accountId: "acc_debit",
+        categoryId: "cat_food_groc",
+        note: "Groceries on debit",
+        memo: "",
+        updatedAt: 1002,
+      },
+      {
+        id: "t3",
+        date: "2026-01-03",
+        timestamp: 1003,
+        type: "transfer",
+        amount: 1000,
+        amountMain: 1000,
+        currencyIso: "USD",
+        accountId: "acc_checking",
+        toAccountId: "acc_savings",
+        note: "Move to HYSA",
+        memo: "",
+        updatedAt: 1003,
+      },
+    );
+
+    const res = computeBalances(db);
+    const checking = res.items.find((i) => i.account.id === "acc_checking");
+    const savings = res.items.find((i) => i.account.id === "acc_savings");
+    const debit = res.items.find((i) => i.account.id === "acc_debit");
+
+    assert.equal(checking?.balance, 3800);
+    assert.equal(savings?.balance, 1000);
+    assert.equal(debit?.isDebitRolled, true);
+    assert.equal(res.totalAssetsMain, 4800);
+    assert.equal(res.netMain, 4800);
+  });
+});
+
+describe("TrackMyStats gains, deposits, net worth, and smoothing", () => {
+  it("subtracts brokerage transfers to compute gains and tracks deposits", () => {
+    const db = createEmptyDb(1000);
+    db.accounts.push({
+      id: "acc_rh",
+      groupId: "grp_invest",
+      name: "Robinhood",
+      currencyId: "cur_usd",
+      openingBalance: 0,
+      status: "active",
+      order: 5,
+      updatedAt: 1000,
+    });
+    db.trackedAssets.push(
+      {
+        id: "tms_rh",
+        portfolioId: "pf_me",
+        name: "Robinhood Individual",
+        kind: "brokerage",
+        mmAccountId: "acc_rh",
+        isCash: false,
+        order: 0,
+        updatedAt: 1000,
+      },
+      {
+        id: "tms_401k",
+        portfolioId: "pf_me",
+        name: "Fidelity 401k",
+        kind: "retirement",
+        mmAccountId: null,
+        isCash: false,
+        order: 1,
+        updatedAt: 1000,
+      },
+      {
+        id: "tms_hysa",
+        portfolioId: "pf_me",
+        name: "Amex HYSA",
+        kind: "cash",
+        mmAccountId: null,
+        isCash: true,
+        order: 2,
+        updatedAt: 1000,
+      },
+    );
+    db.valuations.push(
+      { id: "v1", assetId: "tms_rh", date: "2026-01-31", quantity: 10000, debt: 0, updatedAt: 1000 },
+      { id: "v2", assetId: "tms_rh", date: "2026-02-28", quantity: 12500, debt: 500, updatedAt: 1000 },
+      { id: "v3", assetId: "tms_401k", date: "2026-01-31", quantity: 50000, debt: 0, updatedAt: 1000 },
+      { id: "v4", assetId: "tms_hysa", date: "2026-01-31", quantity: 20000, debt: 0, updatedAt: 1000 },
+    );
+    db.transactions.push(
+      {
+        id: "dep1",
+        date: "2026-02-10",
+        timestamp: 2000,
+        type: "transfer",
+        amount: 1500,
+        amountMain: 1500,
+        currencyIso: "USD",
+        accountId: "acc_checking",
+        toAccountId: "acc_rh",
+        note: "Invest",
+        memo: "",
+        updatedAt: 2000,
+      },
+      {
+        id: "car1",
+        date: "2026-01-15",
+        timestamp: 1500,
+        type: "expense",
+        amount: 600,
+        amountMain: 600,
+        currencyIso: "USD",
+        accountId: "acc_checking",
+        categoryId: "cat_transport_car",
+        note: "Car lump",
+        memo: "",
+        updatedAt: 1500,
+      },
+    );
+    db.settings.smoothingRules.push({
+      id: "smooth_car",
+      label: "Car payments",
+      subcategory: "car payment",
+      matchStart: "2026-01-01",
+      matchEnd: "2026-03-31",
+      fromMonth: "2026-01",
+      toMonth: "2026-03",
+      enabled: true,
+    });
+
+    const ds = buildAccountingDataset(db, { applySmoothing: true, includeTms: true });
+    // Robinhood Feb net value = 12500 - 500 = 12000; prev = 10000; deposit = 1500 -> gain = 500
+    const febGain = ds.personalRows.find((r) => r.id === "tms_v2");
+    assert.equal(febGain?.amount, 500);
+    assert.equal(ds.deposits.length, 1);
+    assert.equal(ds.deposits[0].amount, 1500);
+    // HYSA isCash -> no accounting income row
+    assert.equal(ds.personalRows.some((r) => r.id === "tms_v4"), false);
+    // Car lump $600 spread over Jan..Mar = $200/month
+    const janAgg = aggregateRows(ds.personalRows, ["2026-01-01", "2026-01-31"]);
+    const marAgg = aggregateRows(ds.personalRows, ["2026-03-01", "2026-03-31"]);
+    assert.equal(janAgg.expense, 200);
+    assert.equal(marAgg.expense, 200);
+
+    // Net Worth includes cash + carries forward Jan snapshots into Feb
+    const nw = buildNetWorthSeries(db);
+    assert.ok(nw);
+    assert.equal(nw.months.length, 2);
+    const febTotal = nw.accounts.reduce((s, a) => s + a.values[1], 0);
+    // 12000 (RH) + 50000 (401k carried) + 20000 (HYSA carried) = 82000
+    assert.equal(febTotal, 82000);
+    const hysaSeries = nw.accounts.find((a) => a.id === "tms_hysa");
+    assert.equal(hysaSeries?.asof[1], "2026-01-31");
+  });
+});
+
+describe("LWW merge engine for git pull", () => {
+  it("merges concurrent edits and honors soft-delete tombstones", () => {
+    const base = createEmptyDb(1000);
+    const local: FinDb = structuredClone(base);
+    const remote: FinDb = structuredClone(base);
+
+    // Local adds tx_local, edits tx_shared (older), deletes tx_del (newer)
+    local.transactions.push(
+      {
+        id: "tx_local",
+        date: "2026-05-01",
+        timestamp: 5000,
+        type: "expense",
+        amount: 20,
+        amountMain: 20,
+        currencyIso: "USD",
+        accountId: "acc_card",
+        categoryId: "cat_food_dine",
+        note: "Local coffee",
+        memo: "",
+        updatedAt: 5000,
+      },
+      {
+        id: "tx_shared",
+        date: "2026-05-01",
+        timestamp: 2000,
+        type: "expense",
+        amount: 50,
+        amountMain: 50,
+        currencyIso: "USD",
+        accountId: "acc_card",
+        categoryId: "cat_food_dine",
+        note: "Old note",
+        memo: "",
+        updatedAt: 2000,
+      },
+      {
+        id: "tx_del",
+        date: "2026-05-01",
+        timestamp: 2000,
+        type: "expense",
+        amount: 10,
+        amountMain: 10,
+        currencyIso: "USD",
+        accountId: "acc_card",
+        categoryId: "cat_food_dine",
+        note: "Deleted locally",
+        memo: "",
+        updatedAt: 9000,
+        deletedAt: 9000,
+      },
+    );
+
+    // Remote adds tx_remote, edits tx_shared (newer), still has tx_del alive (older)
+    remote.transactions.push(
+      {
+        id: "tx_remote",
+        date: "2026-05-02",
+        timestamp: 6000,
+        type: "expense",
+        amount: 35,
+        amountMain: 35,
+        currencyIso: "USD",
+        accountId: "acc_card",
+        categoryId: "cat_food_groc",
+        note: "Remote groceries",
+        memo: "",
+        updatedAt: 6000,
+      },
+      {
+        id: "tx_shared",
+        date: "2026-05-01",
+        timestamp: 2000,
+        type: "expense",
+        amount: 55,
+        amountMain: 55,
+        currencyIso: "USD",
+        accountId: "acc_card",
+        categoryId: "cat_food_dine",
+        note: "Newer remote note",
+        memo: "",
+        updatedAt: 7000,
+      },
+      {
+        id: "tx_del",
+        date: "2026-05-01",
+        timestamp: 2000,
+        type: "expense",
+        amount: 10,
+        amountMain: 10,
+        currencyIso: "USD",
+        accountId: "acc_card",
+        categoryId: "cat_food_dine",
+        note: "Deleted locally",
+        memo: "",
+        updatedAt: 2000,
+      },
+    );
+
+    const res = mergeDb(local, remote);
+    assert.equal(res.details.transactionsAdded, 1);
+    assert.equal(res.details.transactionsUpdated, 1);
+    assert.ok(res.localChangesToPush >= 2);
+
+    const byId = new Map(res.db.transactions.map((t) => [t.id, t]));
+    assert.equal(byId.get("tx_local")?.note, "Local coffee");
+    assert.equal(byId.get("tx_remote")?.note, "Remote groceries");
+    assert.equal(byId.get("tx_shared")?.note, "Newer remote note");
+    assert.equal(byId.get("tx_shared")?.amount, 55);
+    assert.equal(byId.get("tx_del")?.deletedAt, 9000);
+  });
+});
+
+describe("FIRE calculator & importers", () => {
+  it("projects FIRE age cleanly", () => {
+    const r = projectFire({
+      currentAge: 30,
+      endAge: 60,
+      currentNetWorth: 300_000,
+      annualReturn: 8,
+      inflationRate: 3,
+      retirementSpending: 60_000,
+      withdrawalRate: 4,
+      preTax401k: 24_500,
+      employerMatch: 50,
+      country: "US",
+      state: "CA",
+      filingStatus: "single",
+      yearlyIncome: [{ startAge: 30, endAge: 60, amount: 220_000 }],
+      yearlySpending: [{ startAge: 30, endAge: 60, amount: 60_000 }],
+      stopAtFire: true,
+    });
+    assert.equal(r.requiredSavings, 1_500_000);
+    assert.ok(r.fireAge !== null && r.fireAge > 30 && r.fireAge < 50);
+  });
+
+  it("parses TrackMyStats JSON and MMBAK SQLite structure", () => {
+    const tmsJson = JSON.stringify({
+      portfolios: [
+        {
+          Name: "me",
+          Ownership: 100,
+          Assets: [
+            {
+              Name: "Vanguard Roth IRA",
+              Valuations: [{ Date: "2026-01-31", Quantity: 42000, Debt: 0 }],
+            },
+          ],
+        },
+      ],
+    });
+    const parsed = parseTrackMyStatsJson(tmsJson, undefined, 1000);
+    assert.equal(parsed.stats.assets, 1);
+    assert.equal(parsed.trackedAssets[0].kind, "retirement");
+    assert.equal(parsed.valuations[0].quantity, 42000);
+
+    const fakeSql: SqlDatabaseLike = {
+      exec(sql) {
+        if (sql.includes("FROM CURRENCY")) {
+          return [{ columns: ["uid", "ISO", "NAME", "SYMBOL", "RATE", "IS_MAIN_CURRENCY", "ORDER_SEQ", "IS_DEL"], values: [["u1", "USD", "Dollar", "$", 1, 1, 0, 0]] }];
+        }
+        if (sql.includes("FROM ASSETGROUP")) {
+          return [{ columns: ["uid", "ACC_GROUP_NAME", "TYPE", "ORDERSEQ", "IS_DEL"], values: [["g1", "Bank", 2, 0, 0]] }];
+        }
+        if (sql.includes("FROM ASSETS")) {
+          return [{ columns: ["uid", "groupUid", "NIC_NAME", "currencyUid", "ZDATA", "cardAssetUid", "ZDATA1", "ORDERSEQ"], values: [["a1", "g1", "Chase", "u1", "0", "", "", 0]] }];
+        }
+        if (sql.includes("FROM ZCATEGORY")) {
+          return [{ columns: ["uid", "TYPE", "pUid", "NAME", "ORDERSEQ", "C_IS_DEL"], values: [["c1", 1, null, "Food", 0, 0]] }];
+        }
+        if (sql.includes("FROM INOUTCOME")) {
+          return [{ columns: ["uid", "WDATE", "ZDATE", "DO_TYPE", "AMOUNT_ACCOUNT", "ZMONEY", "assetUid", "toAssetUid", "ctgUid", "currencyUid", "ZCONTENT", "ZDATA"], values: [["tx1", "2026-06-01", 1780272000000, "1", 12.5, 12.5, "a1", null, "c1", "u1", "Lunch", ""]] }];
+        }
+        return [];
+      },
+    };
+    const mm = parseMmbakDatabase(fakeSql, 1000);
+    assert.equal(mm.stats.transactions, 1);
+    assert.equal(mm.transactions[0].note, "Lunch");
+
+    const win = resolveAccountingWindow({
+      range: "YTD",
+      scopeStart: "2020-01-01",
+      scopeEnd: "2026-12-31",
+      through: "2026-08-15",
+    });
+    assert.deepEqual(win, ["2026-01-01", "2026-08-15"]);
+  });
+});

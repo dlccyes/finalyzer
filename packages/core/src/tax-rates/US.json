@@ -1,0 +1,2187 @@
+{
+  "federal": {
+    "single": {
+      "standard_deduction": 16100,
+      "brackets": [
+        {
+          "min": 0,
+          "max": 12400,
+          "rate": 0.1
+        },
+        {
+          "min": 12400,
+          "max": 50400,
+          "rate": 0.12
+        },
+        {
+          "min": 50400,
+          "max": 105700,
+          "rate": 0.22
+        },
+        {
+          "min": 105700,
+          "max": 201775,
+          "rate": 0.24
+        },
+        {
+          "min": 201775,
+          "max": 256225,
+          "rate": 0.32
+        },
+        {
+          "min": 256225,
+          "max": 640600,
+          "rate": 0.35
+        },
+        {
+          "min": 640600,
+          "max": null,
+          "rate": 0.37
+        }
+      ]
+    },
+    "married": {
+      "standard_deduction": 32200,
+      "brackets": [
+        {
+          "min": 0,
+          "max": 24800,
+          "rate": 0.1
+        },
+        {
+          "min": 24800,
+          "max": 100800,
+          "rate": 0.12
+        },
+        {
+          "min": 100800,
+          "max": 211400,
+          "rate": 0.22
+        },
+        {
+          "min": 211400,
+          "max": 403550,
+          "rate": 0.24
+        },
+        {
+          "min": 403550,
+          "max": 512450,
+          "rate": 0.32
+        },
+        {
+          "min": 512450,
+          "max": 768700,
+          "rate": 0.35
+        },
+        {
+          "min": 768700,
+          "max": null,
+          "rate": 0.37
+        }
+      ]
+    }
+  },
+  "payroll_taxes": {
+    "social_security": {
+      "rate": 0.062,
+      "wage_base": 184500
+    },
+    "medicare": {
+      "rate": 0.0145,
+      "additional_rate": 0.009,
+      "additional_threshold": 200000,
+      "additional_threshold_married": 250000
+    }
+  },
+  "states": {
+    "AL": {
+      "single": {
+        "standard_deduction": 3000,
+        "brackets": [
+          {
+            "min": 0,
+            "max": 500,
+            "rate": 0.02
+          },
+          {
+            "min": 500,
+            "max": 3000,
+            "rate": 0.04
+          },
+          {
+            "min": 3000,
+            "max": null,
+            "rate": 0.05
+          }
+        ]
+      },
+      "married": {
+        "standard_deduction": 8500,
+        "brackets": [
+          {
+            "min": 0,
+            "max": 1000,
+            "rate": 0.02
+          },
+          {
+            "min": 1000,
+            "max": 6000,
+            "rate": 0.04
+          },
+          {
+            "min": 6000,
+            "max": null,
+            "rate": 0.05
+          }
+        ]
+      }
+    },
+    "AK": {
+      "single": {
+        "standard_deduction": 0,
+        "brackets": []
+      },
+      "married": {
+        "standard_deduction": 0,
+        "brackets": []
+      }
+    },
+    "AR": {
+      "single": {
+        "standard_deduction": 2470,
+        "brackets": [
+          {
+            "min": 0,
+            "max": 4600,
+            "rate": 0.02
+          },
+          {
+            "min": 4600,
+            "max": null,
+            "rate": 0.039
+          }
+        ]
+      },
+      "married": {
+        "standard_deduction": 4940,
+        "brackets": [
+          {
+            "min": 0,
+            "max": 4600,
+            "rate": 0.02
+          },
+          {
+            "min": 4600,
+            "max": null,
+            "rate": 0.039
+          }
+        ]
+      }
+    },
+    "AZ": {
+      "single": {
+        "standard_deduction": 8350,
+        "brackets": [
+          {
+            "min": 0,
+            "max": null,
+            "rate": 0.025
+          }
+        ]
+      },
+      "married": {
+        "standard_deduction": 16700,
+        "brackets": [
+          {
+            "min": 0,
+            "max": null,
+            "rate": 0.025
+          }
+        ]
+      }
+    },
+    "CA": {
+      "single": {
+        "standard_deduction": 5540,
+        "brackets": [
+          {
+            "min": 0,
+            "max": 11079,
+            "rate": 0.01
+          },
+          {
+            "min": 11079,
+            "max": 26264,
+            "rate": 0.02
+          },
+          {
+            "min": 26264,
+            "max": 41452,
+            "rate": 0.04
+          },
+          {
+            "min": 41452,
+            "max": 57542,
+            "rate": 0.06
+          },
+          {
+            "min": 57542,
+            "max": 72724,
+            "rate": 0.08
+          },
+          {
+            "min": 72724,
+            "max": 371479,
+            "rate": 0.093
+          },
+          {
+            "min": 371479,
+            "max": 445771,
+            "rate": 0.103
+          },
+          {
+            "min": 445771,
+            "max": 742953,
+            "rate": 0.113
+          },
+          {
+            "min": 742953,
+            "max": 1000000,
+            "rate": 0.123
+          },
+          {
+            "min": 1000000,
+            "max": null,
+            "rate": 0.133
+          }
+        ]
+      },
+      "married": {
+        "standard_deduction": 11080,
+        "brackets": [
+          {
+            "min": 0,
+            "max": 22158,
+            "rate": 0.01
+          },
+          {
+            "min": 22158,
+            "max": 52528,
+            "rate": 0.02
+          },
+          {
+            "min": 52528,
+            "max": 82904,
+            "rate": 0.04
+          },
+          {
+            "min": 82904,
+            "max": 115084,
+            "rate": 0.06
+          },
+          {
+            "min": 115084,
+            "max": 145448,
+            "rate": 0.08
+          },
+          {
+            "min": 145448,
+            "max": 742958,
+            "rate": 0.093
+          },
+          {
+            "min": 742958,
+            "max": 891542,
+            "rate": 0.103
+          },
+          {
+            "min": 891542,
+            "max": 1000000,
+            "rate": 0.113
+          },
+          {
+            "min": 1000000,
+            "max": 1485906,
+            "rate": 0.123
+          },
+          {
+            "min": 1485906,
+            "max": null,
+            "rate": 0.133
+          }
+        ]
+      }
+    },
+    "CO": {
+      "single": {
+        "standard_deduction": 16100,
+        "brackets": [
+          {
+            "min": 0,
+            "max": null,
+            "rate": 0.044
+          }
+        ]
+      },
+      "married": {
+        "standard_deduction": 32200,
+        "brackets": [
+          {
+            "min": 0,
+            "max": null,
+            "rate": 0.044
+          }
+        ]
+      }
+    },
+    "CT": {
+      "single": {
+        "standard_deduction": 0,
+        "brackets": [
+          {
+            "min": 0,
+            "max": 10000,
+            "rate": 0.02
+          },
+          {
+            "min": 10000,
+            "max": 50000,
+            "rate": 0.045
+          },
+          {
+            "min": 50000,
+            "max": 100000,
+            "rate": 0.055
+          },
+          {
+            "min": 100000,
+            "max": 200000,
+            "rate": 0.06
+          },
+          {
+            "min": 200000,
+            "max": 250000,
+            "rate": 0.065
+          },
+          {
+            "min": 250000,
+            "max": 500000,
+            "rate": 0.069
+          },
+          {
+            "min": 500000,
+            "max": null,
+            "rate": 0.0699
+          }
+        ]
+      },
+      "married": {
+        "standard_deduction": 0,
+        "brackets": [
+          {
+            "min": 0,
+            "max": 20000,
+            "rate": 0.02
+          },
+          {
+            "min": 20000,
+            "max": 100000,
+            "rate": 0.045
+          },
+          {
+            "min": 100000,
+            "max": 200000,
+            "rate": 0.055
+          },
+          {
+            "min": 200000,
+            "max": 400000,
+            "rate": 0.06
+          },
+          {
+            "min": 400000,
+            "max": 500000,
+            "rate": 0.065
+          },
+          {
+            "min": 500000,
+            "max": 1000000,
+            "rate": 0.069
+          },
+          {
+            "min": 1000000,
+            "max": null,
+            "rate": 0.0699
+          }
+        ]
+      }
+    },
+    "DC": {
+      "single": {
+        "standard_deduction": 16100,
+        "brackets": [
+          {
+            "min": 0,
+            "max": 10000,
+            "rate": 0.04
+          },
+          {
+            "min": 10000,
+            "max": 40000,
+            "rate": 0.06
+          },
+          {
+            "min": 40000,
+            "max": 60000,
+            "rate": 0.065
+          },
+          {
+            "min": 60000,
+            "max": 250000,
+            "rate": 0.085
+          },
+          {
+            "min": 250000,
+            "max": 500000,
+            "rate": 0.0925
+          },
+          {
+            "min": 500000,
+            "max": 1000000,
+            "rate": 0.0975
+          },
+          {
+            "min": 1000000,
+            "max": null,
+            "rate": 0.1075
+          }
+        ]
+      },
+      "married": {
+        "standard_deduction": 32200,
+        "brackets": [
+          {
+            "min": 0,
+            "max": 10000,
+            "rate": 0.04
+          },
+          {
+            "min": 10000,
+            "max": 40000,
+            "rate": 0.06
+          },
+          {
+            "min": 40000,
+            "max": 60000,
+            "rate": 0.065
+          },
+          {
+            "min": 60000,
+            "max": 250000,
+            "rate": 0.085
+          },
+          {
+            "min": 250000,
+            "max": 500000,
+            "rate": 0.0925
+          },
+          {
+            "min": 500000,
+            "max": 1000000,
+            "rate": 0.0975
+          },
+          {
+            "min": 1000000,
+            "max": null,
+            "rate": 0.1075
+          }
+        ]
+      }
+    },
+    "DE": {
+      "single": {
+        "standard_deduction": 3250,
+        "brackets": [
+          {
+            "min": 2000,
+            "max": 5000,
+            "rate": 0.022
+          },
+          {
+            "min": 5000,
+            "max": 10000,
+            "rate": 0.039
+          },
+          {
+            "min": 10000,
+            "max": 20000,
+            "rate": 0.048
+          },
+          {
+            "min": 20000,
+            "max": 25000,
+            "rate": 0.052
+          },
+          {
+            "min": 25000,
+            "max": 60000,
+            "rate": 0.0555
+          },
+          {
+            "min": 60000,
+            "max": null,
+            "rate": 0.066
+          }
+        ]
+      },
+      "married": {
+        "standard_deduction": 6500,
+        "brackets": [
+          {
+            "min": 2000,
+            "max": 5000,
+            "rate": 0.022
+          },
+          {
+            "min": 5000,
+            "max": 10000,
+            "rate": 0.039
+          },
+          {
+            "min": 10000,
+            "max": 20000,
+            "rate": 0.048
+          },
+          {
+            "min": 20000,
+            "max": 25000,
+            "rate": 0.052
+          },
+          {
+            "min": 25000,
+            "max": 60000,
+            "rate": 0.0555
+          },
+          {
+            "min": 60000,
+            "max": null,
+            "rate": 0.066
+          }
+        ]
+      }
+    },
+    "FL": {
+      "single": {
+        "standard_deduction": 0,
+        "brackets": []
+      },
+      "married": {
+        "standard_deduction": 0,
+        "brackets": []
+      }
+    },
+    "GA": {
+      "single": {
+        "standard_deduction": 12000,
+        "brackets": [
+          {
+            "min": 0,
+            "max": null,
+            "rate": 0.0519
+          }
+        ]
+      },
+      "married": {
+        "standard_deduction": 24000,
+        "brackets": [
+          {
+            "min": 0,
+            "max": null,
+            "rate": 0.0519
+          }
+        ]
+      }
+    },
+    "HI": {
+      "single": {
+        "standard_deduction": 4400,
+        "brackets": [
+          {
+            "min": 0,
+            "max": 9600,
+            "rate": 0.014
+          },
+          {
+            "min": 9600,
+            "max": 14400,
+            "rate": 0.032
+          },
+          {
+            "min": 14400,
+            "max": 19200,
+            "rate": 0.055
+          },
+          {
+            "min": 19200,
+            "max": 24000,
+            "rate": 0.064
+          },
+          {
+            "min": 24000,
+            "max": 36000,
+            "rate": 0.068
+          },
+          {
+            "min": 36000,
+            "max": 48000,
+            "rate": 0.072
+          },
+          {
+            "min": 48000,
+            "max": 125000,
+            "rate": 0.076
+          },
+          {
+            "min": 125000,
+            "max": 175000,
+            "rate": 0.079
+          },
+          {
+            "min": 175000,
+            "max": 225000,
+            "rate": 0.0825
+          },
+          {
+            "min": 225000,
+            "max": 275000,
+            "rate": 0.09
+          },
+          {
+            "min": 275000,
+            "max": 325000,
+            "rate": 0.1
+          },
+          {
+            "min": 325000,
+            "max": null,
+            "rate": 0.11
+          }
+        ]
+      },
+      "married": {
+        "standard_deduction": 8800,
+        "brackets": [
+          {
+            "min": 0,
+            "max": 19200,
+            "rate": 0.014
+          },
+          {
+            "min": 19200,
+            "max": 28800,
+            "rate": 0.032
+          },
+          {
+            "min": 28800,
+            "max": 38400,
+            "rate": 0.055
+          },
+          {
+            "min": 38400,
+            "max": 48000,
+            "rate": 0.064
+          },
+          {
+            "min": 48000,
+            "max": 72000,
+            "rate": 0.068
+          },
+          {
+            "min": 72000,
+            "max": 96000,
+            "rate": 0.072
+          },
+          {
+            "min": 96000,
+            "max": 250000,
+            "rate": 0.076
+          },
+          {
+            "min": 250000,
+            "max": 350000,
+            "rate": 0.079
+          },
+          {
+            "min": 350000,
+            "max": 450000,
+            "rate": 0.0825
+          },
+          {
+            "min": 450000,
+            "max": 550000,
+            "rate": 0.09
+          },
+          {
+            "min": 550000,
+            "max": 650000,
+            "rate": 0.1
+          },
+          {
+            "min": 650000,
+            "max": null,
+            "rate": 0.11
+          }
+        ]
+      }
+    },
+    "IA": {
+      "single": {
+        "standard_deduction": 16100,
+        "brackets": [
+          {
+            "min": 0,
+            "max": null,
+            "rate": 0.038
+          }
+        ]
+      },
+      "married": {
+        "standard_deduction": 32200,
+        "brackets": [
+          {
+            "min": 0,
+            "max": null,
+            "rate": 0.038
+          }
+        ]
+      }
+    },
+    "ID": {
+      "single": {
+        "standard_deduction": 16100,
+        "brackets": [
+          {
+            "min": 4811,
+            "max": null,
+            "rate": 0.053
+          }
+        ]
+      },
+      "married": {
+        "standard_deduction": 32200,
+        "brackets": [
+          {
+            "min": 9622,
+            "max": null,
+            "rate": 0.053
+          }
+        ]
+      }
+    },
+    "IL": {
+      "single": {
+        "standard_deduction": 0,
+        "brackets": [
+          {
+            "min": 0,
+            "max": null,
+            "rate": 0.0495
+          }
+        ]
+      },
+      "married": {
+        "standard_deduction": 0,
+        "brackets": [
+          {
+            "min": 0,
+            "max": null,
+            "rate": 0.0495
+          }
+        ]
+      }
+    },
+    "IN": {
+      "single": {
+        "standard_deduction": 0,
+        "brackets": [
+          {
+            "min": 0,
+            "max": null,
+            "rate": 0.0295
+          }
+        ]
+      },
+      "married": {
+        "standard_deduction": 0,
+        "brackets": [
+          {
+            "min": 0,
+            "max": null,
+            "rate": 0.0295
+          }
+        ]
+      }
+    },
+    "KS": {
+      "single": {
+        "standard_deduction": 3605,
+        "brackets": [
+          {
+            "min": 0,
+            "max": 23000,
+            "rate": 0.052
+          },
+          {
+            "min": 23000,
+            "max": null,
+            "rate": 0.0558
+          }
+        ]
+      },
+      "married": {
+        "standard_deduction": 8240,
+        "brackets": [
+          {
+            "min": 0,
+            "max": 46000,
+            "rate": 0.052
+          },
+          {
+            "min": 46000,
+            "max": null,
+            "rate": 0.0558
+          }
+        ]
+      }
+    },
+    "KY": {
+      "single": {
+        "standard_deduction": 3360,
+        "brackets": [
+          {
+            "min": 0,
+            "max": null,
+            "rate": 0.035
+          }
+        ]
+      },
+      "married": {
+        "standard_deduction": 3360,
+        "brackets": [
+          {
+            "min": 0,
+            "max": null,
+            "rate": 0.035
+          }
+        ]
+      }
+    },
+    "LA": {
+      "single": {
+        "standard_deduction": 12875,
+        "brackets": [
+          {
+            "min": 0,
+            "max": null,
+            "rate": 0.03
+          }
+        ]
+      },
+      "married": {
+        "standard_deduction": 25750,
+        "brackets": [
+          {
+            "min": 0,
+            "max": null,
+            "rate": 0.03
+          }
+        ]
+      }
+    },
+    "MA": {
+      "single": {
+        "standard_deduction": 0,
+        "brackets": [
+          {
+            "min": 0,
+            "max": 1083150,
+            "rate": 0.05
+          },
+          {
+            "min": 1083150,
+            "max": null,
+            "rate": 0.09
+          }
+        ]
+      },
+      "married": {
+        "standard_deduction": 0,
+        "brackets": [
+          {
+            "min": 0,
+            "max": 1083150,
+            "rate": 0.05
+          },
+          {
+            "min": 1083150,
+            "max": null,
+            "rate": 0.09
+          }
+        ]
+      }
+    },
+    "MD": {
+      "single": {
+        "standard_deduction": 3350,
+        "brackets": [
+          {
+            "min": 0,
+            "max": 1000,
+            "rate": 0.02
+          },
+          {
+            "min": 1000,
+            "max": 2000,
+            "rate": 0.03
+          },
+          {
+            "min": 2000,
+            "max": 3000,
+            "rate": 0.04
+          },
+          {
+            "min": 3000,
+            "max": 100000,
+            "rate": 0.0475
+          },
+          {
+            "min": 100000,
+            "max": 125000,
+            "rate": 0.05
+          },
+          {
+            "min": 125000,
+            "max": 150000,
+            "rate": 0.0525
+          },
+          {
+            "min": 150000,
+            "max": 250000,
+            "rate": 0.055
+          },
+          {
+            "min": 250000,
+            "max": 500000,
+            "rate": 0.0575
+          },
+          {
+            "min": 500000,
+            "max": 1000000,
+            "rate": 0.0625
+          },
+          {
+            "min": 1000000,
+            "max": null,
+            "rate": 0.065
+          }
+        ]
+      },
+      "married": {
+        "standard_deduction": 6700,
+        "brackets": [
+          {
+            "min": 0,
+            "max": 1000,
+            "rate": 0.02
+          },
+          {
+            "min": 1000,
+            "max": 2000,
+            "rate": 0.03
+          },
+          {
+            "min": 2000,
+            "max": 3000,
+            "rate": 0.04
+          },
+          {
+            "min": 3000,
+            "max": 150000,
+            "rate": 0.0475
+          },
+          {
+            "min": 150000,
+            "max": 175000,
+            "rate": 0.05
+          },
+          {
+            "min": 175000,
+            "max": 225000,
+            "rate": 0.0525
+          },
+          {
+            "min": 225000,
+            "max": 300000,
+            "rate": 0.055
+          },
+          {
+            "min": 300000,
+            "max": 600000,
+            "rate": 0.0575
+          },
+          {
+            "min": 600000,
+            "max": 1200000,
+            "rate": 0.0625
+          },
+          {
+            "min": 1200000,
+            "max": null,
+            "rate": 0.065
+          }
+        ]
+      }
+    },
+    "ME": {
+      "single": {
+        "standard_deduction": 8350,
+        "brackets": [
+          {
+            "min": 0,
+            "max": 27399,
+            "rate": 0.058
+          },
+          {
+            "min": 27399,
+            "max": 64849,
+            "rate": 0.0675
+          },
+          {
+            "min": 64849,
+            "max": null,
+            "rate": 0.0715
+          }
+        ]
+      },
+      "married": {
+        "standard_deduction": 16700,
+        "brackets": [
+          {
+            "min": 0,
+            "max": 54849,
+            "rate": 0.058
+          },
+          {
+            "min": 54849,
+            "max": 129749,
+            "rate": 0.0675
+          },
+          {
+            "min": 129749,
+            "max": null,
+            "rate": 0.0715
+          }
+        ]
+      }
+    },
+    "MI": {
+      "single": {
+        "standard_deduction": 0,
+        "brackets": [
+          {
+            "min": 0,
+            "max": null,
+            "rate": 0.0425
+          }
+        ]
+      },
+      "married": {
+        "standard_deduction": 0,
+        "brackets": [
+          {
+            "min": 0,
+            "max": null,
+            "rate": 0.0425
+          }
+        ]
+      }
+    },
+    "MN": {
+      "single": {
+        "standard_deduction": 15300,
+        "brackets": [
+          {
+            "min": 0,
+            "max": 33310,
+            "rate": 0.0535
+          },
+          {
+            "min": 33310,
+            "max": 109430,
+            "rate": 0.068
+          },
+          {
+            "min": 109430,
+            "max": 203150,
+            "rate": 0.0785
+          },
+          {
+            "min": 203150,
+            "max": null,
+            "rate": 0.0985
+          }
+        ]
+      },
+      "married": {
+        "standard_deduction": 30600,
+        "brackets": [
+          {
+            "min": 0,
+            "max": 48700,
+            "rate": 0.0535
+          },
+          {
+            "min": 48700,
+            "max": 193480,
+            "rate": 0.068
+          },
+          {
+            "min": 193480,
+            "max": 337930,
+            "rate": 0.0785
+          },
+          {
+            "min": 337930,
+            "max": null,
+            "rate": 0.0985
+          }
+        ]
+      }
+    },
+    "MO": {
+      "single": {
+        "standard_deduction": 16100,
+        "brackets": [
+          {
+            "min": 1348,
+            "max": 2696,
+            "rate": 0.02
+          },
+          {
+            "min": 2696,
+            "max": 4044,
+            "rate": 0.025
+          },
+          {
+            "min": 4044,
+            "max": 5392,
+            "rate": 0.03
+          },
+          {
+            "min": 5392,
+            "max": 6740,
+            "rate": 0.035
+          },
+          {
+            "min": 6740,
+            "max": 8088,
+            "rate": 0.04
+          },
+          {
+            "min": 8088,
+            "max": 9436,
+            "rate": 0.045
+          },
+          {
+            "min": 9436,
+            "max": null,
+            "rate": 0.047
+          }
+        ]
+      },
+      "married": {
+        "standard_deduction": 32200,
+        "brackets": [
+          {
+            "min": 1348,
+            "max": 2696,
+            "rate": 0.02
+          },
+          {
+            "min": 2696,
+            "max": 4044,
+            "rate": 0.025
+          },
+          {
+            "min": 4044,
+            "max": 5392,
+            "rate": 0.03
+          },
+          {
+            "min": 5392,
+            "max": 6740,
+            "rate": 0.035
+          },
+          {
+            "min": 6740,
+            "max": 8088,
+            "rate": 0.04
+          },
+          {
+            "min": 8088,
+            "max": 9436,
+            "rate": 0.045
+          },
+          {
+            "min": 9436,
+            "max": null,
+            "rate": 0.047
+          }
+        ]
+      }
+    },
+    "MS": {
+      "single": {
+        "standard_deduction": 2300,
+        "brackets": [
+          {
+            "min": 10000,
+            "max": null,
+            "rate": 0.04
+          }
+        ]
+      },
+      "married": {
+        "standard_deduction": 4600,
+        "brackets": [
+          {
+            "min": 10000,
+            "max": null,
+            "rate": 0.04
+          }
+        ]
+      }
+    },
+    "MT": {
+      "single": {
+        "standard_deduction": 16100,
+        "brackets": [
+          {
+            "min": 0,
+            "max": 47500,
+            "rate": 0.047
+          },
+          {
+            "min": 47500,
+            "max": null,
+            "rate": 0.0565
+          }
+        ]
+      },
+      "married": {
+        "standard_deduction": 32200,
+        "brackets": [
+          {
+            "min": 0,
+            "max": 95000,
+            "rate": 0.047
+          },
+          {
+            "min": 95000,
+            "max": null,
+            "rate": 0.0565
+          }
+        ]
+      }
+    },
+    "NC": {
+      "single": {
+        "standard_deduction": 12750,
+        "brackets": [
+          {
+            "min": 0,
+            "max": null,
+            "rate": 0.0399
+          }
+        ]
+      },
+      "married": {
+        "standard_deduction": 25500,
+        "brackets": [
+          {
+            "min": 0,
+            "max": null,
+            "rate": 0.0399
+          }
+        ]
+      }
+    },
+    "ND": {
+      "single": {
+        "standard_deduction": 16100,
+        "brackets": [
+          {
+            "min": 48475,
+            "max": 244825,
+            "rate": 0.0195
+          },
+          {
+            "min": 244825,
+            "max": null,
+            "rate": 0.025
+          }
+        ]
+      },
+      "married": {
+        "standard_deduction": 32200,
+        "brackets": [
+          {
+            "min": 80975,
+            "max": 298075,
+            "rate": 0.0195
+          },
+          {
+            "min": 298075,
+            "max": null,
+            "rate": 0.025
+          }
+        ]
+      }
+    },
+    "NE": {
+      "single": {
+        "standard_deduction": 8850,
+        "brackets": [
+          {
+            "min": 0,
+            "max": 4130,
+            "rate": 0.0246
+          },
+          {
+            "min": 4130,
+            "max": 24760,
+            "rate": 0.0351
+          },
+          {
+            "min": 24760,
+            "max": null,
+            "rate": 0.0455
+          }
+        ]
+      },
+      "married": {
+        "standard_deduction": 17700,
+        "brackets": [
+          {
+            "min": 0,
+            "max": 8250,
+            "rate": 0.0246
+          },
+          {
+            "min": 8250,
+            "max": 49530,
+            "rate": 0.0351
+          },
+          {
+            "min": 49530,
+            "max": null,
+            "rate": 0.0455
+          }
+        ]
+      }
+    },
+    "NH": {
+      "single": {
+        "standard_deduction": 0,
+        "brackets": []
+      },
+      "married": {
+        "standard_deduction": 0,
+        "brackets": []
+      }
+    },
+    "NJ": {
+      "single": {
+        "standard_deduction": 0,
+        "brackets": [
+          {
+            "min": 0,
+            "max": 20000,
+            "rate": 0.014
+          },
+          {
+            "min": 20000,
+            "max": 35000,
+            "rate": 0.0175
+          },
+          {
+            "min": 35000,
+            "max": 40000,
+            "rate": 0.035
+          },
+          {
+            "min": 40000,
+            "max": 75000,
+            "rate": 0.0553
+          },
+          {
+            "min": 75000,
+            "max": 500000,
+            "rate": 0.0637
+          },
+          {
+            "min": 500000,
+            "max": 1000000,
+            "rate": 0.0897
+          },
+          {
+            "min": 1000000,
+            "max": null,
+            "rate": 0.1075
+          }
+        ]
+      },
+      "married": {
+        "standard_deduction": 0,
+        "brackets": [
+          {
+            "min": 0,
+            "max": 20000,
+            "rate": 0.014
+          },
+          {
+            "min": 20000,
+            "max": 50000,
+            "rate": 0.0175
+          },
+          {
+            "min": 50000,
+            "max": 70000,
+            "rate": 0.0245
+          },
+          {
+            "min": 70000,
+            "max": 80000,
+            "rate": 0.035
+          },
+          {
+            "min": 80000,
+            "max": 150000,
+            "rate": 0.0553
+          },
+          {
+            "min": 150000,
+            "max": 500000,
+            "rate": 0.0637
+          },
+          {
+            "min": 500000,
+            "max": 1000000,
+            "rate": 0.0897
+          },
+          {
+            "min": 1000000,
+            "max": null,
+            "rate": 0.1075
+          }
+        ]
+      }
+    },
+    "NM": {
+      "single": {
+        "standard_deduction": 16100,
+        "brackets": [
+          {
+            "min": 0,
+            "max": 5500,
+            "rate": 0.015
+          },
+          {
+            "min": 5500,
+            "max": 16500,
+            "rate": 0.032
+          },
+          {
+            "min": 16500,
+            "max": 33500,
+            "rate": 0.043
+          },
+          {
+            "min": 33500,
+            "max": 66500,
+            "rate": 0.047
+          },
+          {
+            "min": 66500,
+            "max": 210000,
+            "rate": 0.049
+          },
+          {
+            "min": 210000,
+            "max": null,
+            "rate": 0.059
+          }
+        ]
+      },
+      "married": {
+        "standard_deduction": 32200,
+        "brackets": [
+          {
+            "min": 0,
+            "max": 8000,
+            "rate": 0.015
+          },
+          {
+            "min": 8000,
+            "max": 25000,
+            "rate": 0.032
+          },
+          {
+            "min": 25000,
+            "max": 50000,
+            "rate": 0.043
+          },
+          {
+            "min": 50000,
+            "max": 100000,
+            "rate": 0.047
+          },
+          {
+            "min": 100000,
+            "max": 315000,
+            "rate": 0.049
+          },
+          {
+            "min": 315000,
+            "max": null,
+            "rate": 0.059
+          }
+        ]
+      }
+    },
+    "NV": {
+      "single": {
+        "standard_deduction": 0,
+        "brackets": []
+      },
+      "married": {
+        "standard_deduction": 0,
+        "brackets": []
+      }
+    },
+    "NY": {
+      "single": {
+        "standard_deduction": 8000,
+        "brackets": [
+          {
+            "min": 0,
+            "max": 8500,
+            "rate": 0.039
+          },
+          {
+            "min": 8500,
+            "max": 11700,
+            "rate": 0.044
+          },
+          {
+            "min": 11700,
+            "max": 13900,
+            "rate": 0.0515
+          },
+          {
+            "min": 13900,
+            "max": 80650,
+            "rate": 0.054
+          },
+          {
+            "min": 80650,
+            "max": 215400,
+            "rate": 0.059
+          },
+          {
+            "min": 215400,
+            "max": 1077550,
+            "rate": 0.0685
+          },
+          {
+            "min": 1077550,
+            "max": 5000000,
+            "rate": 0.0965
+          },
+          {
+            "min": 5000000,
+            "max": 25000000,
+            "rate": 0.103
+          },
+          {
+            "min": 25000000,
+            "max": null,
+            "rate": 0.109
+          }
+        ]
+      },
+      "married": {
+        "standard_deduction": 16050,
+        "brackets": [
+          {
+            "min": 0,
+            "max": 17150,
+            "rate": 0.039
+          },
+          {
+            "min": 17150,
+            "max": 23600,
+            "rate": 0.044
+          },
+          {
+            "min": 23600,
+            "max": 27900,
+            "rate": 0.0515
+          },
+          {
+            "min": 27900,
+            "max": 161550,
+            "rate": 0.054
+          },
+          {
+            "min": 161550,
+            "max": 323200,
+            "rate": 0.059
+          },
+          {
+            "min": 323200,
+            "max": 2155350,
+            "rate": 0.0685
+          },
+          {
+            "min": 2155350,
+            "max": 5000000,
+            "rate": 0.0965
+          },
+          {
+            "min": 5000000,
+            "max": 25000000,
+            "rate": 0.103
+          },
+          {
+            "min": 25000000,
+            "max": null,
+            "rate": 0.109
+          }
+        ]
+      }
+    },
+    "OH": {
+      "single": {
+        "standard_deduction": 0,
+        "brackets": [
+          {
+            "min": 26050,
+            "max": null,
+            "rate": 0.0275
+          }
+        ]
+      },
+      "married": {
+        "standard_deduction": 0,
+        "brackets": [
+          {
+            "min": 26050,
+            "max": null,
+            "rate": 0.0275
+          }
+        ]
+      }
+    },
+    "OK": {
+      "single": {
+        "standard_deduction": 6350,
+        "brackets": [
+          {
+            "min": 3750,
+            "max": 4900,
+            "rate": 0.025
+          },
+          {
+            "min": 4900,
+            "max": 7200,
+            "rate": 0.035
+          },
+          {
+            "min": 7200,
+            "max": null,
+            "rate": 0.045
+          }
+        ]
+      },
+      "married": {
+        "standard_deduction": 12700,
+        "brackets": [
+          {
+            "min": 7500,
+            "max": 9800,
+            "rate": 0.025
+          },
+          {
+            "min": 9800,
+            "max": 14400,
+            "rate": 0.035
+          },
+          {
+            "min": 14400,
+            "max": null,
+            "rate": 0.045
+          }
+        ]
+      }
+    },
+    "OR": {
+      "single": {
+        "standard_deduction": 2910,
+        "brackets": [
+          {
+            "min": 0,
+            "max": 4550,
+            "rate": 0.0475
+          },
+          {
+            "min": 4550,
+            "max": 11400,
+            "rate": 0.0675
+          },
+          {
+            "min": 11400,
+            "max": 125000,
+            "rate": 0.0875
+          },
+          {
+            "min": 125000,
+            "max": null,
+            "rate": 0.099
+          }
+        ]
+      },
+      "married": {
+        "standard_deduction": 5820,
+        "brackets": [
+          {
+            "min": 0,
+            "max": 9100,
+            "rate": 0.0475
+          },
+          {
+            "min": 9100,
+            "max": 22800,
+            "rate": 0.0675
+          },
+          {
+            "min": 22800,
+            "max": 250000,
+            "rate": 0.0875
+          },
+          {
+            "min": 250000,
+            "max": null,
+            "rate": 0.099
+          }
+        ]
+      }
+    },
+    "PA": {
+      "single": {
+        "standard_deduction": 0,
+        "brackets": [
+          {
+            "min": 0,
+            "max": null,
+            "rate": 0.0307
+          }
+        ]
+      },
+      "married": {
+        "standard_deduction": 0,
+        "brackets": [
+          {
+            "min": 0,
+            "max": null,
+            "rate": 0.0307
+          }
+        ]
+      }
+    },
+    "RI": {
+      "single": {
+        "standard_deduction": 11200,
+        "brackets": [
+          {
+            "min": 0,
+            "max": 82050,
+            "rate": 0.0375
+          },
+          {
+            "min": 82050,
+            "max": 186450,
+            "rate": 0.0475
+          },
+          {
+            "min": 186450,
+            "max": null,
+            "rate": 0.0599
+          }
+        ]
+      },
+      "married": {
+        "standard_deduction": 22400,
+        "brackets": [
+          {
+            "min": 0,
+            "max": 82050,
+            "rate": 0.0375
+          },
+          {
+            "min": 82050,
+            "max": 186450,
+            "rate": 0.0475
+          },
+          {
+            "min": 186450,
+            "max": null,
+            "rate": 0.0599
+          }
+        ]
+      }
+    },
+    "SC": {
+      "single": {
+        "standard_deduction": 8350,
+        "brackets": [
+          {
+            "min": 0,
+            "max": 3640,
+            "rate": 0.0
+          },
+          {
+            "min": 3640,
+            "max": 18230,
+            "rate": 0.03
+          },
+          {
+            "min": 18230,
+            "max": null,
+            "rate": 0.06
+          }
+        ]
+      },
+      "married": {
+        "standard_deduction": 16700,
+        "brackets": [
+          {
+            "min": 0,
+            "max": 3640,
+            "rate": 0.0
+          },
+          {
+            "min": 3640,
+            "max": 18230,
+            "rate": 0.03
+          },
+          {
+            "min": 18230,
+            "max": null,
+            "rate": 0.06
+          }
+        ]
+      }
+    },
+    "SD": {
+      "single": {
+        "standard_deduction": 0,
+        "brackets": []
+      },
+      "married": {
+        "standard_deduction": 0,
+        "brackets": []
+      }
+    },
+    "TN": {
+      "single": {
+        "standard_deduction": 0,
+        "brackets": []
+      },
+      "married": {
+        "standard_deduction": 0,
+        "brackets": []
+      }
+    },
+    "TX": {
+      "single": {
+        "standard_deduction": 0,
+        "brackets": []
+      },
+      "married": {
+        "standard_deduction": 0,
+        "brackets": []
+      }
+    },
+    "UT": {
+      "single": {
+        "standard_deduction": 966,
+        "brackets": [
+          {
+            "min": 0,
+            "max": null,
+            "rate": 0.045
+          }
+        ]
+      },
+      "married": {
+        "standard_deduction": 1932,
+        "brackets": [
+          {
+            "min": 0,
+            "max": null,
+            "rate": 0.045
+          }
+        ]
+      }
+    },
+    "VA": {
+      "single": {
+        "standard_deduction": 8750,
+        "brackets": [
+          {
+            "min": 0,
+            "max": 3000,
+            "rate": 0.02
+          },
+          {
+            "min": 3000,
+            "max": 5000,
+            "rate": 0.03
+          },
+          {
+            "min": 5000,
+            "max": 17000,
+            "rate": 0.05
+          },
+          {
+            "min": 17000,
+            "max": null,
+            "rate": 0.0575
+          }
+        ]
+      },
+      "married": {
+        "standard_deduction": 17500,
+        "brackets": [
+          {
+            "min": 0,
+            "max": 3000,
+            "rate": 0.02
+          },
+          {
+            "min": 3000,
+            "max": 5000,
+            "rate": 0.03
+          },
+          {
+            "min": 5000,
+            "max": 17000,
+            "rate": 0.05
+          },
+          {
+            "min": 17000,
+            "max": null,
+            "rate": 0.0575
+          }
+        ]
+      }
+    },
+    "VT": {
+      "single": {
+        "standard_deduction": 7650,
+        "brackets": [
+          {
+            "min": 0,
+            "max": 49400,
+            "rate": 0.0335
+          },
+          {
+            "min": 49400,
+            "max": 119700,
+            "rate": 0.066
+          },
+          {
+            "min": 119700,
+            "max": 249700,
+            "rate": 0.076
+          },
+          {
+            "min": 249700,
+            "max": null,
+            "rate": 0.0875
+          }
+        ]
+      },
+      "married": {
+        "standard_deduction": 15300,
+        "brackets": [
+          {
+            "min": 0,
+            "max": 82500,
+            "rate": 0.0335
+          },
+          {
+            "min": 82500,
+            "max": 199450,
+            "rate": 0.066
+          },
+          {
+            "min": 199450,
+            "max": 304000,
+            "rate": 0.076
+          },
+          {
+            "min": 304000,
+            "max": null,
+            "rate": 0.0875
+          }
+        ]
+      }
+    },
+    "WA": {
+      "single": {
+        "standard_deduction": 0,
+        "brackets": []
+      },
+      "married": {
+        "standard_deduction": 0,
+        "brackets": []
+      }
+    },
+    "WV": {
+      "single": {
+        "standard_deduction": 0,
+        "brackets": [
+          {
+            "min": 0,
+            "max": 10000,
+            "rate": 0.0222
+          },
+          {
+            "min": 10000,
+            "max": 25000,
+            "rate": 0.0296
+          },
+          {
+            "min": 25000,
+            "max": 40000,
+            "rate": 0.0333
+          },
+          {
+            "min": 40000,
+            "max": 60000,
+            "rate": 0.0444
+          },
+          {
+            "min": 60000,
+            "max": null,
+            "rate": 0.0482
+          }
+        ]
+      },
+      "married": {
+        "standard_deduction": 0,
+        "brackets": [
+          {
+            "min": 0,
+            "max": 10000,
+            "rate": 0.0222
+          },
+          {
+            "min": 10000,
+            "max": 25000,
+            "rate": 0.0296
+          },
+          {
+            "min": 25000,
+            "max": 40000,
+            "rate": 0.0333
+          },
+          {
+            "min": 40000,
+            "max": 60000,
+            "rate": 0.0444
+          },
+          {
+            "min": 60000,
+            "max": null,
+            "rate": 0.0482
+          }
+        ]
+      }
+    },
+    "WI": {
+      "single": {
+        "standard_deduction": 13960,
+        "brackets": [
+          {
+            "min": 0,
+            "max": 15110,
+            "rate": 0.035
+          },
+          {
+            "min": 15110,
+            "max": 51950,
+            "rate": 0.044
+          },
+          {
+            "min": 51950,
+            "max": 332720,
+            "rate": 0.053
+          },
+          {
+            "min": 332720,
+            "max": null,
+            "rate": 0.0765
+          }
+        ]
+      },
+      "married": {
+        "standard_deduction": 25840,
+        "brackets": [
+          {
+            "min": 0,
+            "max": 20150,
+            "rate": 0.035
+          },
+          {
+            "min": 20150,
+            "max": 69260,
+            "rate": 0.044
+          },
+          {
+            "min": 69260,
+            "max": 443630,
+            "rate": 0.053
+          },
+          {
+            "min": 443630,
+            "max": null,
+            "rate": 0.0765
+          }
+        ]
+      }
+    },
+    "WY": {
+      "married": {
+        "brackets": [],
+        "standard_deduction": 0
+      },
+      "single": {
+        "brackets": [],
+        "standard_deduction": 0
+      }
+    }
+  }
+}
