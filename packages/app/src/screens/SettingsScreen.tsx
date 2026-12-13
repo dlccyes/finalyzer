@@ -1,4 +1,4 @@
-import { useState, useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { RefreshCw, Upload, Download, Trash2, Plus, Github, Layers, Tags, ChevronRight } from "lucide-react";
 import { newId, type CategoryKind, type FinDb, type ThemeMode } from "@finalyzer/core";
 import { clearAllLocalData, saveSettings } from "../data/db";
@@ -22,11 +22,12 @@ import {
   importMmbakBytes,
   importTrackMyStatsFile,
 } from "../data/importExport";
-import { DEFAULT_APK_URL, getPlatform } from "../platform";
+import { DEFAULT_APK_URL, getPlatform, type UpdateCheckResult } from "../platform";
 
 interface SettingsScreenProps {
   db: FinDb;
   onToast: (msg: string) => void;
+  onOfferUpdate?: (info: UpdateCheckResult) => void;
 }
 
 function progressText(p: GitHubProgress | null): string {
@@ -40,10 +41,15 @@ function progressText(p: GitHubProgress | null): string {
   return "Syncing…";
 }
 
-export function SettingsScreen({ db, onToast }: SettingsScreenProps) {
+export function SettingsScreen({ db, onToast, onOfferUpdate }: SettingsScreenProps) {
   const sync = useSyncExternalStore(subscribeGitHubSync, getGitHubSyncState, getGitHubSyncState);
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState<GitHubProgress | null>(null);
+  const [installedBuild, setInstalledBuild] = useState<{ build: number; nativeVersion: number; isOta: boolean } | null>(null);
+
+  useEffect(() => {
+    void getPlatform().updater?.getCurrentBuild().then(setInstalledBuild).catch(() => {});
+  }, []);
 
   const [ghRepo, setGhRepo] = useState(db.settings.github?.repo ?? DEFAULT_GITHUB_REPO);
   const [ghBranch, setGhBranch] = useState(db.settings.github?.branch ?? DEFAULT_GITHUB_BRANCH);
@@ -488,25 +494,56 @@ export function SettingsScreen({ db, onToast }: SettingsScreenProps) {
         </div>
       </section>
 
-      {/* Android APK */}
-      {apkUrl && (
+      {/* Android App & In-App Updates */}
+      {(apkUrl || getPlatform().updater) && (
         <section className="card section-card">
-          <h3>Android App</h3>
-          <a
-            className="btn"
-            href={apkUrl}
-            download
-            onClick={(e) => {
-              if (getPlatform().isNative) {
-                e.preventDefault();
-                void getPlatform().openExternal(apkUrl);
-              }
-            }}
-          >
-            📲 Download latest Android APK
-          </a>
+          <div className="section-head">
+            <h3>Android App &amp; Updates</h3>
+            {installedBuild && (
+              <span className="badge">
+                Build #{installedBuild.build}
+                {installedBuild.isOta ? " (OTA)" : ""}
+              </span>
+            )}
+          </div>
+          <div className="btn-row wrap">
+            {getPlatform().updater && (
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={busy}
+                onClick={() =>
+                  run(async () => {
+                    const res = await getPlatform().updater!.checkForUpdate();
+                    if (res.available) {
+                      onOfferUpdate?.(res);
+                      return;
+                    }
+                    return `Up to date (Build #${res.currentBuild})`;
+                  })
+                }
+              >
+                <RefreshCw size={15} /> Check for Updates
+              </button>
+            )}
+            {apkUrl && (
+              <a
+                className="btn btn-ghost"
+                href={apkUrl}
+                download
+                onClick={(e) => {
+                  if (getPlatform().isNative) {
+                    e.preventDefault();
+                    void getPlatform().openExternal(apkUrl);
+                  }
+                }}
+              >
+                Download APK manually
+              </a>
+            )}
+          </div>
           <p className="muted-sm" style={{ marginTop: 6 }}>
-            Enable &ldquo;Install unknown apps&rdquo; in Android settings to sideload updates.
+            Checks for updates automatically on launch. UI changes apply in-app via instant OTA relaunch; native Android updates download the APK in-app.
           </p>
         </section>
       )}

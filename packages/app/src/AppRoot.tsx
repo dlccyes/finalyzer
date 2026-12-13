@@ -16,7 +16,9 @@ import {
   subscribeGitHubSync,
 } from "./data/github";
 import { pushBackHandler } from "./utils/backStack";
+import { getPlatform, type UpdateCheckResult } from "./platform";
 import { PullToRefresh } from "./components/PullToRefresh";
+import { UpdateModal } from "./components/UpdateModal";
 import { LedgerScreen } from "./screens/LedgerScreen";
 import { AccountsScreen } from "./screens/AccountsScreen";
 import { AccountingScreen } from "./screens/AccountingScreen";
@@ -40,6 +42,9 @@ export function AppRoot() {
   const sync = useSyncExternalStore(subscribeGitHubSync, getGitHubSyncState, getGitHubSyncState);
   const [tab, setTab] = useState<TabId>("ledger");
   const [toast, setToast] = useState<string | null>(null);
+  const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(null);
+  const dismissedBuildRef = useRef<number>(0);
+  const lastUpdateCheckRef = useRef<number>(0);
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const tabHistoryRef = useRef<TabId[]>(["ledger"]);
@@ -71,7 +76,37 @@ export function AppRoot() {
   useEffect(() => {
     void loadDb();
     const stopGitHub = initGitHubAutoBackup();
-    return () => stopGitHub();
+    const updater = getPlatform().updater;
+    void updater?.notifyAppReady?.();
+
+    const maybeCheckUpdate = async () => {
+      if (!updater) return;
+      const now = Date.now();
+      if (now - lastUpdateCheckRef.current < 5 * 60_000) return;
+      lastUpdateCheckRef.current = now;
+      try {
+        const res = await updater.checkForUpdate();
+        if (res.available && res.latestBuild > dismissedBuildRef.current) {
+          setUpdateInfo(res);
+        }
+      } catch {
+        // Silent background check failure (e.g. offline)
+      }
+    };
+
+    const timer = window.setTimeout(() => {
+      void maybeCheckUpdate();
+    }, 1500);
+    const onVisible = () => {
+      if (!document.hidden) void maybeCheckUpdate();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+
+    return () => {
+      stopGitHub();
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
   }, []);
 
   // #5: Root Android back handler — navigate tab history back to Ledger; double-press to exit
@@ -183,9 +218,25 @@ export function AppRoot() {
           {tab === "accounting" && <AccountingScreen db={db} />}
           {tab === "networth" && <NetWorthScreen db={db} />}
           {tab === "fire" && <FireScreen db={db} />}
-          {tab === "settings" && <SettingsScreen db={db} onToast={showToast} />}
+          {tab === "settings" && (
+            <SettingsScreen
+              db={db}
+              onToast={showToast}
+              onOfferUpdate={(info) => setUpdateInfo(info)}
+            />
+          )}
         </PullToRefresh>
       </main>
+
+      {updateInfo && (
+        <UpdateModal
+          info={updateInfo}
+          onClose={() => {
+            dismissedBuildRef.current = updateInfo.latestBuild;
+            setUpdateInfo(null);
+          }}
+        />
+      )}
 
       <nav className="bottom-nav" aria-label="Primary navigation">
         {(
