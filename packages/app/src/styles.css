@@ -2686,6 +2686,10 @@ textarea {
   gap: 2px;
 }
 
+.mm-entry-body.note-suggest-open {
+  padding-bottom: 290px;
+}
+
 .mm-form-row {
   display: grid;
   grid-template-columns: 78px minmax(0, 1fr);
@@ -2804,6 +2808,86 @@ textarea {
   outline: none;
   flex: 1;
   min-width: 0;
+}
+
+.mm-note-row {
+  position: relative;
+  z-index: 25;
+}
+
+.mm-note-field {
+  position: relative;
+}
+
+.mm-note-clear-btn {
+  flex: 0 0 auto;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: none;
+  background: var(--muted);
+  color: var(--surface);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+  opacity: 0.82;
+}
+
+.mm-note-clear-btn:active {
+  opacity: 1;
+}
+
+.mm-note-suggest-list {
+  position: absolute;
+  top: calc(100% + 3px);
+  left: 0;
+  right: 0;
+  z-index: 60;
+  background: var(--surface-2);
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+  max-height: 276px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  padding: 4px 0;
+}
+
+.mm-note-suggest-item {
+  display: block;
+  width: 100%;
+  border: none;
+  background: transparent;
+  color: var(--ink);
+  font-size: 14px;
+  line-height: 1.35;
+  text-align: left;
+  padding: 11px 14px;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mm-note-suggest-item:hover,
+.mm-note-suggest-item:active {
+  background: color-mix(in srgb, var(--ink) 8%, transparent);
+}
+
+.mm-note-match {
+  color: #ff6259;
+  font-weight: 600;
+}
+
+.mm-entry-sheet.is-income .mm-note-match {
+  color: #4dabf7;
+}
+
+.mm-entry-sheet.is-transfer .mm-note-match {
+  color: var(--accent);
 }
 
 .mm-entry-actions {

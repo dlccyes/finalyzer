@@ -101,8 +101,72 @@ export function TransactionSheet({
   });
   const [categoryId, setCategoryId] = useState(initial?.categoryId ?? "");
   const [note, setNote] = useState(initial?.note ?? "");
+  const [noteSuggestOpen, setNoteSuggestOpen] = useState(false);
   const [memo, setMemo] = useState(initial?.memo ?? "");
+  const noteInputRef = useRef<HTMLInputElement>(null);
+  const noteRowRef = useRef<HTMLDivElement>(null);
+  const noteBlurTimerRef = useRef<number | null>(null);
   const memoRef = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => {
+    return () => {
+      if (noteBlurTimerRef.current !== null) window.clearTimeout(noteBlurTimerRef.current);
+    };
+  }, []);
+
+  // Pre-index unique non-empty transaction notes sorted newest-first for sub-ms substring matching
+  const noteHistory = useMemo(() => {
+    const byLower = new Map<string, { note: string; lower: string; lastTs: number; typeMask: number }>();
+    for (const tx of db.transactions) {
+      if (tx.deletedAt) continue;
+      const trimmed = tx.note?.trim();
+      if (!trimmed) continue;
+      const lower = trimmed.toLowerCase();
+      const ts = tx.timestamp || Date.parse(tx.date) || 0;
+      const bit =
+        tx.type === "income" || tx.type === "adjust_in"
+          ? 2
+          : tx.type === "transfer"
+            ? 4
+            : 1;
+      const existing = byLower.get(lower);
+      if (!existing) {
+        byLower.set(lower, { note: trimmed, lower, lastTs: ts, typeMask: bit });
+      } else {
+        existing.typeMask |= bit;
+        if (ts > existing.lastTs) {
+          existing.note = trimmed;
+          existing.lastTs = ts;
+        }
+      }
+    }
+    return Array.from(byLower.values()).sort((a, b) => b.lastTs - a.lastTs);
+  }, [db.transactions]);
+
+  const noteSuggestions = useMemo(() => {
+    if (!noteSuggestOpen) return [];
+    const qRaw = note.trim();
+    if (!qRaw) return [];
+    const q = qRaw.toLowerCase();
+    const curBit = type === "income" ? 2 : type === "transfer" ? 4 : 1;
+    const sameType: Array<{ note: string; matchStart: number; matchLen: number }> = [];
+    const otherType: Array<{ note: string; matchStart: number; matchLen: number }> = [];
+    const LIMIT = 25;
+    for (let i = 0; i < noteHistory.length; i++) {
+      const entry = noteHistory[i];
+      if (entry.lower === q) continue;
+      const idx = entry.lower.indexOf(q);
+      if (idx === -1) continue;
+      if ((entry.typeMask & curBit) !== 0) {
+        sameType.push({ note: entry.note, matchStart: idx, matchLen: q.length });
+        if (sameType.length >= LIMIT) break;
+      } else if (otherType.length < LIMIT) {
+        otherType.push({ note: entry.note, matchStart: idx, matchLen: q.length });
+      }
+    }
+    if (sameType.length >= LIMIT) return sameType;
+    return sameType.concat(otherType.slice(0, LIMIT - sameType.length));
+  }, [noteSuggestOpen, note, type, noteHistory]);
 
   useEffect(() => {
     const el = memoRef.current;
@@ -292,7 +356,7 @@ export function TransactionSheet({
         </div>
 
         {/* Clean Money Manager underline form */}
-        <div className="mm-entry-body">
+        <div className={`mm-entry-body ${noteSuggestions.length > 0 ? "note-suggest-open" : ""}`}>
           {error && <div className="alert-error">{error}</div>}
 
           {/* Date + Time inline row (zero white box, identical to Money Manager screenshot!) */}
@@ -431,18 +495,87 @@ export function TransactionSheet({
             </div>
           )}
 
-          {/* Note */}
-          <div className={`mm-form-row ${activeField === "note" ? "focused" : ""}`}>
+          {/* Note with fast history substring autocomplete */}
+          <div
+            ref={noteRowRef}
+            className={`mm-form-row mm-note-row ${activeField === "note" ? "focused" : ""}`}
+          >
             <span className="mm-form-label">Note</span>
-            <div className="mm-form-field">
+            <div className="mm-form-field mm-note-field">
               <input
+                ref={noteInputRef}
                 type="text"
                 className="mm-plain-input"
+                autoComplete="off"
                 placeholder=""
                 value={note}
-                onFocus={() => setActiveField("note")}
-                onChange={(e) => setNote(e.target.value)}
+                onFocus={() => {
+                  if (noteBlurTimerRef.current !== null) {
+                    window.clearTimeout(noteBlurTimerRef.current);
+                    noteBlurTimerRef.current = null;
+                  }
+                  setActiveField("note");
+                  setNoteSuggestOpen(true);
+                  window.requestAnimationFrame(() => {
+                    noteRowRef.current?.scrollIntoView({ block: "nearest" });
+                  });
+                }}
+                onBlur={() => {
+                  noteBlurTimerRef.current = window.setTimeout(() => {
+                    setNoteSuggestOpen(false);
+                    noteBlurTimerRef.current = null;
+                  }, 140);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Escape") setNoteSuggestOpen(false);
+                }}
+                onChange={(e) => {
+                  setNote(e.target.value);
+                  setNoteSuggestOpen(true);
+                }}
               />
+              {note.length > 0 && activeField === "note" && (
+                <button
+                  type="button"
+                  className="mm-note-clear-btn"
+                  aria-label="Clear note"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => {
+                    setNote("");
+                    setNoteSuggestOpen(false);
+                    noteInputRef.current?.focus();
+                  }}
+                >
+                  <X size={12} />
+                </button>
+              )}
+              {noteSuggestions.length > 0 && (
+                <div className="mm-note-suggest-list" role="listbox" aria-label="Note history suggestions">
+                  {noteSuggestions.map((s) => (
+                    <button
+                      key={s.note}
+                      type="button"
+                      role="option"
+                      className="mm-note-suggest-item"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => {
+                        if (noteBlurTimerRef.current !== null) {
+                          window.clearTimeout(noteBlurTimerRef.current);
+                          noteBlurTimerRef.current = null;
+                        }
+                        setNote(s.note);
+                        setNoteSuggestOpen(false);
+                      }}
+                    >
+                      <span>{s.note.slice(0, s.matchStart)}</span>
+                      <span className="mm-note-match">
+                        {s.note.slice(s.matchStart, s.matchStart + s.matchLen)}
+                      </span>
+                      <span>{s.note.slice(s.matchStart + s.matchLen)}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
 
