@@ -25,7 +25,18 @@ interface AccountingScreenProps {
 }
 
 const PRESETS: PeriodPreset[] = ["1M", "6M", "YTD", "1Y", "ALL", "CUSTOM"];
-const PALETTE = ["#5c7cfa", "#20c997", "#fcc419", "#ff6b6b", "#cc5de8", "#22b8cf", "#ff922b"];
+const PALETTE = [
+  "#5c7cfa",
+  "#20c997",
+  "#fcc419",
+  "#ff6b6b",
+  "#cc5de8",
+  "#22b8cf",
+  "#ff922b",
+  "#94d82d",
+  "#f06595",
+  "#74c0fc",
+];
 const OTHER_COLOR = "#868e96";
 const SEP = "›";
 
@@ -44,12 +55,28 @@ function foldSlices(
   rankOrder: string[],
   otherNoun: string,
 ): PieSlice[] {
-  const owned = new Map(rankOrder.slice(0, PALETTE.length).map((k, i) => [k, PALETTE[i]]));
+  const maxSlices = PALETTE.length;
   const sorted = [...items].filter((x) => x.total > 0).sort((a, b) => b.total - a.total);
-  const head = sorted
-    .filter((it) => owned.has(it.key))
-    .map((it) => ({ ...it, color: owned.get(it.key)! }));
-  const rest = sorted.filter((it) => !owned.has(it.key));
+  const top = sorted.slice(0, maxSlices);
+  const rest = sorted.slice(maxSlices);
+
+  const preferredColor = new Map(rankOrder.slice(0, maxSlices).map((k, i) => [k, PALETTE[i]]));
+  const usedColors = new Set<string>();
+  const assigned = new Map<string, string>();
+  for (const it of top) {
+    const c = preferredColor.get(it.key);
+    if (c && !usedColors.has(c)) {
+      assigned.set(it.key, c);
+      usedColors.add(c);
+    }
+  }
+  const freeColors = PALETTE.filter((c) => !usedColors.has(c));
+  let freeIdx = 0;
+  const head = top.map((it) => ({
+    ...it,
+    color: assigned.get(it.key) ?? freeColors[freeIdx++] ?? OTHER_COLOR,
+  }));
+
   if (!rest.length) return head;
   return [
     ...head,
