@@ -131,6 +131,7 @@ export function LedgerScreen({ db, onToast }: LedgerScreenProps) {
   const [searchChartGranularity, setSearchChartGranularity] = useState<"auto" | "year" | "month">("auto");
   const [searchDrillYear, setSearchDrillYear] = useState<string | null>(null);
   const [searchDrillMonth, setSearchDrillMonth] = useState<string | null>(null);
+  const [searchDrillCat, setSearchDrillCat] = useState<{ primary: string; sub?: string } | null>(null);
   const [searchBreakdownLevel, setSearchBreakdownLevel] = useState<"cat" | "sub">("cat");
   const [expandedSearchCats, setExpandedSearchCats] = useState<Set<string>>(() => new Set());
   const [searchShowFilters, setSearchShowFilters] = useState(true);
@@ -322,11 +323,25 @@ export function LedgerScreen({ db, onToast }: LedgerScreenProps) {
     db.settings.groupRules,
   ]);
 
+  const matchesDrillCat = (t: Transaction, drill: { primary: string; sub?: string }): boolean => {
+    if (t.type !== "expense" && t.type !== "income") return false;
+    const cp = catParts(t);
+    if (cp.primary !== drill.primary) return false;
+    if (drill.sub !== undefined) return (cp.sub || "(no subcategory)") === drill.sub;
+    return true;
+  };
+
+  // Apply category/subcategory drill-down before building the timeline so clicking a category/sub updates the bar charts too
+  const catFilteredSearchTxs = useMemo(() => {
+    if (!searchDrillCat) return filteredSearchTxs;
+    return filteredSearchTxs.filter((t) => matchesDrillCat(t, searchDrillCat));
+  }, [filteredSearchTxs, searchDrillCat, catMap]);
+
   // Full timeline totals for interactive Year / Month bar charts (keeps all bars visible when drilling down)
   const searchTimeline = useMemo(() => {
     const byMonth = new Map<string, { inc: number; exp: number }>();
     const byYear = new Map<string, { inc: number; exp: number }>();
-    for (const t of filteredSearchTxs) {
+    for (const t of catFilteredSearchTxs) {
       const m = t.date.slice(0, 7);
       const y = t.date.slice(0, 4);
       const bm = byMonth.get(m) ?? { inc: 0, exp: 0 };
@@ -345,7 +360,7 @@ export function LedgerScreen({ db, onToast }: LedgerScreenProps) {
       months: [...byMonth.entries()].sort((a, b) => a[0].localeCompare(b[0])),
       years: [...byYear.entries()].sort((a, b) => a[0].localeCompare(b[0])),
     };
-  }, [filteredSearchTxs]);
+  }, [catFilteredSearchTxs]);
 
   // Scoped search results after clicking a Year or Month bar in the chart
   const activeDrillMonth =
@@ -353,16 +368,33 @@ export function LedgerScreen({ db, onToast }: LedgerScreenProps) {
   const activeDrillYear =
     searchDrillYear && searchTimeline.years.some(([k]) => k === searchDrillYear) ? searchDrillYear : null;
 
-  const scopedSearchTxs = useMemo(() => {
+  // Period-filtered txs (without searchDrillCat) so the Breakdown list keeps sibling categories/subs visible & switchable
+  const periodFilteredSearchTxs = useMemo(() => {
     if (activeDrillMonth) return filteredSearchTxs.filter((t) => t.date.startsWith(activeDrillMonth));
     if (activeDrillYear) return filteredSearchTxs.filter((t) => t.date.startsWith(activeDrillYear));
     return filteredSearchTxs;
   }, [filteredSearchTxs, activeDrillYear, activeDrillMonth]);
 
+  // Fully scoped txs (both Year/Month AND Category/Subcategory drill-down applied) for totals & Results list
+  const scopedSearchTxs = useMemo(() => {
+    if (!searchDrillCat) return periodFilteredSearchTxs;
+    return periodFilteredSearchTxs.filter((t) => matchesDrillCat(t, searchDrillCat));
+  }, [periodFilteredSearchTxs, searchDrillCat, catMap]);
+
   const searchDashboard = useMemo(() => {
     let inc = 0;
     let exp = 0;
     let expCount = 0;
+
+    for (const t of scopedSearchTxs) {
+      if (t.type === "income") {
+        inc += t.amountMain;
+      } else if (t.type === "expense") {
+        exp += t.amountMain;
+        expCount++;
+      }
+    }
+
     const catTotals = new Map<
       string,
       {
@@ -374,14 +406,7 @@ export function LedgerScreen({ db, onToast }: LedgerScreenProps) {
     >();
     const flatSubs = new Map<string, { key: string; primary: string; sub: string; total: number; n: number }>();
 
-    for (const t of scopedSearchTxs) {
-      if (t.type === "income") {
-        inc += t.amountMain;
-      } else if (t.type === "expense") {
-        exp += t.amountMain;
-        expCount++;
-      }
-
+    for (const t of periodFilteredSearchTxs) {
       if (t.type === "expense" || t.type === "income") {
         const cp = catParts(t);
         const cur = catTotals.get(cp.primary) ?? { name: cp.primary, total: 0, n: 0, subs: new Map() };
@@ -434,7 +459,7 @@ export function LedgerScreen({ db, onToast }: LedgerScreenProps) {
       subs,
       subsSum,
     };
-  }, [scopedSearchTxs]);
+  }, [scopedSearchTxs, periodFilteredSearchTxs]);
 
   const effectiveSearchGranularity: "year" | "month" =
     searchChartGranularity === "auto"
@@ -541,6 +566,7 @@ export function LedgerScreen({ db, onToast }: LedgerScreenProps) {
     searchMinAmt.trim(),
     searchMaxAmt.trim(),
     activeDrillYear || activeDrillMonth ? "1" : "",
+    searchDrillCat ? "1" : "",
   ].filter(Boolean).length;
 
   const clearSearchFilters = () => {
@@ -557,6 +583,7 @@ export function LedgerScreen({ db, onToast }: LedgerScreenProps) {
     setSearchSort("date_desc");
     setSearchDrillYear(null);
     setSearchDrillMonth(null);
+    setSearchDrillCat(null);
   };
 
   // Multi-select helpers
@@ -1217,22 +1244,26 @@ export function LedgerScreen({ db, onToast }: LedgerScreenProps) {
                     : activeDrillYear
                       ? ` · ${activeDrillYear}`
                       : ""}
+                  {searchDrillCat
+                    ? ` · ${searchDrillCat.sub ? `${searchDrillCat.primary} › ${searchDrillCat.sub}` : searchDrillCat.primary}`
+                    : ""}
                 </h3>
                 <p className="muted-sm">
                   {searchDashboard.count} matching transaction{searchDashboard.count === 1 ? "" : "s"}
                   {searchDashboard.avgExp > 0 ? ` · avg expense ${usd(searchDashboard.avgExp)}` : ""}
                 </p>
               </div>
-              {(activeDrillYear || activeDrillMonth) && (
+              {(activeDrillYear || activeDrillMonth || searchDrillCat) && (
                 <button
                   type="button"
                   className="btn-link"
                   onClick={() => {
                     setSearchDrillYear(null);
                     setSearchDrillMonth(null);
+                    setSearchDrillCat(null);
                   }}
                 >
-                  Clear period ×
+                  Reset ×
                 </button>
               )}
             </div>
@@ -1341,11 +1372,26 @@ export function LedgerScreen({ db, onToast }: LedgerScreenProps) {
               </div>
             )}
 
-            {/* Category & Subcategory Breakdown */}
+            {/* Category & Subcategory Breakdown (tap any category or subcategory to filter!) */}
             {searchDashboard.cats.length > 0 && (
               <div style={{ marginTop: 10 }}>
                 <div className="section-head" style={{ marginBottom: 4 }}>
-                  <span className="eyebrow">Breakdown</span>
+                  <span className="eyebrow">
+                    Breakdown (tap to filter)
+                    {searchDrillCat && (
+                      <>
+                        {" "}
+                        <button
+                          type="button"
+                          className="btn-link"
+                          style={{ marginLeft: 4 }}
+                          onClick={() => setSearchDrillCat(null)}
+                        >
+                          Clear ×
+                        </button>
+                      </>
+                    )}
+                  </span>
                   <div className="seg-tabs compact">
                     <button
                       type="button"
@@ -1368,22 +1414,28 @@ export function LedgerScreen({ db, onToast }: LedgerScreenProps) {
                   <div className="mm-pct-list">
                     {searchDashboard.cats.map((c, idx) => {
                       const p = Math.round(pct(c.total, searchDashboard.catsSum));
-                      const hasSubs = c.subs.length > 0 && !(c.subs.length === 1 && c.subs[0].name === "(no subcategory)");
+                      const hasSubs =
+                        c.subs.length > 0 && !(c.subs.length === 1 && c.subs[0].name === "(no subcategory)");
+                      const isCatActive = searchDrillCat?.primary === c.name && searchDrillCat.sub === undefined;
+                      const isCatOrSubActive = searchDrillCat?.primary === c.name;
                       const autoExpand = searchDashboard.cats.length === 1 && hasSubs;
-                      const isExpanded = autoExpand || expandedSearchCats.has(c.name);
+                      const isExpanded = autoExpand || isCatOrSubActive || expandedSearchCats.has(c.name);
                       return (
                         <div key={c.name} className="mm-pct-group">
                           <button
                             type="button"
-                            className={`mm-pct-row mm-pct-btn ${hasSubs ? "clickable" : ""}`}
+                            className={`mm-pct-row mm-pct-btn clickable ${isCatActive ? "active-drill" : ""} ${
+                              searchDrillCat && !isCatOrSubActive ? "dimmed-drill" : ""
+                            }`}
                             onClick={() => {
-                              if (!hasSubs || autoExpand) return;
-                              setExpandedSearchCats((prev) => {
-                                const next = new Set(prev);
-                                if (next.has(c.name)) next.delete(c.name);
-                                else next.add(c.name);
-                                return next;
-                              });
+                              if (isCatActive) {
+                                setSearchDrillCat(null);
+                              } else {
+                                setSearchDrillCat({ primary: c.name });
+                                if (hasSubs) {
+                                  setExpandedSearchCats((prev) => new Set(prev).add(c.name));
+                                }
+                              }
                             }}
                           >
                             <span
@@ -1394,7 +1446,19 @@ export function LedgerScreen({ db, onToast }: LedgerScreenProps) {
                             </span>
                             <span className="mm-pct-name">
                               {hasSubs && !autoExpand && (
-                                <span className={`chev ${isExpanded ? "open" : ""}`} style={{ marginRight: 4 }}>
+                                <span
+                                  className={`chev ${isExpanded ? "open" : ""}`}
+                                  style={{ marginRight: 4 }}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setExpandedSearchCats((prev) => {
+                                      const next = new Set(prev);
+                                      if (next.has(c.name)) next.delete(c.name);
+                                      else next.add(c.name);
+                                      return next;
+                                    });
+                                  }}
+                                >
                                   ▶
                                 </span>
                               )}
@@ -1407,13 +1471,28 @@ export function LedgerScreen({ db, onToast }: LedgerScreenProps) {
                             <div className="mm-sub-breakdown">
                               {c.subs.map((s) => {
                                 const sp = Math.round(pct(s.total, c.total));
+                                const isSubActive =
+                                  searchDrillCat?.primary === c.name && searchDrillCat.sub === s.name;
                                 return (
-                                  <div key={s.name} className="mm-sub-row">
+                                  <button
+                                    key={s.name}
+                                    type="button"
+                                    className={`mm-sub-row mm-sub-btn ${isSubActive ? "active-drill" : ""} ${
+                                      searchDrillCat && !isSubActive && !isCatActive ? "dimmed-drill" : ""
+                                    }`}
+                                    onClick={() => {
+                                      if (isSubActive) {
+                                        setSearchDrillCat(null);
+                                      } else {
+                                        setSearchDrillCat({ primary: c.name, sub: s.name });
+                                      }
+                                    }}
+                                  >
                                     <span className="mm-sub-pct muted-sm tabular">{sp}%</span>
                                     <span className="mm-sub-name">{s.name}</span>
                                     <span className="muted-sm">{s.n}</span>
                                     <span className="mm-sub-amt tabular">{usd(s.total)}</span>
-                                  </div>
+                                  </button>
                                 );
                               })}
                             </div>
@@ -1426,8 +1505,22 @@ export function LedgerScreen({ db, onToast }: LedgerScreenProps) {
                   <div className="mm-pct-list">
                     {searchDashboard.subs.map((s, idx) => {
                       const p = Math.round(pct(s.total, searchDashboard.subsSum));
+                      const isSubActive = searchDrillCat?.primary === s.primary && searchDrillCat.sub === s.sub;
                       return (
-                        <div key={s.key} className="mm-pct-row">
+                        <button
+                          key={s.key}
+                          type="button"
+                          className={`mm-pct-row mm-pct-btn clickable ${isSubActive ? "active-drill" : ""} ${
+                            searchDrillCat && !isSubActive ? "dimmed-drill" : ""
+                          }`}
+                          onClick={() => {
+                            if (isSubActive) {
+                              setSearchDrillCat(null);
+                            } else {
+                              setSearchDrillCat({ primary: s.primary, sub: s.sub });
+                            }
+                          }}
+                        >
                           <span
                             className="mm-pct-badge"
                             style={{ background: BADGE_COLORS[idx % BADGE_COLORS.length] }}
@@ -1439,7 +1532,7 @@ export function LedgerScreen({ db, onToast }: LedgerScreenProps) {
                           </span>
                           <span className="muted-sm">{s.n}</span>
                           <span className="mm-pct-amt tabular">{usd(s.total)}</span>
-                        </div>
+                        </button>
                       );
                     })}
                   </div>

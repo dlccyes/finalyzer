@@ -75,32 +75,33 @@ export function AppRoot() {
     scrollRef.current?.scrollTo({ top: 0, behavior: "auto" });
   };
 
+  const checkForAppUpdate = async (force = false) => {
+    const updater = getPlatform().updater;
+    if (!updater) return;
+    const now = Date.now();
+    if (!force && now - lastUpdateCheckRef.current < 5 * 60_000) return;
+    lastUpdateCheckRef.current = now;
+    try {
+      const res = await updater.checkForUpdate();
+      if (res.available && (force || res.latestBuild > dismissedBuildRef.current)) {
+        setUpdateInfo(res);
+      }
+    } catch {
+      // Silent background check failure (e.g. offline)
+    }
+  };
+
   useEffect(() => {
     void loadDb();
     const stopGitHub = initGitHubAutoBackup();
     const updater = getPlatform().updater;
     void updater?.notifyAppReady?.();
 
-    const maybeCheckUpdate = async () => {
-      if (!updater) return;
-      const now = Date.now();
-      if (now - lastUpdateCheckRef.current < 5 * 60_000) return;
-      lastUpdateCheckRef.current = now;
-      try {
-        const res = await updater.checkForUpdate();
-        if (res.available && res.latestBuild > dismissedBuildRef.current) {
-          setUpdateInfo(res);
-        }
-      } catch {
-        // Silent background check failure (e.g. offline)
-      }
-    };
-
     const timer = window.setTimeout(() => {
-      void maybeCheckUpdate();
+      void checkForAppUpdate(false);
     }, 1500);
     const onVisible = () => {
-      if (!document.hidden) void maybeCheckUpdate();
+      if (!document.hidden) void checkForAppUpdate(false);
     };
     document.addEventListener("visibilitychange", onVisible);
 
@@ -148,14 +149,18 @@ export function AppRoot() {
   }, [db?.settings.theme]);
 
   const handleGitPull = async () => {
+    // Also check for in-app updates whenever pulling to refresh
+    const updateCheckPromise = checkForAppUpdate(true);
     if (!db?.settings.github?.connected) {
-      showToast("Connect GitHub sync in Settings to pull updates");
+      await updateCheckPromise;
+      showToast("Connect GitHub sync in Settings to pull data");
       return;
     }
     try {
-      const res = await pullFromGitHub();
+      const [res] = await Promise.all([pullFromGitHub(), updateCheckPromise]);
       showToast(res.message);
     } catch (err) {
+      await updateCheckPromise;
       showToast(err instanceof Error ? err.message : "Git pull failed");
     }
   };

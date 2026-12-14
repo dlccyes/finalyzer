@@ -3821,3 +3821,25 @@ textarea {
   gap: 8px;
   flex-wrap: wrap;
 }
+
+.mm-sub-btn {
+  width: 100%;
+  border: none;
+  background: transparent;
+  color: var(--ink);
+  text-align: left;
+  padding: 4px 6px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.mm-pct-btn.active-drill,
+.mm-sub-btn.active-drill {
+  background: var(--accent-soft);
+  border-radius: 7px;
+}
+
+.mm-pct-btn.dimmed-drill,
+.mm-sub-btn.dimmed-drill {
+  opacity: 0.5;
+}
