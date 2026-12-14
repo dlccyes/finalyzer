@@ -1133,6 +1133,7 @@ export function LedgerScreen({ db, onToast }: LedgerScreenProps) {
                   ref={searchInputRef}
                   autoFocus
                   type="search"
+                  className="no-native-clear"
                   placeholder="Search note, memo, category, account…"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}

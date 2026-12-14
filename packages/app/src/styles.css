@@ -3876,3 +3876,10 @@ textarea {
   word-break: break-word;
   min-height: 24px;
 }
+
+input.no-native-clear::-webkit-search-cancel-button,
+input.no-native-clear::-webkit-search-decoration {
+  -webkit-appearance: none;
+  appearance: none;
+  display: none;
+}

@@ -327,7 +327,7 @@ export function classifyTrackedAsset(
     return { group: "personal", category: "🏦 Retirement" };
   }
   if (asset.kind === "stock" || STOCK_RE.test(asset.name)) {
-    return { group: "personal", category: "🥜 Comp" };
+    return { group: "personal", category: "📊 Stock" };
   }
   return { group: "personal", category: "📈 Investment gains" };
 }
