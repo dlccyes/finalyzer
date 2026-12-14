@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import type { EChartsCoreOption } from "echarts";
 import {
   ArrowLeft,
@@ -149,9 +150,12 @@ export function LedgerScreen({ db, onToast }: LedgerScreenProps) {
   }, [view]);
 
   const openSearchView = () => {
-    setSearchShowFilters(false);
-    setSearchShowSummary(false);
-    setView("search");
+    flushSync(() => {
+      setSearchShowFilters(false);
+      setSearchShowSummary(false);
+      setView("search");
+    });
+    searchInputRef.current?.focus();
   };
 
   const exitSelectionMode = () => {

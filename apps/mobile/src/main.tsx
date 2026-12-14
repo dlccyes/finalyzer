@@ -152,12 +152,15 @@ initPlatform({
     ? {
         getCurrentBuild: () => AppUpdater.getInstalledInfo(),
         notifyAppReady: () => AppUpdater.notifyAppReady(),
-        checkForUpdate: () =>
-          AppUpdater.checkUpdate({
-            manifestUrl:
-              (import.meta.env.VITE_UPDATE_MANIFEST_URL as string | undefined) ||
-              DEFAULT_UPDATE_MANIFEST_URL,
-          }),
+        checkForUpdate: () => {
+          const base =
+            (import.meta.env.VITE_UPDATE_MANIFEST_URL as string | undefined) ||
+            DEFAULT_UPDATE_MANIFEST_URL;
+          const sep = base.includes("?") ? "&" : "?";
+          return AppUpdater.checkUpdate({
+            manifestUrl: `${base}${sep}t=${Date.now()}`,
+          });
+        },
         installUpdate: async (info, onProgress) => {
           const handle = onProgress
             ? await AppUpdater.addListener("updateProgress", onProgress)

@@ -78,7 +78,8 @@ public class AppUpdaterPlugin extends Plugin {
         }
         executor.execute(() -> {
             try {
-                byte[] body = downloadBytes(manifestUrl, null);
+                String bustUrl = manifestUrl + (manifestUrl.contains("?") ? "&" : "?") + "t=" + System.currentTimeMillis();
+                byte[] body = downloadBytes(bustUrl, null);
                 String jsonStr = new String(body, StandardCharsets.UTF_8);
                 JSONObject manifest = new JSONObject(jsonStr);
 
@@ -150,7 +151,7 @@ public class AppUpdaterPlugin extends Plugin {
                 // Persist new base path & mark pending verify (cleared by notifyAppReady on boot)
                 SharedPreferences webPrefs = getContext()
                     .getSharedPreferences(WebView.WEBVIEW_PREFS_NAME, Activity.MODE_PRIVATE);
-                webPrefs.edit().putString(WebView.CAP_SERVER_PATH, targetDir.getAbsolutePath()).apply();
+                webPrefs.edit().putString(WebView.CAP_SERVER_PATH, targetDir.getAbsolutePath()).commit();
 
                 SharedPreferences updaterPrefs = getContext()
                     .getSharedPreferences(PREFS_NAME, Activity.MODE_PRIVATE);
@@ -158,7 +159,7 @@ public class AppUpdaterPlugin extends Plugin {
                     .putInt(KEY_OTA_BUILD, buildNum)
                     .putInt(KEY_OTA_APK_VERSION, BuildConfig.VERSION_CODE)
                     .putInt(KEY_OTA_PENDING_BOOTS, 1)
-                    .apply();
+                    .commit();
 
                 // Clean up older OTA directories
                 if (otaRoot.exists()) {
@@ -175,8 +176,11 @@ public class AppUpdaterPlugin extends Plugin {
                 emitProgress("installing", 100);
                 final String newPath = targetDir.getAbsolutePath();
                 call.resolve();
-                // Reload WebView cleanly into the new bundle on UI thread
-                getActivity().runOnUiThread(() -> getBridge().setServerBasePath(newPath));
+                // Clear WebView HTTP cache and reload cleanly into the new bundle on UI thread
+                getActivity().runOnUiThread(() -> {
+                    getBridge().getWebView().clearCache(true);
+                    getBridge().setServerBasePath(newPath);
+                });
             } catch (Exception e) {
                 call.reject("OTA update failed: " + e.getMessage());
             } finally {
