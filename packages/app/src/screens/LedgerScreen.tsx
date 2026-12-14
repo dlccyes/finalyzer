@@ -127,7 +127,7 @@ export function LedgerScreen({
 
   // Full Search & Filter state
   const [searchQuery, setSearchQuery] = useState("");
-  const [searchExact, setSearchExact] = useState(false);
+  const [searchMatchMode, setSearchMatchMode] = useState<"contains" | "word" | "exact">("contains");
   const [searchTextScope, setSearchTextScope] = useState<"both" | "title" | "desc">("both");
   const [searchPeriod, setSearchPeriod] = useState<SearchPeriod>("ALL");
   const [searchFrom, setSearchFrom] = useState("");
@@ -304,6 +304,10 @@ export function LedgerScreen({
 
   const filteredSearchTxs = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
+    const wordRe =
+      q && searchMatchMode === "word"
+        ? new RegExp(`(?<![A-Za-z0-9_])${q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![A-Za-z0-9_])`, "i")
+        : null;
     const minVal = searchMinAmt.trim() !== "" ? Number(searchMinAmt) : null;
     const maxVal = searchMaxAmt.trim() !== "" ? Number(searchMaxAmt) : null;
 
@@ -332,7 +336,12 @@ export function LedgerScreen({
       if (q) {
         const title = (t.note || "").trim().toLowerCase();
         const desc = (t.memo || "").trim().toLowerCase();
-        const matchField = (val: string) => (searchExact ? val === q : val.includes(q));
+        const matchField = (val: string) =>
+          searchMatchMode === "exact"
+            ? val === q
+            : wordRe
+              ? wordRe.test(val)
+              : val.includes(q);
         const hit =
           searchTextScope === "title"
             ? matchField(title)
@@ -354,7 +363,7 @@ export function LedgerScreen({
   }, [
     liveTxs,
     searchQuery,
-    searchExact,
+    searchMatchMode,
     searchTextScope,
     searchDateBounds,
     searchType,
@@ -618,7 +627,7 @@ export function LedgerScreen({
 
   const clearSearchFilters = () => {
     setSearchQuery("");
-    setSearchExact(false);
+    setSearchMatchMode("contains");
     setSearchTextScope("both");
     setSearchPeriod("ALL");
     setSearchFrom("");
@@ -1186,9 +1195,17 @@ export function LedgerScreen({
             <div className="search-opt-row" role="group" aria-label="Text search options">
               <button
                 type="button"
-                className={`search-opt-chip ${searchExact ? "active" : ""}`}
-                aria-pressed={searchExact}
-                onClick={() => setSearchExact((v) => !v)}
+                className={`search-opt-chip ${searchMatchMode === "word" ? "active" : ""}`}
+                aria-pressed={searchMatchMode === "word"}
+                onClick={() => setSearchMatchMode((cur) => (cur === "word" ? "contains" : "word"))}
+              >
+                Whole word
+              </button>
+              <button
+                type="button"
+                className={`search-opt-chip ${searchMatchMode === "exact" ? "active" : ""}`}
+                aria-pressed={searchMatchMode === "exact"}
+                onClick={() => setSearchMatchMode((cur) => (cur === "exact" ? "contains" : "exact"))}
               >
                 Exact match
               </button>
