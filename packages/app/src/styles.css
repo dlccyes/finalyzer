@@ -3843,3 +3843,20 @@ textarea {
 .mm-sub-btn.dimmed-drill {
   opacity: 0.5;
 }
+
+.mm-form-row.multiline {
+  align-items: flex-start;
+}
+
+.mm-form-row.multiline .mm-form-label {
+  padding-top: 9px;
+}
+
+.mm-plain-textarea {
+  resize: none;
+  overflow: hidden;
+  line-height: 1.4;
+  white-space: pre-wrap;
+  word-break: break-word;
+  min-height: 24px;
+}

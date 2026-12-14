@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, Trash2, Calculator, ArrowRightLeft, Delete, X } from "lucide-react";
 import {
   evaluateAmountExpression,
@@ -102,6 +102,14 @@ export function TransactionSheet({
   const [categoryId, setCategoryId] = useState(initial?.categoryId ?? "");
   const [note, setNote] = useState(initial?.note ?? "");
   const [memo, setMemo] = useState(initial?.memo ?? "");
+  const memoRef = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => {
+    const el = memoRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.max(el.scrollHeight, 24)}px`;
+  }, [memo]);
   const [activeField, setActiveField] = useState<"amount" | "note" | "memo" | null>(initial ? null : "amount");
   const [calcOps, setCalcOps] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -438,13 +446,14 @@ export function TransactionSheet({
             </div>
           </div>
 
-          {/* Description */}
-          <div className={`mm-form-row ${activeField === "memo" ? "focused" : ""}`} style={{ marginTop: 10 }}>
+          {/* Description (multi-line, supports \n) */}
+          <div className={`mm-form-row multiline ${activeField === "memo" ? "focused" : ""}`} style={{ marginTop: 10 }}>
             <span className="mm-form-label">Description</span>
             <div className="mm-form-field">
-              <input
-                type="text"
-                className="mm-plain-input"
+              <textarea
+                ref={memoRef}
+                rows={Math.max(1, memo.split("\n").length)}
+                className="mm-plain-input mm-plain-textarea"
                 placeholder=""
                 value={memo}
                 onFocus={() => setActiveField("memo")}
