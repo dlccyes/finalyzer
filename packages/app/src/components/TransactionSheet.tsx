@@ -88,10 +88,8 @@ export function TransactionSheet({
   const [date, setDate] = useState(initial?.date ?? defaultDate ?? todayIso());
   const [timeStr, setTimeStr] = useState(() => localTimeHHMM(initial?.timestamp));
   const [amountExpr, setAmountExpr] = useState(initial ? String(initial.amount) : "");
-  const [accountId, setAccountId] = useState(initial?.accountId ?? defaultAccountId ?? activeAccounts[0]?.id ?? "");
-  const [toAccountId, setToAccountId] = useState(
-    initial?.toAccountId ?? activeAccounts.find((a) => a.id !== (initial?.accountId ?? defaultAccountId))?.id ?? "",
-  );
+  const [accountId, setAccountId] = useState(initial?.accountId ?? defaultAccountId ?? "");
+  const [toAccountId, setToAccountId] = useState(initial?.toAccountId ?? "");
   const [customMainOverride, setCustomMainOverride] = useState<string>(() => {
     if (!initial) return "";
     if (initial.currencyIso !== db.settings.mainCurrencyIso && initial.amountMain !== initial.amount) {
@@ -194,16 +192,12 @@ export function TransactionSheet({
   const catKind = type === "income" ? "income" : "expense";
 
   useEffect(() => {
-    if (type === "transfer") return;
+    if (type === "transfer" || !categoryId) return;
     const cur = catById.get(categoryId);
     if (cur && cur.type !== catKind) {
-      const firstOfKind = categories.find((c) => c.type === catKind && !c.parentId);
-      setCategoryId(firstOfKind?.id ?? "");
-    } else if (!categoryId) {
-      const firstOfKind = categories.find((c) => c.type === catKind && !c.parentId);
-      if (firstOfKind) setCategoryId(firstOfKind.id);
+      setCategoryId("");
     }
-  }, [type, catKind, categories, catById, categoryId]);
+  }, [type, catKind, catById, categoryId]);
 
   const categoryDisplay = useMemo(() => {
     const c = catById.get(categoryId);
@@ -224,6 +218,10 @@ export function TransactionSheet({
   }, [evaluated, isForeign, customMainOverride, rateToMain]);
 
   const handleKey = (k: string) => {
+    if (k === "AC") {
+      setAmountExpr("");
+      return;
+    }
     if (k === "⌫") {
       setAmountExpr((prev) => prev.slice(0, -1));
       return;
@@ -242,17 +240,25 @@ export function TransactionSheet({
       setActiveField("amount");
       return;
     }
+    if (type !== "transfer" && !categoryId && !(editingId && !initial?.categoryId)) {
+      setError("Select a category");
+      setActiveField(null);
+      return;
+    }
     if (!accountId) {
       setError("Select an account");
+      setActiveField(null);
       return;
     }
     if (type === "transfer") {
       if (!toAccountId) {
         setError("Select a destination account");
+        setActiveField(null);
         return;
       }
       if (toAccountId === accountId) {
         setError("From and To accounts must be different");
+        setActiveField(null);
         return;
       }
     }
@@ -650,7 +656,7 @@ export function TransactionSheet({
                 <Calculator size={21} />
               </button>
 
-              <button type="button" className="numpad-key" onClick={() => handleKey("00")}>00</button>
+              <button type="button" className="numpad-key fn" onClick={() => handleKey("AC")}>AC</button>
               <button type="button" className="numpad-key" onClick={() => handleKey("0")}>0</button>
               <button type="button" className="numpad-key" onClick={() => handleKey(".")}>.</button>
               <button
