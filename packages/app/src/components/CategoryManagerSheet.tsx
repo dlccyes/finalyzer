@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { Check, Edit2, FolderPlus, GripVertical, Plus, Trash2, X } from "lucide-react";
+import { ArrowUpDown, Check, Edit2, FolderPlus, GripVertical, Plus, Trash2, X } from "lucide-react";
 import type { Category, CategoryKind, FinDb } from "@finalyzer/core";
 import { deleteCategory, reorderCategories, upsertCategory } from "../data/db";
 import { PickerSheet } from "./PickerSheet";
@@ -29,7 +29,9 @@ export function CategoryManagerPanel({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editName, setEditName] = useState("");
   const [movingSub, setMovingSub] = useState<Category | null>(null);
+  const [reorderMode, setReorderMode] = useState(false);
   const dnd = useDragReorder();
+  useBackHandler(() => setReorderMode(false), reorderMode);
 
   const liveCats = useMemo(
     () =>
@@ -83,17 +85,37 @@ export function CategoryManagerPanel({
       </div>
 
       <div className="inline-form" style={{ marginBottom: 14 }}>
-        <input
-          type="text"
-          placeholder={`Add ${kind} category (e.g. 🍣 Dining)`}
-          value={newParentName}
-          onChange={(e) => setNewParentName(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter") void handleAddParent();
+        {!reorderMode && (
+          <>
+            <input
+              type="text"
+              placeholder={`Add ${kind} category (e.g. 🍣 Dining)`}
+              value={newParentName}
+              onChange={(e) => setNewParentName(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") void handleAddParent();
+              }}
+            />
+            <button type="button" className="btn btn-sm btn-primary" onClick={() => void handleAddParent()}>
+              <Plus size={15} /> Add
+            </button>
+          </>
+        )}
+        {reorderMode && (
+          <span className="muted-sm" style={{ flex: 1 }}>
+            Drag handles to reorder categories &amp; subcategories
+          </span>
+        )}
+        <button
+          type="button"
+          className={`btn btn-sm ${reorderMode ? "btn-primary" : ""}`}
+          onClick={() => {
+            setReorderMode((v) => !v);
+            setEditingId(null);
+            setAddingSubFor(null);
           }}
-        />
-        <button type="button" className="btn btn-sm btn-primary" onClick={() => void handleAddParent()}>
-          <Plus size={15} /> Add
+        >
+          {reorderMode ? <><Check size={14} /> Done</> : <><ArrowUpDown size={14} /> Reorder</>}
         </button>
       </div>
 
@@ -111,24 +133,25 @@ export function CategoryManagerPanel({
               style={dnd.itemStyle(parentListKey, p.id)}
             >
               <div className="cat-mgr-row">
-                <button
-                  type="button"
-                  className="drag-handle"
-                  aria-label={`Drag to reorder ${p.name}`}
-                  disabled={parents.length <= 1}
-                  onClick={(e) => e.stopPropagation()}
-                  onPointerDown={(e) =>
-                    dnd.startDrag(
-                      parentListKey,
-                      p.id,
-                      parents.map((x) => x.id),
-                      (ids) => void reorderCategories(ids),
-                      e,
-                    )
-                  }
-                >
-                  <GripVertical size={16} />
-                </button>
+                {reorderMode && parents.length > 1 && (
+                  <button
+                    type="button"
+                    className="drag-handle"
+                    aria-label={`Drag to reorder ${p.name}`}
+                    onClick={(e) => e.stopPropagation()}
+                    onPointerDown={(e) =>
+                      dnd.startDrag(
+                        parentListKey,
+                        p.id,
+                        parents.map((x) => x.id),
+                        (ids) => void reorderCategories(ids),
+                        e,
+                      )
+                    }
+                  >
+                    <GripVertical size={16} />
+                  </button>
+                )}
                 {editingId === p.id ? (
                   <div className="inline-edit-row">
                     <input
@@ -152,37 +175,39 @@ export function CategoryManagerPanel({
                   </div>
                 )}
 
-                <div className="mgr-actions">
-                  <button
-                    type="button"
-                    className="icon-btn"
-                    title="Add subcategory"
-                    onClick={() => {
-                      setAddingSubFor((cur) => (cur === p.id ? null : p.id));
-                      setNewSubName("");
-                    }}
-                  >
-                    <FolderPlus size={15} />
-                  </button>
-                  <button type="button" className="icon-btn" title="Rename" onClick={() => startRename(p)}>
-                    <Edit2 size={15} />
-                  </button>
-                  <button
-                    type="button"
-                    className="icon-btn danger"
-                    title="Delete"
-                    onClick={() => {
-                      if (confirm(`Delete "${p.name}" and its ${subs.length} subcategories?`)) {
-                        void deleteCategory(p.id);
-                      }
-                    }}
-                  >
-                    <Trash2 size={15} />
-                  </button>
-                </div>
+                {!reorderMode && (
+                  <div className="mgr-actions">
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      title="Add subcategory"
+                      onClick={() => {
+                        setAddingSubFor((cur) => (cur === p.id ? null : p.id));
+                        setNewSubName("");
+                      }}
+                    >
+                      <FolderPlus size={15} />
+                    </button>
+                    <button type="button" className="icon-btn" title="Rename" onClick={() => startRename(p)}>
+                      <Edit2 size={15} />
+                    </button>
+                    <button
+                      type="button"
+                      className="icon-btn danger"
+                      title="Delete"
+                      onClick={() => {
+                        if (confirm(`Delete "${p.name}" and its ${subs.length} subcategories?`)) {
+                          void deleteCategory(p.id);
+                        }
+                      }}
+                    >
+                      <Trash2 size={15} />
+                    </button>
+                  </div>
+                )}
               </div>
 
-              {addingSubFor === p.id && (
+              {addingSubFor === p.id && !reorderMode && (
                 <div className="inline-form sub-add-bar">
                   <input
                     type="text"
@@ -210,24 +235,25 @@ export function CategoryManagerPanel({
                       className={`cat-mgr-sub-row ${dnd.isDragging(subListKey, s.id) ? "is-dragging" : ""}`}
                       style={dnd.itemStyle(subListKey, s.id)}
                     >
-                      <button
-                        type="button"
-                        className="drag-handle"
-                        aria-label={`Drag to reorder ${s.name}`}
-                        disabled={baseSubs.length <= 1}
-                        onClick={(e) => e.stopPropagation()}
-                        onPointerDown={(e) =>
-                          dnd.startDrag(
-                            subListKey,
-                            s.id,
-                            baseSubs.map((x) => x.id),
-                            (ids) => void reorderCategories(ids),
-                            e,
-                          )
-                        }
-                      >
-                        <GripVertical size={14} />
-                      </button>
+                      {reorderMode && baseSubs.length > 1 && (
+                        <button
+                          type="button"
+                          className="drag-handle"
+                          aria-label={`Drag to reorder ${s.name}`}
+                          onClick={(e) => e.stopPropagation()}
+                          onPointerDown={(e) =>
+                            dnd.startDrag(
+                              subListKey,
+                              s.id,
+                              baseSubs.map((x) => x.id),
+                              (ids) => void reorderCategories(ids),
+                              e,
+                            )
+                          }
+                        >
+                          <GripVertical size={14} />
+                        </button>
+                      )}
                       {editingId === s.id ? (
                         <div className="inline-edit-row">
                           <input
@@ -248,28 +274,30 @@ export function CategoryManagerPanel({
                         <span className="sub-name">{s.name}</span>
                       )}
 
-                      <div className="mgr-actions">
-                        <button
-                          type="button"
-                          className="btn-link"
-                          onClick={() => setMovingSub(s)}
-                        >
-                          Move
-                        </button>
-                        <button type="button" className="icon-btn" onClick={() => startRename(s)} title="Rename">
-                          <Edit2 size={13} />
-                        </button>
-                        <button
-                          type="button"
-                          className="icon-btn danger"
-                          title="Delete"
-                          onClick={() => {
-                            if (confirm(`Delete subcategory "${s.name}"?`)) void deleteCategory(s.id);
-                          }}
-                        >
-                          <Trash2 size={13} />
-                        </button>
-                      </div>
+                      {!reorderMode && (
+                        <div className="mgr-actions">
+                          <button
+                            type="button"
+                            className="btn-link"
+                            onClick={() => setMovingSub(s)}
+                          >
+                            Move
+                          </button>
+                          <button type="button" className="icon-btn" onClick={() => startRename(s)} title="Rename">
+                            <Edit2 size={13} />
+                          </button>
+                          <button
+                            type="button"
+                            className="icon-btn danger"
+                            title="Delete"
+                            onClick={() => {
+                              if (confirm(`Delete subcategory "${s.name}"?`)) void deleteCategory(s.id);
+                            }}
+                          >
+                            <Trash2 size={13} />
+                          </button>
+                        </div>
+                      )}
                     </div>
                   ))}
                 </div>

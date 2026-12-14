@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { Plus, Trash2, Edit2, CalendarCheck, X, Layers, Briefcase, ChevronRight, GripVertical } from "lucide-react";
+import { Plus, Trash2, Edit2, CalendarCheck, X, Layers, Briefcase, ChevronRight, GripVertical, ArrowUpDown, Check } from "lucide-react";
 import {
   computeBalances,
   todayIso,
@@ -52,6 +52,8 @@ const ASSET_KIND_OPTIONS: Array<{ value: TrackedAssetKind; label: string }> = [
 export function AccountsScreen({ db }: AccountsScreenProps) {
   const [subTab, setSubTab] = useState<SubTab>("accounts");
   const [showHidden, setShowHidden] = useState(false);
+  const [reorderAccountsMode, setReorderAccountsMode] = useState(false);
+  const [reorderSnapshotsMode, setReorderSnapshotsMode] = useState(false);
   const dnd = useDragReorder();
 
   // Managers & Drill-downs
@@ -98,6 +100,8 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
   const [batchDate, setBatchDate] = useState(() => todayIso());
   const [batchValues, setBatchValues] = useState<Record<string, { qty: string; debt: string }>>({});
 
+  useBackHandler(() => setReorderAccountsMode(false), reorderAccountsMode);
+  useBackHandler(() => setReorderSnapshotsMode(false), reorderSnapshotsMode);
   useBackHandler(() => setInspectAccountId(null), Boolean(inspectAccountId));
   useBackHandler(() => setEditingAccount(null), Boolean(editingAccount));
   useBackHandler(() => setAdjustTarget(null), Boolean(adjustTarget));
@@ -350,13 +354,35 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
   return (
     <div className="page-pad">
       <div className="seg-tabs full-width">
-        <button type="button" className={subTab === "accounts" ? "active" : ""} onClick={() => setSubTab("accounts")}>
+        <button
+          type="button"
+          className={subTab === "accounts" ? "active" : ""}
+          onClick={() => {
+            setSubTab("accounts");
+            setReorderSnapshotsMode(false);
+          }}
+        >
           Accounts
         </button>
-        <button type="button" className={subTab === "snapshots" ? "active" : ""} onClick={() => setSubTab("snapshots")}>
+        <button
+          type="button"
+          className={subTab === "snapshots" ? "active" : ""}
+          onClick={() => {
+            setSubTab("snapshots");
+            setReorderAccountsMode(false);
+          }}
+        >
           Snapshots
         </button>
-        <button type="button" className={subTab === "categories" ? "active" : ""} onClick={() => setSubTab("categories")}>
+        <button
+          type="button"
+          className={subTab === "categories" ? "active" : ""}
+          onClick={() => {
+            setSubTab("categories");
+            setReorderAccountsMode(false);
+            setReorderSnapshotsMode(false);
+          }}
+        >
           Categories
         </button>
       </div>
@@ -384,6 +410,13 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
               Show hidden
             </label>
             <div className="row-actions">
+              <button
+                type="button"
+                className={`btn btn-sm ${reorderAccountsMode ? "btn-primary" : ""}`}
+                onClick={() => setReorderAccountsMode((v) => !v)}
+              >
+                {reorderAccountsMode ? <><Check size={14} /> Done</> : <><ArrowUpDown size={14} /> Reorder</>}
+              </button>
               <button type="button" className="btn btn-sm" onClick={() => setManageGroupsOpen(true)}>
                 <Layers size={14} /> Manage
               </button>
@@ -406,7 +439,7 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
               >
                 <div className="group-head">
                   <div className="group-head-left">
-                    {grp.groupId !== "other" && liveGroupIds.length > 1 && (
+                    {reorderAccountsMode && grp.groupId !== "other" && liveGroupIds.length > 1 && (
                       <button
                         type="button"
                         className="drag-handle"
@@ -430,14 +463,16 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
                   </div>
                   <div className="row-actions">
                     <span className="mono">{usd(grp.totalMain)}</span>
-                    <button
-                      type="button"
-                      className="icon-btn"
-                      title={`Add account to ${grp.groupName}`}
-                      onClick={() => openAccountEditor("new", grp.groupId)}
-                    >
-                      <Plus size={16} />
-                    </button>
+                    {!reorderAccountsMode && (
+                      <button
+                        type="button"
+                        className="icon-btn"
+                        title={`Add account to ${grp.groupName}`}
+                        onClick={() => openAccountEditor("new", grp.groupId)}
+                      >
+                        <Plus size={16} />
+                      </button>
+                    )}
                   </div>
                 </div>
                 {orderedItems.length === 0 ? (
@@ -450,11 +485,13 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
                       <div
                         key={item.account.id}
                         ref={dnd.itemRef(accListKey, item.account.id)}
-                        className={`acc-row clickable ${dnd.isDragging(accListKey, item.account.id) ? "is-dragging" : ""}`}
+                        className={`acc-row ${reorderAccountsMode ? "" : "clickable"} ${dnd.isDragging(accListKey, item.account.id) ? "is-dragging" : ""}`}
                         style={dnd.itemStyle(accListKey, item.account.id)}
-                        onClick={() => setInspectAccountId(item.account.id)}
+                        onClick={() => {
+                          if (!reorderAccountsMode) setInspectAccountId(item.account.id);
+                        }}
                       >
-                        {grp.items.length > 1 && (
+                        {reorderAccountsMode && grp.items.length > 1 && (
                           <button
                             type="button"
                             className="drag-handle"
@@ -497,25 +534,27 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
                               {item.balance.toLocaleString("en-US")} {item.currency.iso}
                             </div>
                           )}
-                          <div className="row-actions" onClick={(e) => e.stopPropagation()}>
-                            <button
-                              type="button"
-                              className="btn-link"
-                              onClick={() => {
-                                setAdjustTarget({ account: item.account, currentBal: item.balance });
-                                setTargetBalStr(String(item.balance));
-                              }}
-                            >
-                              Adjust
-                            </button>
-                            <button
-                              type="button"
-                              className="btn-link"
-                              onClick={() => openAccountEditor(item.account)}
-                            >
-                              Edit
-                            </button>
-                          </div>
+                          {!reorderAccountsMode && (
+                            <div className="row-actions" onClick={(e) => e.stopPropagation()}>
+                              <button
+                                type="button"
+                                className="btn-link"
+                                onClick={() => {
+                                  setAdjustTarget({ account: item.account, currentBal: item.balance });
+                                  setTargetBalStr(String(item.balance));
+                                }}
+                              >
+                                Adjust
+                              </button>
+                              <button
+                                type="button"
+                                className="btn-link"
+                                onClick={() => openAccountEditor(item.account)}
+                              >
+                                Edit
+                              </button>
+                            </div>
+                          )}
                         </div>
                       </div>
                     ))}
@@ -628,6 +667,15 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
               ]}
             />
             <div className="row-actions">
+              {filteredAssets.length > 1 && (
+                <button
+                  type="button"
+                  className={`btn btn-sm ${reorderSnapshotsMode ? "btn-primary" : ""}`}
+                  onClick={() => setReorderSnapshotsMode((v) => !v)}
+                >
+                  {reorderSnapshotsMode ? <><Check size={14} /> Done</> : <><ArrowUpDown size={14} /> Reorder</>}
+                </button>
+              )}
               <button type="button" className="btn btn-sm" onClick={() => setManagePortfoliosOpen(true)}>
                 <Briefcase size={14} /> Portfolios
               </button>
@@ -669,19 +717,21 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
                     <div
                       key={asset.id}
                       ref={dnd.itemRef(snapListKey, asset.id)}
-                      role="button"
-                      tabIndex={0}
+                      role={reorderSnapshotsMode ? undefined : "button"}
+                      tabIndex={reorderSnapshotsMode ? undefined : 0}
                       className={`snap-list-row ${dnd.isDragging(snapListKey, asset.id) ? "is-dragging" : ""}`}
                       style={dnd.itemStyle(snapListKey, asset.id)}
-                      onClick={() => setSelectedAssetId(asset.id)}
+                      onClick={() => {
+                        if (!reorderSnapshotsMode) setSelectedAssetId(asset.id);
+                      }}
                       onKeyDown={(e) => {
-                        if (e.key === "Enter" || e.key === " ") {
+                        if (!reorderSnapshotsMode && (e.key === "Enter" || e.key === " ")) {
                           e.preventDefault();
                           setSelectedAssetId(asset.id);
                         }
                       }}
                     >
-                      {filteredAssets.length > 1 && (
+                      {reorderSnapshotsMode && filteredAssets.length > 1 && (
                         <button
                           type="button"
                           className="drag-handle"

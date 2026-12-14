@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { Edit2, Eye, EyeOff, GripVertical, Plus, Trash2, X } from "lucide-react";
+import { ArrowUpDown, Check, Edit2, Eye, EyeOff, GripVertical, Plus, Trash2, X } from "lucide-react";
 import type { Account, AssetGroup, AssetGroupType, FinDb } from "@finalyzer/core";
 import {
   deleteAccount,
@@ -28,7 +28,9 @@ export function AccountGroupManagerSheet({
   useBackHandler(onClose);
 
   const [tab, setTab] = useState<"accounts" | "groups">(initialTab);
+  const [reorderMode, setReorderMode] = useState(false);
   const dnd = useDragReorder();
+  useBackHandler(() => setReorderMode(false), reorderMode);
 
   const groups = useMemo(
     () => db.assetGroups.filter((g) => !g.deletedAt).sort((a, b) => a.order - b.order),
@@ -154,11 +156,20 @@ export function AccountGroupManagerSheet({
           <div className="modal-header-actions">
             <button
               type="button"
-              className="btn btn-sm btn-primary"
-              onClick={() => (tab === "accounts" ? openAccountEditor("new") : openGroupEditor("new"))}
+              className={`btn btn-sm ${reorderMode ? "btn-primary" : ""}`}
+              onClick={() => setReorderMode((v) => !v)}
             >
-              <Plus size={14} /> {tab === "accounts" ? "Add Account" : "Add Group"}
+              {reorderMode ? <><Check size={14} /> Done</> : <><ArrowUpDown size={14} /> Reorder</>}
             </button>
+            {!reorderMode && (
+              <button
+                type="button"
+                className="btn btn-sm btn-primary"
+                onClick={() => (tab === "accounts" ? openAccountEditor("new") : openGroupEditor("new"))}
+              >
+                <Plus size={14} /> {tab === "accounts" ? "Add Account" : "Add Group"}
+              </button>
+            )}
             <button type="button" className="icon-btn" onClick={onClose} aria-label="Close">
               <X size={20} />
             </button>
@@ -280,24 +291,25 @@ export function AccountGroupManagerSheet({
                                 className={`cat-mgr-sub-row ${dnd.isDragging(listKey, a.id) ? "is-dragging" : ""}`}
                                 style={dnd.itemStyle(listKey, a.id)}
                               >
-                                <button
-                                  type="button"
-                                  className="drag-handle"
-                                  aria-label={`Drag to reorder ${a.name}`}
-                                  disabled={baseList.length <= 1}
-                                  onClick={(e) => e.stopPropagation()}
-                                  onPointerDown={(e) =>
-                                    dnd.startDrag(
-                                      listKey,
-                                      a.id,
-                                      baseList.map((x) => x.id),
-                                      (ids) => void reorderAccounts(ids),
-                                      e,
-                                    )
-                                  }
-                                >
-                                  <GripVertical size={15} />
-                                </button>
+                                {reorderMode && baseList.length > 1 && (
+                                  <button
+                                    type="button"
+                                    className="drag-handle"
+                                    aria-label={`Drag to reorder ${a.name}`}
+                                    onClick={(e) => e.stopPropagation()}
+                                    onPointerDown={(e) =>
+                                      dnd.startDrag(
+                                        listKey,
+                                        a.id,
+                                        baseList.map((x) => x.id),
+                                        (ids) => void reorderAccounts(ids),
+                                        e,
+                                      )
+                                    }
+                                  >
+                                    <GripVertical size={15} />
+                                  </button>
+                                )}
                                 <div className="cat-mgr-title" style={{ flex: 1 }}>
                                   <span className="sub-name">
                                     {a.name}
@@ -305,39 +317,41 @@ export function AccountGroupManagerSheet({
                                   </span>
                                   <span className="muted-sm">{cur?.iso ?? "USD"}</span>
                                 </div>
-                                <div className="mgr-actions">
-                                  <button
-                                    type="button"
-                                    className="icon-btn"
-                                    title={a.status === "hidden" ? "Unhide" : "Hide"}
-                                    onClick={() =>
-                                      void upsertAccount({
-                                        ...a,
-                                        status: a.status === "hidden" ? "active" : "hidden",
-                                      })
-                                    }
-                                  >
-                                    {a.status === "hidden" ? <EyeOff size={14} /> : <Eye size={14} />}
-                                  </button>
-                                  <button
-                                    type="button"
-                                    className="icon-btn"
-                                    title="Edit"
-                                    onClick={() => openAccountEditor(a)}
-                                  >
-                                    <Edit2 size={14} />
-                                  </button>
-                                  <button
-                                    type="button"
-                                    className="icon-btn danger"
-                                    title="Delete"
-                                    onClick={() => {
-                                      if (confirm(`Delete account "${a.name}"?`)) void deleteAccount(a.id);
-                                    }}
-                                  >
-                                    <Trash2 size={14} />
-                                  </button>
-                                </div>
+                                {!reorderMode && (
+                                  <div className="mgr-actions">
+                                    <button
+                                      type="button"
+                                      className="icon-btn"
+                                      title={a.status === "hidden" ? "Unhide" : "Hide"}
+                                      onClick={() =>
+                                        void upsertAccount({
+                                          ...a,
+                                          status: a.status === "hidden" ? "active" : "hidden",
+                                        })
+                                      }
+                                    >
+                                      {a.status === "hidden" ? <EyeOff size={14} /> : <Eye size={14} />}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="icon-btn"
+                                      title="Edit"
+                                      onClick={() => openAccountEditor(a)}
+                                    >
+                                      <Edit2 size={14} />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="icon-btn danger"
+                                      title="Delete"
+                                      onClick={() => {
+                                        if (confirm(`Delete account "${a.name}"?`)) void deleteAccount(a.id);
+                                      }}
+                                    >
+                                      <Trash2 size={14} />
+                                    </button>
+                                  </div>
+                                )}
                               </div>
                             );
                           })}
@@ -406,24 +420,25 @@ export function AccountGroupManagerSheet({
                       style={dnd.itemStyle("mgr-groups", g.id)}
                     >
                       <div className="cat-mgr-row">
-                        <button
-                          type="button"
-                          className="drag-handle"
-                          aria-label={`Drag to reorder ${g.name}`}
-                          disabled={groups.length <= 1}
-                          onClick={(e) => e.stopPropagation()}
-                          onPointerDown={(e) =>
-                            dnd.startDrag(
-                              "mgr-groups",
-                              g.id,
-                              groups.map((x) => x.id),
-                              (ids) => void reorderAssetGroups(ids),
-                              e,
-                            )
-                          }
-                        >
-                          <GripVertical size={16} />
-                        </button>
+                        {reorderMode && groups.length > 1 && (
+                          <button
+                            type="button"
+                            className="drag-handle"
+                            aria-label={`Drag to reorder ${g.name}`}
+                            onClick={(e) => e.stopPropagation()}
+                            onPointerDown={(e) =>
+                              dnd.startDrag(
+                                "mgr-groups",
+                                g.id,
+                                groups.map((x) => x.id),
+                                (ids) => void reorderAssetGroups(ids),
+                                e,
+                              )
+                            }
+                          >
+                            <GripVertical size={16} />
+                          </button>
+                        )}
                         <div className="picker-row-icon">{groupTypeIcon(g.type)}</div>
                         <div className="cat-mgr-title" style={{ flex: 1 }}>
                           <strong>{g.name}</strong>
@@ -432,19 +447,21 @@ export function AccountGroupManagerSheet({
                             {g.type === "debit" ? " · rolls into linked bank" : ""}
                           </span>
                         </div>
-                        <div className="mgr-actions">
-                          <button type="button" className="icon-btn" onClick={() => openGroupEditor(g)} title="Edit">
-                            <Edit2 size={15} />
-                          </button>
-                          <button
-                            type="button"
-                            className="icon-btn danger"
-                            onClick={() => void handleDeleteGroup(g)}
-                            title="Delete"
-                          >
-                            <Trash2 size={15} />
-                          </button>
-                        </div>
+                        {!reorderMode && (
+                          <div className="mgr-actions">
+                            <button type="button" className="icon-btn" onClick={() => openGroupEditor(g)} title="Edit">
+                              <Edit2 size={15} />
+                            </button>
+                            <button
+                              type="button"
+                              className="icon-btn danger"
+                              onClick={() => void handleDeleteGroup(g)}
+                              title="Delete"
+                            >
+                              <Trash2 size={15} />
+                            </button>
+                          </div>
+                        )}
                       </div>
                     </div>
                   );
