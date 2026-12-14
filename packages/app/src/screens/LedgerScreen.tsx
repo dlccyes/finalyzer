@@ -262,9 +262,13 @@ export function LedgerScreen({ db, onToast }: LedgerScreenProps) {
 
     const matchCatIds = new Set<string>();
     if (searchCategoryId) {
-      matchCatIds.add(searchCategoryId);
-      for (const c of db.categories) {
-        if (!c.deletedAt && c.parentId === searchCategoryId) matchCatIds.add(c.id);
+      if (searchCategoryId.startsWith("nosub:")) {
+        matchCatIds.add(searchCategoryId.slice(6));
+      } else {
+        matchCatIds.add(searchCategoryId);
+        for (const c of db.categories) {
+          if (!c.deletedAt && c.parentId === searchCategoryId) matchCatIds.add(c.id);
+        }
       }
     }
 
@@ -828,6 +832,10 @@ export function LedgerScreen({ db, onToast }: LedgerScreenProps) {
 
   const selectedSearchCatLabel = useMemo(() => {
     if (!searchCategoryId) return "";
+    if (searchCategoryId.startsWith("nosub:")) {
+      const p = catMap.get(searchCategoryId.slice(6));
+      return p ? `${p.name} (No subcategory)` : "";
+    }
     const c = catMap.get(searchCategoryId);
     if (!c) return "";
     const p = c.parentId ? catMap.get(c.parentId) : undefined;
@@ -1736,7 +1744,13 @@ export function LedgerScreen({ db, onToast }: LedgerScreenProps) {
           db={db}
           kind={searchPicker === "catInc" ? "income" : "expense"}
           value={searchCategoryId}
+          filterMode
           allowClear={{ label: "Any category" }}
+          onSwitchKind={
+            searchType === "all"
+              ? () => setSearchPicker((cur) => (cur === "catInc" ? "catExp" : "catInc"))
+              : undefined
+          }
           onSelect={setSearchCategoryId}
           onClose={() => setSearchPicker(null)}
         />

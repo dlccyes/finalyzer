@@ -13,6 +13,8 @@ interface CategoryPickerSheetProps {
   onManage?: () => void;
   allowClear?: { label: string };
   onSwitchKind?: () => void;
+  /** When true (Search filter mode), shows both "(All)" and "(No subcategory)" options for parent categories */
+  filterMode?: boolean;
 }
 
 /** Split leading emoji (if present) from the category text */
@@ -31,6 +33,7 @@ export function CategoryPickerSheet({
   onManage,
   allowClear,
   onSwitchKind,
+  filterMode = false,
 }: CategoryPickerSheetProps) {
   useBackHandler(onClose);
 
@@ -56,7 +59,8 @@ export function CategoryPickerSheet({
   }, [liveCats]);
 
   const [activeParentId, setActiveParentId] = useState<string>(() => {
-    const cur = liveCats.find((c) => c.id === value);
+    const rawId = value.startsWith("nosub:") ? value.slice(6) : value;
+    const cur = liveCats.find((c) => c.id === rawId);
     if (cur?.parentId) return cur.parentId;
     if (cur) return cur.id;
     return parents.find((p) => (subsByParent.get(p.id)?.length ?? 0) > 0)?.id ?? parents[0]?.id ?? "";
@@ -72,13 +76,32 @@ export function CategoryPickerSheet({
     const q = query.trim().toLowerCase();
     if (!q) return null;
     const parentName = new Map(parents.map((p) => [p.id, p.name]));
-    return liveCats
-      .map((c) => ({
-        cat: c,
-        fullLabel: c.parentId ? `${parentName.get(c.parentId) ?? ""} › ${c.name}` : c.name,
-      }))
-      .filter((x) => x.fullLabel.toLowerCase().includes(q));
-  }, [query, liveCats, parents]);
+    const rows: Array<{ key: string; valueId: string; fullLabel: string }> = [];
+    for (const c of liveCats) {
+      if (!c.parentId) {
+        const hasSubs = (subsByParent.get(c.id)?.length ?? 0) > 0;
+        rows.push({
+          key: c.id,
+          valueId: c.id,
+          fullLabel: filterMode && hasSubs ? `${c.name} (All)` : c.name,
+        });
+        if (filterMode && hasSubs) {
+          rows.push({
+            key: `nosub:${c.id}`,
+            valueId: `nosub:${c.id}`,
+            fullLabel: `${c.name} (No subcategory)`,
+          });
+        }
+      } else {
+        rows.push({
+          key: c.id,
+          valueId: c.id,
+          fullLabel: `${parentName.get(c.parentId) ?? ""} › ${c.name}`,
+        });
+      }
+    }
+    return rows.filter((x) => x.fullLabel.toLowerCase().includes(q));
+  }, [query, liveCats, parents, subsByParent, filterMode]);
 
   const handleQuickAdd = async () => {
     const name = quickName.trim();
@@ -155,20 +178,20 @@ export function CategoryPickerSheet({
                   No matching categories.
                 </p>
               ) : (
-                searchMatches.map(({ cat, fullLabel }) => (
+                searchMatches.map(({ key, valueId, fullLabel }) => (
                   <button
-                    key={cat.id}
+                    key={key}
                     type="button"
-                    className={`picker-row ${cat.id === value ? "selected" : ""}`}
+                    className={`picker-row ${valueId === value ? "selected" : ""}`}
                     onClick={() => {
-                      onSelect(cat.id);
+                      onSelect(valueId);
                       onClose();
                     }}
                   >
                     <span className="picker-row-main">
                       <span className="picker-row-label">{fullLabel}</span>
                     </span>
-                    {cat.id === value && <Check size={16} className="picker-check" />}
+                    {valueId === value && <Check size={16} className="picker-check" />}
                   </button>
                 ))
               )}
@@ -181,7 +204,8 @@ export function CategoryPickerSheet({
               {parents.map((p) => {
                 const subs = subsByParent.get(p.id) ?? [];
                 const isActive = activeParent?.id === p.id;
-                const isSelected = value === p.id || subs.some((s) => s.id === value);
+                const isSelected =
+                  value === p.id || value === `nosub:${p.id}` || subs.some((s) => s.id === value);
                 return (
                   <button
                     key={p.id}
@@ -223,10 +247,26 @@ export function CategoryPickerSheet({
                     }}
                   >
                     <span className="split-item-label">
-                      {activeParent.name} <span className="muted-sm">(General)</span>
+                      {activeParent.name}{" "}
+                      <span className="muted-sm">{filterMode ? "(All)" : "(General)"}</span>
                     </span>
                     {value === activeParent.id && <Check size={15} className="picker-check" />}
                   </button>
+                  {filterMode && activeSubs.length > 0 && (
+                    <button
+                      type="button"
+                      className={`split-item ${value === `nosub:${activeParent.id}` ? "selected" : ""}`}
+                      onClick={() => {
+                        onSelect(`nosub:${activeParent.id}`);
+                        onClose();
+                      }}
+                    >
+                      <span className="split-item-label">
+                        {activeParent.name} <span className="muted-sm">(No subcategory)</span>
+                      </span>
+                      {value === `nosub:${activeParent.id}` && <Check size={15} className="picker-check" />}
+                    </button>
+                  )}
                   {activeSubs.map((s) => (
                     <button
                       key={s.id}
