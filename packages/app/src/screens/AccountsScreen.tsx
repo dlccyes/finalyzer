@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { Plus, Trash2, Edit2, CalendarCheck, X, Layers, Briefcase, ChevronRight } from "lucide-react";
+import { Plus, Trash2, Edit2, CalendarCheck, X, Layers, Briefcase, ChevronRight, GripVertical } from "lucide-react";
 import {
   computeBalances,
   todayIso,
@@ -15,6 +15,9 @@ import {
   deleteCurrency,
   deletePortfolio,
   deleteTrackedAsset,
+  reorderAccounts,
+  reorderAssetGroups,
+  reorderTrackedAssets,
   upsertAccount,
   upsertCurrency,
   upsertPortfolio,
@@ -30,6 +33,7 @@ import { BrokerageDetailSheet } from "../components/BrokerageDetailSheet";
 import { CategoryManagerPanel } from "../components/CategoryManagerSheet";
 import { TransactionSheet } from "../components/TransactionSheet";
 import { useBackHandler } from "../utils/backStack";
+import { useDragReorder } from "../utils/useDragReorder";
 
 interface AccountsScreenProps {
   db: FinDb;
@@ -48,6 +52,7 @@ const ASSET_KIND_OPTIONS: Array<{ value: TrackedAssetKind; label: string }> = [
 export function AccountsScreen({ db }: AccountsScreenProps) {
   const [subTab, setSubTab] = useState<SubTab>("accounts");
   const [showHidden, setShowHidden] = useState(false);
+  const dnd = useDragReorder();
 
   // Managers & Drill-downs
   const [manageGroupsOpen, setManageGroupsOpen] = useState(false);
@@ -285,6 +290,25 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
     return liveAssets.filter((a) => a.portfolioId === pfFilter);
   }, [liveAssets, pfFilter]);
 
+  const commitSnapshotReorder = (orderedFilteredIds: string[]) => {
+    if (pfFilter === "all") {
+      void reorderTrackedAssets(orderedFilteredIds);
+      return;
+    }
+    const filteredSet = new Set(orderedFilteredIds);
+    let idx = 0;
+    const merged = liveAssets.map((a) => (filteredSet.has(a.id) ? orderedFilteredIds[idx++] : a.id));
+    void reorderTrackedAssets(merged);
+  };
+
+  const commitGroupAccountReorder = (groupId: string, orderedVisibleIds: string[]) => {
+    const visibleSet = new Set(orderedVisibleIds);
+    const allInGroup = liveAccounts.filter((a) => a.groupId === groupId);
+    let idx = 0;
+    const merged = allInGroup.map((a) => (visibleSet.has(a.id) ? orderedVisibleIds[idx++] : a.id));
+    void reorderAccounts(merged);
+  };
+
   const snapshotTotals = useMemo(() => {
     let brokerage = 0;
     let retirement = 0;
@@ -369,87 +393,137 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
             </div>
           </div>
 
-          {groupedBalances.map((grp) => (
-            <div key={grp.groupId} className="card group-card">
-              <div className="group-head">
-                <div className="group-head-left">
-                  <span className="group-icon">{groupTypeIcon(grp.groupType)}</span>
-                  <strong>{grp.groupName}</strong>
-                </div>
-                <div className="row-actions">
-                  <span className="mono">{usd(grp.totalMain)}</span>
-                  <button
-                    type="button"
-                    className="icon-btn"
-                    title={`Add account to ${grp.groupName}`}
-                    onClick={() => openAccountEditor("new", grp.groupId)}
-                  >
-                    <Plus size={16} />
-                  </button>
-                </div>
-              </div>
-              {grp.items.length === 0 ? (
-                <p className="muted-sm" style={{ padding: "4px 2px" }}>
-                  No accounts in this group yet.
-                </p>
-              ) : (
-                <div className="acc-list">
-                  {grp.items.map((item) => (
-                    <div
-                      key={item.account.id}
-                      className="acc-row clickable"
-                      onClick={() => setInspectAccountId(item.account.id)}
+          {dnd.getOrdered("acc-groups", groupedBalances, (g) => g.groupId).map((grp) => {
+            const accListKey = `acc-group-items:${grp.groupId}`;
+            const orderedItems = dnd.getOrdered(accListKey, grp.items, (it) => it.account.id);
+            const liveGroupIds = groupedBalances.filter((g) => g.groupId !== "other").map((g) => g.groupId);
+            return (
+              <div
+                key={grp.groupId}
+                ref={dnd.itemRef("acc-groups", grp.groupId)}
+                className={`card group-card ${dnd.isDragging("acc-groups", grp.groupId) ? "is-dragging" : ""}`}
+                style={dnd.itemStyle("acc-groups", grp.groupId)}
+              >
+                <div className="group-head">
+                  <div className="group-head-left">
+                    {grp.groupId !== "other" && liveGroupIds.length > 1 && (
+                      <button
+                        type="button"
+                        className="drag-handle"
+                        aria-label={`Drag to reorder ${grp.groupName}`}
+                        onClick={(e) => e.stopPropagation()}
+                        onPointerDown={(e) =>
+                          dnd.startDrag(
+                            "acc-groups",
+                            grp.groupId,
+                            liveGroupIds,
+                            (ids) => void reorderAssetGroups(ids),
+                            e,
+                          )
+                        }
+                      >
+                        <GripVertical size={15} />
+                      </button>
+                    )}
+                    <span className="group-icon">{groupTypeIcon(grp.groupType)}</span>
+                    <strong>{grp.groupName}</strong>
+                  </div>
+                  <div className="row-actions">
+                    <span className="mono">{usd(grp.totalMain)}</span>
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      title={`Add account to ${grp.groupName}`}
+                      onClick={() => openAccountEditor("new", grp.groupId)}
                     >
-                      <div className="acc-info">
-                        <div className="acc-name">
-                          {item.account.name}
-                          {item.account.status !== "active" && (
-                            <span className="badge">{item.account.status}</span>
-                          )}
-                        </div>
-                        <div className="muted-sm">
-                          {item.isDebitRolled
-                            ? `Debit → ${item.linkedAccountName ?? "?"}`
-                            : item.lastTxDate
-                              ? `Last tx ${item.lastTxDate}`
-                              : "No transactions yet"}
-                        </div>
-                      </div>
-                      <div className="acc-right">
-                        <div className={`acc-bal ${item.balanceMain < 0 ? "amt-exp" : ""}`}>
-                          {usd(item.balanceMain)}
-                        </div>
-                        {item.currency && item.currency.iso !== db.settings.mainCurrencyIso && (
-                          <div className="muted-sm">
-                            {item.balance.toLocaleString("en-US")} {item.currency.iso}
-                          </div>
-                        )}
-                        <div className="row-actions" onClick={(e) => e.stopPropagation()}>
-                          <button
-                            type="button"
-                            className="btn-link"
-                            onClick={() => {
-                              setAdjustTarget({ account: item.account, currentBal: item.balance });
-                              setTargetBalStr(String(item.balance));
-                            }}
-                          >
-                            Adjust
-                          </button>
-                          <button
-                            type="button"
-                            className="btn-link"
-                            onClick={() => openAccountEditor(item.account)}
-                          >
-                            Edit
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-                  ))}
+                      <Plus size={16} />
+                    </button>
+                  </div>
                 </div>
-              )}
-            </div>
-          ))}
+                {orderedItems.length === 0 ? (
+                  <p className="muted-sm" style={{ padding: "4px 2px" }}>
+                    No accounts in this group yet.
+                  </p>
+                ) : (
+                  <div className="acc-list">
+                    {orderedItems.map((item) => (
+                      <div
+                        key={item.account.id}
+                        ref={dnd.itemRef(accListKey, item.account.id)}
+                        className={`acc-row clickable ${dnd.isDragging(accListKey, item.account.id) ? "is-dragging" : ""}`}
+                        style={dnd.itemStyle(accListKey, item.account.id)}
+                        onClick={() => setInspectAccountId(item.account.id)}
+                      >
+                        {grp.items.length > 1 && (
+                          <button
+                            type="button"
+                            className="drag-handle"
+                            aria-label={`Drag to reorder ${item.account.name}`}
+                            onClick={(e) => e.stopPropagation()}
+                            onPointerDown={(e) =>
+                              dnd.startDrag(
+                                accListKey,
+                                item.account.id,
+                                grp.items.map((x) => x.account.id),
+                                (ids) => commitGroupAccountReorder(grp.groupId, ids),
+                                e,
+                              )
+                            }
+                          >
+                            <GripVertical size={15} />
+                          </button>
+                        )}
+                        <div className="acc-info">
+                          <div className="acc-name">
+                            {item.account.name}
+                            {item.account.status !== "active" && (
+                              <span className="badge">{item.account.status}</span>
+                            )}
+                          </div>
+                          <div className="muted-sm">
+                            {item.isDebitRolled
+                              ? `Debit → ${item.linkedAccountName ?? "?"}`
+                              : item.lastTxDate
+                                ? `Last tx ${item.lastTxDate}`
+                                : "No transactions yet"}
+                          </div>
+                        </div>
+                        <div className="acc-right">
+                          <div className={`acc-bal ${item.balanceMain < 0 ? "amt-exp" : ""}`}>
+                            {usd(item.balanceMain)}
+                          </div>
+                          {item.currency && item.currency.iso !== db.settings.mainCurrencyIso && (
+                            <div className="muted-sm">
+                              {item.balance.toLocaleString("en-US")} {item.currency.iso}
+                            </div>
+                          )}
+                          <div className="row-actions" onClick={(e) => e.stopPropagation()}>
+                            <button
+                              type="button"
+                              className="btn-link"
+                              onClick={() => {
+                                setAdjustTarget({ account: item.account, currentBal: item.balance });
+                                setTargetBalStr(String(item.balance));
+                              }}
+                            >
+                              Adjust
+                            </button>
+                            <button
+                              type="button"
+                              className="btn-link"
+                              onClick={() => openAccountEditor(item.account)}
+                            >
+                              Edit
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            );
+          })}
 
           <div className="card">
             <h4 className="section-mini-title">Currencies &amp; Exchange Rates (to {db.settings.mainCurrencyIso})</h4>
@@ -576,7 +650,8 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
           ) : (
             <div className="card">
               <div className="acc-list">
-                {filteredAssets.map((asset) => {
+                {dnd.getOrdered(`snapshots:${pfFilter}`, filteredAssets, (a) => a.id).map((asset) => {
+                  const snapListKey = `snapshots:${pfFilter}`;
                   const pf = livePortfolios.find((p) => p.id === asset.portfolioId);
                   const vals = liveVals
                     .filter((v) => v.assetId === asset.id)
@@ -591,12 +666,40 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
                     : null;
 
                   return (
-                    <button
+                    <div
                       key={asset.id}
-                      type="button"
-                      className="snap-list-row"
+                      ref={dnd.itemRef(snapListKey, asset.id)}
+                      role="button"
+                      tabIndex={0}
+                      className={`snap-list-row ${dnd.isDragging(snapListKey, asset.id) ? "is-dragging" : ""}`}
+                      style={dnd.itemStyle(snapListKey, asset.id)}
                       onClick={() => setSelectedAssetId(asset.id)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault();
+                          setSelectedAssetId(asset.id);
+                        }
+                      }}
                     >
+                      {filteredAssets.length > 1 && (
+                        <button
+                          type="button"
+                          className="drag-handle"
+                          aria-label={`Drag to reorder ${asset.name}`}
+                          onClick={(e) => e.stopPropagation()}
+                          onPointerDown={(e) =>
+                            dnd.startDrag(
+                              snapListKey,
+                              asset.id,
+                              filteredAssets.map((x) => x.id),
+                              commitSnapshotReorder,
+                              e,
+                            )
+                          }
+                        >
+                          <GripVertical size={16} />
+                        </button>
+                      )}
                       <div className="acc-info">
                         <div className="acc-name">
                           {asset.name}
@@ -618,7 +721,7 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
                         )}
                       </div>
                       <ChevronRight size={16} className="muted-text" style={{ flexShrink: 0 }} />
-                    </button>
+                    </div>
                   );
                 })}
               </div>

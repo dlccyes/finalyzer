@@ -1,9 +1,10 @@
 import { useMemo, useState } from "react";
-import { ArrowDown, ArrowUp, Check, Edit2, FolderPlus, Plus, Trash2, X } from "lucide-react";
+import { Check, Edit2, FolderPlus, GripVertical, Plus, Trash2, X } from "lucide-react";
 import type { Category, CategoryKind, FinDb } from "@finalyzer/core";
 import { deleteCategory, reorderCategories, upsertCategory } from "../data/db";
 import { PickerSheet } from "./PickerSheet";
 import { useBackHandler } from "../utils/backStack";
+import { useDragReorder } from "../utils/useDragReorder";
 
 interface CategoryManagerPanelProps {
   db: FinDb;
@@ -28,6 +29,7 @@ export function CategoryManagerPanel({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editName, setEditName] = useState("");
   const [movingSub, setMovingSub] = useState<Category | null>(null);
+  const dnd = useDragReorder();
 
   const liveCats = useMemo(
     () =>
@@ -69,14 +71,6 @@ export function CategoryManagerPanel({
     await upsertCategory({ ...cat, name });
   };
 
-  const moveInList = async (list: Category[], idx: number, dir: -1 | 1) => {
-    const target = idx + dir;
-    if (target < 0 || target >= list.length) return;
-    const ids = list.map((c) => c.id);
-    [ids[idx], ids[target]] = [ids[target], ids[idx]];
-    await reorderCategories(ids);
-  };
-
   const content = (
     <div className="manager-body">
       <div className="seg-tabs full-width-2" style={{ marginBottom: 12 }}>
@@ -104,11 +98,37 @@ export function CategoryManagerPanel({
       </div>
 
       <div className="cat-mgr-list">
-        {parents.map((p, pIdx) => {
-          const subs = subsOf(p.id);
+        {dnd.getOrdered(`cat-parents:${kind}`, parents, (p) => p.id).map((p) => {
+          const baseSubs = subsOf(p.id);
+          const subListKey = `cat-subs:${p.id}`;
+          const subs = dnd.getOrdered(subListKey, baseSubs, (s) => s.id);
+          const parentListKey = `cat-parents:${kind}`;
           return (
-            <div key={p.id} className="cat-mgr-card">
+            <div
+              key={p.id}
+              ref={dnd.itemRef(parentListKey, p.id)}
+              className={`cat-mgr-card ${dnd.isDragging(parentListKey, p.id) ? "is-dragging" : ""}`}
+              style={dnd.itemStyle(parentListKey, p.id)}
+            >
               <div className="cat-mgr-row">
+                <button
+                  type="button"
+                  className="drag-handle"
+                  aria-label={`Drag to reorder ${p.name}`}
+                  disabled={parents.length <= 1}
+                  onClick={(e) => e.stopPropagation()}
+                  onPointerDown={(e) =>
+                    dnd.startDrag(
+                      parentListKey,
+                      p.id,
+                      parents.map((x) => x.id),
+                      (ids) => void reorderCategories(ids),
+                      e,
+                    )
+                  }
+                >
+                  <GripVertical size={16} />
+                </button>
                 {editingId === p.id ? (
                   <div className="inline-edit-row">
                     <input
@@ -133,24 +153,6 @@ export function CategoryManagerPanel({
                 )}
 
                 <div className="mgr-actions">
-                  <button
-                    type="button"
-                    className="icon-btn"
-                    title="Move up"
-                    disabled={pIdx === 0}
-                    onClick={() => void moveInList(parents, pIdx, -1)}
-                  >
-                    <ArrowUp size={15} />
-                  </button>
-                  <button
-                    type="button"
-                    className="icon-btn"
-                    title="Move down"
-                    disabled={pIdx === parents.length - 1}
-                    onClick={() => void moveInList(parents, pIdx, 1)}
-                  >
-                    <ArrowDown size={15} />
-                  </button>
                   <button
                     type="button"
                     className="icon-btn"
@@ -201,8 +203,31 @@ export function CategoryManagerPanel({
 
               {subs.length > 0 && (
                 <div className="cat-mgr-subs">
-                  {subs.map((s, sIdx) => (
-                    <div key={s.id} className="cat-mgr-sub-row">
+                  {subs.map((s) => (
+                    <div
+                      key={s.id}
+                      ref={dnd.itemRef(subListKey, s.id)}
+                      className={`cat-mgr-sub-row ${dnd.isDragging(subListKey, s.id) ? "is-dragging" : ""}`}
+                      style={dnd.itemStyle(subListKey, s.id)}
+                    >
+                      <button
+                        type="button"
+                        className="drag-handle"
+                        aria-label={`Drag to reorder ${s.name}`}
+                        disabled={baseSubs.length <= 1}
+                        onClick={(e) => e.stopPropagation()}
+                        onPointerDown={(e) =>
+                          dnd.startDrag(
+                            subListKey,
+                            s.id,
+                            baseSubs.map((x) => x.id),
+                            (ids) => void reorderCategories(ids),
+                            e,
+                          )
+                        }
+                      >
+                        <GripVertical size={14} />
+                      </button>
                       {editingId === s.id ? (
                         <div className="inline-edit-row">
                           <input
@@ -224,24 +249,6 @@ export function CategoryManagerPanel({
                       )}
 
                       <div className="mgr-actions">
-                        <button
-                          type="button"
-                          className="icon-btn"
-                          disabled={sIdx === 0}
-                          onClick={() => void moveInList(subs, sIdx, -1)}
-                          title="Move up"
-                        >
-                          <ArrowUp size={13} />
-                        </button>
-                        <button
-                          type="button"
-                          className="icon-btn"
-                          disabled={sIdx === subs.length - 1}
-                          onClick={() => void moveInList(subs, sIdx, 1)}
-                          title="Move down"
-                        >
-                          <ArrowDown size={13} />
-                        </button>
                         <button
                           type="button"
                           className="btn-link"

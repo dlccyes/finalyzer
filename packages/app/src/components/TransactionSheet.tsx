@@ -154,7 +154,6 @@ export function TransactionSheet({
     const LIMIT = 25;
     for (let i = 0; i < noteHistory.length; i++) {
       const entry = noteHistory[i];
-      if (entry.lower === q) continue;
       const idx = entry.lower.indexOf(q);
       if (idx === -1) continue;
       if ((entry.typeMask & curBit) !== 0) {

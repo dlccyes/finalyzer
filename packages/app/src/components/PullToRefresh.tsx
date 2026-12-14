@@ -26,7 +26,7 @@ export function PullToRefresh({ onRefresh, disabled, scrollRef, children }: Pull
     if (!el || el.scrollTop > 2) return false;
     // Do not hijack scroll inside modals, selects, or horizontally scrollable tables
     if (target instanceof HTMLElement) {
-      if (target.closest("dialog, .modal-sheet, input, textarea, select")) return false;
+      if (target.closest("dialog, .modal-sheet, input, textarea, select, .drag-handle")) return false;
     }
     return true;
   };

@@ -2890,6 +2890,68 @@ textarea {
   color: var(--accent);
 }
 
+/* Touch & mouse drag-and-drop reordering */
+body.is-reordering {
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: grabbing;
+}
+
+.drag-handle {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 30px;
+  margin-left: -6px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  cursor: grab;
+  touch-action: none;
+  opacity: 0.72;
+}
+
+.drag-handle:hover {
+  opacity: 1;
+  color: var(--ink);
+  background: color-mix(in srgb, var(--ink) 7%, transparent);
+}
+
+.drag-handle:active {
+  cursor: grabbing;
+  opacity: 1;
+  color: var(--accent);
+}
+
+.drag-handle:disabled {
+  opacity: 0.25;
+  cursor: default;
+  pointer-events: none;
+}
+
+.is-dragging {
+  background: var(--surface-2) !important;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.38) !important;
+  border-radius: 10px;
+  outline: 1.5px solid color-mix(in srgb, var(--accent) 70%, transparent);
+  opacity: 0.96;
+}
+
+.acc-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.cat-mgr-row .cat-mgr-title,
+.cat-mgr-sub-row > .sub-name {
+  flex: 1;
+  min-width: 0;
+}
+
 .mm-entry-actions {
   display: flex;
   gap: 10px;

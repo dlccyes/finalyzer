@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { ArrowDown, ArrowUp, Edit2, Eye, EyeOff, Plus, Trash2, X } from "lucide-react";
+import { Edit2, Eye, EyeOff, GripVertical, Plus, Trash2, X } from "lucide-react";
 import type { Account, AssetGroup, AssetGroupType, FinDb } from "@finalyzer/core";
 import {
   deleteAccount,
@@ -12,6 +12,7 @@ import {
 import { AccountPickerSheet, ASSET_GROUP_TYPES, groupTypeIcon } from "./AccountPickerSheet";
 import { PickerField, PickerSheet, PillSelector } from "./PickerSheet";
 import { useBackHandler } from "../utils/backStack";
+import { useDragReorder } from "../utils/useDragReorder";
 
 interface AccountGroupManagerSheetProps {
   db: FinDb;
@@ -27,6 +28,7 @@ export function AccountGroupManagerSheet({
   useBackHandler(onClose);
 
   const [tab, setTab] = useState<"accounts" | "groups">(initialTab);
+  const dnd = useDragReorder();
 
   const groups = useMemo(
     () => db.assetGroups.filter((g) => !g.deletedAt).sort((a, b) => a.order - b.order),
@@ -96,15 +98,6 @@ export function AccountGroupManagerSheet({
     setEditingAcc(null);
   };
 
-  const moveAccountInGroup = async (groupId: string, idx: number, dir: -1 | 1) => {
-    const list = accounts.filter((a) => a.groupId === groupId);
-    const target = idx + dir;
-    if (target < 0 || target >= list.length) return;
-    const ids = list.map((a) => a.id);
-    [ids[idx], ids[target]] = [ids[target], ids[idx]];
-    await reorderAccounts(ids);
-  };
-
   const openGroupEditor = (g: AssetGroup | "new") => {
     if (g === "new") {
       setEditingGrp("new");
@@ -126,14 +119,6 @@ export function AccountGroupManagerSheet({
       order: editingGrp === "new" ? groups.length : (editingGrp?.order ?? 0),
     });
     setEditingGrp(null);
-  };
-
-  const moveGroup = async (idx: number, dir: -1 | 1) => {
-    const target = idx + dir;
-    if (target < 0 || target >= groups.length) return;
-    const ids = groups.map((g) => g.id);
-    [ids[idx], ids[target]] = [ids[target], ids[idx]];
-    await reorderAssetGroups(ids);
   };
 
   const handleDeleteGroup = async (g: AssetGroup) => {
@@ -265,7 +250,9 @@ export function AccountGroupManagerSheet({
 
               <div className="cat-mgr-list">
                 {groups.map((g) => {
-                  const list = accounts.filter((a) => a.groupId === g.id);
+                  const listKey = `mgr-acc:${g.id}`;
+                  const baseList = accounts.filter((a) => a.groupId === g.id);
+                  const list = dnd.getOrdered(listKey, baseList, (a) => a.id);
                   return (
                     <div key={g.id} className="cat-mgr-card">
                       <div className="cat-mgr-row">
@@ -284,10 +271,33 @@ export function AccountGroupManagerSheet({
                       </div>
                       {list.length > 0 && (
                         <div className="cat-mgr-subs">
-                          {list.map((a, idx) => {
+                          {list.map((a) => {
                             const cur = currencies.find((c) => c.id === a.currencyId);
                             return (
-                              <div key={a.id} className="cat-mgr-sub-row">
+                              <div
+                                key={a.id}
+                                ref={dnd.itemRef(listKey, a.id)}
+                                className={`cat-mgr-sub-row ${dnd.isDragging(listKey, a.id) ? "is-dragging" : ""}`}
+                                style={dnd.itemStyle(listKey, a.id)}
+                              >
+                                <button
+                                  type="button"
+                                  className="drag-handle"
+                                  aria-label={`Drag to reorder ${a.name}`}
+                                  disabled={baseList.length <= 1}
+                                  onClick={(e) => e.stopPropagation()}
+                                  onPointerDown={(e) =>
+                                    dnd.startDrag(
+                                      listKey,
+                                      a.id,
+                                      baseList.map((x) => x.id),
+                                      (ids) => void reorderAccounts(ids),
+                                      e,
+                                    )
+                                  }
+                                >
+                                  <GripVertical size={15} />
+                                </button>
                                 <div className="cat-mgr-title" style={{ flex: 1 }}>
                                   <span className="sub-name">
                                     {a.name}
@@ -296,24 +306,6 @@ export function AccountGroupManagerSheet({
                                   <span className="muted-sm">{cur?.iso ?? "USD"}</span>
                                 </div>
                                 <div className="mgr-actions">
-                                  <button
-                                    type="button"
-                                    className="icon-btn"
-                                    disabled={idx === 0}
-                                    onClick={() => void moveAccountInGroup(g.id, idx, -1)}
-                                    title="Move up"
-                                  >
-                                    <ArrowUp size={13} />
-                                  </button>
-                                  <button
-                                    type="button"
-                                    className="icon-btn"
-                                    disabled={idx === list.length - 1}
-                                    onClick={() => void moveAccountInGroup(g.id, idx, 1)}
-                                    title="Move down"
-                                  >
-                                    <ArrowDown size={13} />
-                                  </button>
                                   <button
                                     type="button"
                                     className="icon-btn"
@@ -403,12 +395,35 @@ export function AccountGroupManagerSheet({
               )}
 
               <div className="cat-mgr-list">
-                {groups.map((g, idx) => {
+                {dnd.getOrdered("mgr-groups", groups, (g) => g.id).map((g) => {
                   const accCount = accounts.filter((a) => a.groupId === g.id).length;
                   const typeMeta = ASSET_GROUP_TYPES.find((t) => t.value === g.type);
                   return (
-                    <div key={g.id} className="cat-mgr-card">
+                    <div
+                      key={g.id}
+                      ref={dnd.itemRef("mgr-groups", g.id)}
+                      className={`cat-mgr-card ${dnd.isDragging("mgr-groups", g.id) ? "is-dragging" : ""}`}
+                      style={dnd.itemStyle("mgr-groups", g.id)}
+                    >
                       <div className="cat-mgr-row">
+                        <button
+                          type="button"
+                          className="drag-handle"
+                          aria-label={`Drag to reorder ${g.name}`}
+                          disabled={groups.length <= 1}
+                          onClick={(e) => e.stopPropagation()}
+                          onPointerDown={(e) =>
+                            dnd.startDrag(
+                              "mgr-groups",
+                              g.id,
+                              groups.map((x) => x.id),
+                              (ids) => void reorderAssetGroups(ids),
+                              e,
+                            )
+                          }
+                        >
+                          <GripVertical size={16} />
+                        </button>
                         <div className="picker-row-icon">{groupTypeIcon(g.type)}</div>
                         <div className="cat-mgr-title" style={{ flex: 1 }}>
                           <strong>{g.name}</strong>
@@ -418,24 +433,6 @@ export function AccountGroupManagerSheet({
                           </span>
                         </div>
                         <div className="mgr-actions">
-                          <button
-                            type="button"
-                            className="icon-btn"
-                            disabled={idx === 0}
-                            onClick={() => void moveGroup(idx, -1)}
-                            title="Move up"
-                          >
-                            <ArrowUp size={15} />
-                          </button>
-                          <button
-                            type="button"
-                            className="icon-btn"
-                            disabled={idx === groups.length - 1}
-                            onClick={() => void moveGroup(idx, 1)}
-                            title="Move down"
-                          >
-                            <ArrowDown size={15} />
-                          </button>
                           <button type="button" className="icon-btn" onClick={() => openGroupEditor(g)} title="Edit">
                             <Edit2 size={15} />
                           </button>

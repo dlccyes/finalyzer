@@ -396,6 +396,18 @@ export async function deleteTrackedAsset(id: string): Promise<void> {
   });
 }
 
+export async function reorderTrackedAssets(orderedIds: string[]): Promise<void> {
+  await updateDb((db, now) => {
+    orderedIds.forEach((id, idx) => {
+      const a = db.trackedAssets.find((x) => x.id === id);
+      if (a && a.order !== idx) {
+        a.order = idx;
+        a.updatedAt = now;
+      }
+    });
+  });
+}
+
 export async function upsertValuation(
   input: Omit<Valuation, "id" | "updatedAt"> & { id?: string },
 ): Promise<Valuation> {
