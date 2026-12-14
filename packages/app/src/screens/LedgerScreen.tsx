@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { EChartsCoreOption } from "echarts";
 import {
   ArrowLeft,
@@ -134,8 +134,25 @@ export function LedgerScreen({ db, onToast }: LedgerScreenProps) {
   const [searchDrillCat, setSearchDrillCat] = useState<{ primary: string; sub?: string } | null>(null);
   const [searchBreakdownLevel, setSearchBreakdownLevel] = useState<"cat" | "sub">("cat");
   const [expandedSearchCats, setExpandedSearchCats] = useState<Set<string>>(() => new Set());
-  const [searchShowFilters, setSearchShowFilters] = useState(true);
+  const [searchShowFilters, setSearchShowFilters] = useState(false);
+  const [searchShowSummary, setSearchShowSummary] = useState(false);
   const [searchPicker, setSearchPicker] = useState<"catExp" | "catInc" | "account" | null>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (view === "search") {
+      const id = window.requestAnimationFrame(() => {
+        searchInputRef.current?.focus();
+      });
+      return () => window.cancelAnimationFrame(id);
+    }
+  }, [view]);
+
+  const openSearchView = () => {
+    setSearchShowFilters(false);
+    setSearchShowSummary(false);
+    setView("search");
+  };
 
   const exitSelectionMode = () => {
     setSelectionMode(false);
@@ -975,7 +992,7 @@ export function LedgerScreen({ db, onToast }: LedgerScreenProps) {
               <button
                 type="button"
                 className="icon-btn"
-                onClick={() => setView("search")}
+                onClick={openSearchView}
                 title="Full search & filters"
               >
                 <Search size={17} />
@@ -998,7 +1015,7 @@ export function LedgerScreen({ db, onToast }: LedgerScreenProps) {
                 key={id}
                 type="button"
                 className={view === id ? "active" : ""}
-                onClick={() => setView(id)}
+                onClick={() => (id === "search" ? openSearchView() : setView(id))}
               >
                 {label}
               </button>
@@ -1109,6 +1126,8 @@ export function LedgerScreen({ db, onToast }: LedgerScreenProps) {
               <div className="search-box">
                 <Search size={15} />
                 <input
+                  ref={searchInputRef}
+                  autoFocus
                   type="search"
                   placeholder="Search note, memo, category, account…"
                   value={searchQuery}
@@ -1241,11 +1260,18 @@ export function LedgerScreen({ db, onToast }: LedgerScreenProps) {
             )}
           </div>
 
-          {/* Quick Dashboard for Filtered Search Results */}
+          {/* Collapsible Quick Dashboard for Filtered Search Results (collapsed by default) */}
           <div className="card section-card">
-            <div className="section-head">
+            <div
+              className="section-head clickable"
+              style={{ marginBottom: searchShowSummary ? 6 : 0, alignItems: "center" }}
+              onClick={() => setSearchShowSummary((v) => !v)}
+            >
               <div>
-                <h3>
+                <h3 style={{ margin: 0 }}>
+                  <span className={`chev ${searchShowSummary ? "open" : ""}`} style={{ marginRight: 5 }}>
+                    ▶
+                  </span>
                   Filtered Summary
                   {activeDrillMonth
                     ? ` · ${fmtMonth(activeDrillMonth)}`
@@ -1257,24 +1283,38 @@ export function LedgerScreen({ db, onToast }: LedgerScreenProps) {
                     : ""}
                 </h3>
                 <p className="muted-sm">
-                  {searchDashboard.count} matching transaction{searchDashboard.count === 1 ? "" : "s"}
-                  {searchDashboard.avgExp > 0 ? ` · avg expense ${usd(searchDashboard.avgExp)}` : ""}
+                  {searchDashboard.count} match{searchDashboard.count === 1 ? "" : "es"}
+                  {!searchShowSummary && searchDashboard.exp > 0 ? ` · exp ${usd(searchDashboard.exp)}` : ""}
+                  {!searchShowSummary && searchDashboard.inc > 0 ? ` · inc ${usd(searchDashboard.inc)}` : ""}
+                  {searchShowSummary && searchDashboard.avgExp > 0 ? ` · avg expense ${usd(searchDashboard.avgExp)}` : ""}
                 </p>
               </div>
-              {(activeDrillYear || activeDrillMonth || searchDrillCat) && (
+              <div className="row-actions" onClick={(e) => e.stopPropagation()}>
+                {(activeDrillYear || activeDrillMonth || searchDrillCat) && (
+                  <button
+                    type="button"
+                    className="btn-link"
+                    onClick={() => {
+                      setSearchDrillYear(null);
+                      setSearchDrillMonth(null);
+                      setSearchDrillCat(null);
+                    }}
+                  >
+                    Reset ×
+                  </button>
+                )}
                 <button
                   type="button"
                   className="btn-link"
-                  onClick={() => {
-                    setSearchDrillYear(null);
-                    setSearchDrillMonth(null);
-                    setSearchDrillCat(null);
-                  }}
+                  onClick={() => setSearchShowSummary((v) => !v)}
                 >
-                  Reset ×
+                  {searchShowSummary ? "Hide" : "Show"}
                 </button>
-              )}
+              </div>
             </div>
+
+            {searchShowSummary && (
+              <>
             <div className="summary-strip mm-boxed-strip">
               <div className="strip-cell">
                 <span className="eyebrow">Income</span>
@@ -1546,6 +1586,8 @@ export function LedgerScreen({ db, onToast }: LedgerScreenProps) {
                   </div>
                 )}
               </div>
+            )}
+              </>
             )}
           </div>
 
