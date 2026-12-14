@@ -127,6 +127,8 @@ export function LedgerScreen({
 
   // Full Search & Filter state
   const [searchQuery, setSearchQuery] = useState("");
+  const [searchExact, setSearchExact] = useState(false);
+  const [searchTextScope, setSearchTextScope] = useState<"both" | "title" | "desc">("both");
   const [searchPeriod, setSearchPeriod] = useState<SearchPeriod>("ALL");
   const [searchFrom, setSearchFrom] = useState("");
   const [searchTo, setSearchTo] = useState("");
@@ -328,22 +330,16 @@ export function LedgerScreen({
       if (minVal !== null && Number.isFinite(minVal) && Math.abs(t.amountMain) < minVal) return false;
       if (maxVal !== null && Number.isFinite(maxVal) && Math.abs(t.amountMain) > maxVal) return false;
       if (q) {
-        const cp = catParts(t);
-        const hay = [
-          t.date,
-          t.note,
-          t.memo,
-          cp.primary,
-          cp.sub,
-          accMap.get(t.accountId)?.name ?? "",
-          t.toAccountId ? accMap.get(t.toAccountId)?.name ?? "" : "",
-          String(t.amount),
-          String(t.amountMain),
-          t.currencyIso,
-        ]
-          .join(" ")
-          .toLowerCase();
-        if (!hay.includes(q)) return false;
+        const title = (t.note || "").trim().toLowerCase();
+        const desc = (t.memo || "").trim().toLowerCase();
+        const matchField = (val: string) => (searchExact ? val === q : val.includes(q));
+        const hit =
+          searchTextScope === "title"
+            ? matchField(title)
+            : searchTextScope === "desc"
+              ? matchField(desc)
+              : matchField(title) || matchField(desc);
+        if (!hit) return false;
       }
       return true;
     });
@@ -358,6 +354,8 @@ export function LedgerScreen({
   }, [
     liveTxs,
     searchQuery,
+    searchExact,
+    searchTextScope,
     searchDateBounds,
     searchType,
     searchGroup,
@@ -620,6 +618,8 @@ export function LedgerScreen({
 
   const clearSearchFilters = () => {
     setSearchQuery("");
+    setSearchExact(false);
+    setSearchTextScope("both");
     setSearchPeriod("ALL");
     setSearchFrom("");
     setSearchTo("");
@@ -1158,7 +1158,13 @@ export function LedgerScreen({
                   autoFocus
                   type="search"
                   className="no-native-clear"
-                  placeholder="Search note, memo, category, account…"
+                  placeholder={
+                    searchTextScope === "title"
+                      ? "Search title only…"
+                      : searchTextScope === "desc"
+                        ? "Search description only…"
+                        : "Search title or description…"
+                  }
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                 />
@@ -1174,6 +1180,33 @@ export function LedgerScreen({
                 onClick={() => setSearchShowFilters((v) => !v)}
               >
                 <SlidersHorizontal size={14} /> Filters{activeSearchFilterCount > 0 ? ` (${activeSearchFilterCount})` : ""}
+              </button>
+            </div>
+
+            <div className="search-opt-row" role="group" aria-label="Text search options">
+              <button
+                type="button"
+                className={`search-opt-chip ${searchExact ? "active" : ""}`}
+                aria-pressed={searchExact}
+                onClick={() => setSearchExact((v) => !v)}
+              >
+                Exact match
+              </button>
+              <button
+                type="button"
+                className={`search-opt-chip ${searchTextScope === "title" ? "active" : ""}`}
+                aria-pressed={searchTextScope === "title"}
+                onClick={() => setSearchTextScope((cur) => (cur === "title" ? "both" : "title"))}
+              >
+                Title only
+              </button>
+              <button
+                type="button"
+                className={`search-opt-chip ${searchTextScope === "desc" ? "active" : ""}`}
+                aria-pressed={searchTextScope === "desc"}
+                onClick={() => setSearchTextScope((cur) => (cur === "desc" ? "both" : "desc"))}
+              >
+                Description only
               </button>
             </div>
 
