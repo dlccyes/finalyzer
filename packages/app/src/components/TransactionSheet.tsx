@@ -498,7 +498,7 @@ export function TransactionSheet({
                 <button key={k} type="button" className="numpad-key" onClick={() => handleKey(k)}>{k}</button>
               ))}
               <button type="button" className="numpad-key fn" onClick={() => handleKey("⌫")} aria-label="Backspace">
-                <Delete size={18} />
+                <Delete size={22} />
               </button>
 
               {["4", "5", "6"].map((k) => (
@@ -515,7 +515,7 @@ export function TransactionSheet({
                 onClick={() => setCalcOps((v) => !v)}
                 title="Calculator operators"
               >
-                <Calculator size={17} />
+                <Calculator size={21} />
               </button>
 
               <button type="button" className="numpad-key" onClick={() => handleKey("00")}>00</button>

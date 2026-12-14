@@ -3280,8 +3280,24 @@ textarea {
 }
 
 .numpad-key {
-  padding: 11px 0;
-  font-size: 17px;
+  min-height: 64px;
+  padding: 16px 0;
+  font-size: 23px;
+}
+
+.numpad-key.done {
+  font-size: 18px;
+}
+
+.calc-op-btn {
+  min-height: 46px;
+  padding: 10px 0;
+  font-size: 19px;
+}
+
+.mm-keypad-bar {
+  padding: 8px 14px;
+  font-size: 14px;
 }
 
 .acc-row {
