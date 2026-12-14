@@ -120,6 +120,7 @@ export interface NetWorthAccountSeries {
   group: string;
   name: string;
   label: string;
+  source?: "snapshot" | "ledger";
   first: string;
   last: string;
   values: number[];
@@ -336,9 +337,18 @@ export function trackedAssetLabel(portfolioName: string, assetName: string): str
 
 export function netWorthGroup(portfolioName: string, asset: TrackedAsset): string {
   if (portfolioName.toLowerCase() !== "me") {
-    return portfolioName.charAt(0).toUpperCase() + portfolioName.slice(1);
+    return `${portfolioName.charAt(0).toUpperCase() + portfolioName.slice(1)} Brokerage`;
   }
-  return asset.kind === "retirement" || RETIREMENT_RE.test(asset.name) ? "Retirement" : "Personal";
+  return asset.kind === "retirement" || RETIREMENT_RE.test(asset.name) ? "Retirement" : "Brokerage";
+}
+
+function isDadLedgerAccount(acc: Account, rules: GroupRules): boolean {
+  if (rules.dadAccountIds.includes(acc.id)) return true;
+  const lower = acc.name.toLowerCase();
+  return rules.dadTerms.some((term) => {
+    const needle = term.toLowerCase();
+    return Boolean(needle) && lower.includes(needle);
+  });
 }
 
 /* ---------- Tree & Period Aggregation ---------- */
@@ -696,8 +706,47 @@ export function buildAccountingDataset(
 
 export function buildNetWorthSeries(db: FinDb): NetWorthSeries | null {
   const pfMap = new Map(db.portfolios.filter((p) => !p.deletedAt).map((p) => [p.id, p]));
-  const liveAssets = db.trackedAssets.filter((a) => !a.deletedAt);
+  // Only brokerage/investment/retirement/stock/crypto snapshots are used here;
+  // cash & savings accounts come live from transaction balances.
+  const liveAssets = db.trackedAssets.filter(
+    (a) => !a.deletedAt && !a.isCash && a.kind !== "cash",
+  );
   const liveVals = db.valuations.filter((v) => !v.deletedAt);
+
+  const curById = new Map(db.currencies.filter((c) => !c.deletedAt).map((c) => [c.id, c]));
+  const grpById = new Map(db.assetGroups.filter((g) => !g.deletedAt).map((g) => [g.id, g]));
+  const liveLedgerAccs = db.accounts.filter((a) => !a.deletedAt);
+  const accById = new Map(liveLedgerAccs.map((a) => [a.id, a]));
+
+  // Ledger accounts excluded from Net Worth cash because brokerage snapshots include cash + holdings
+  const excludedLedgerIds = new Set<string>();
+  for (const a of liveAssets) {
+    if (a.mmAccountId) excludedLedgerIds.add(a.mmAccountId);
+  }
+  for (const a of liveLedgerAccs) {
+    const g = grpById.get(a.groupId);
+    if (g?.type === "investment") excludedLedgerIds.add(a.id);
+  }
+
+  const isDebitRolled = (a: Account): boolean => {
+    const g = grpById.get(a.groupId);
+    return g?.type === "debit" && Boolean(a.linkedAccountId);
+  };
+
+  // Eligible active non-investment, non-debit-rolled ledger accounts
+  const includedLedgerAccs = liveLedgerAccs.filter(
+    (a) => a.status === "active" && grpById.has(a.groupId) && !excludedLedgerIds.has(a.id) && !isDebitRolled(a),
+  );
+  const includedLedgerSet = new Set(includedLedgerAccs.map((a) => a.id));
+
+  // Map debit card IDs to their parent bank account
+  const debitTarget = new Map<string, string>();
+  for (const a of liveLedgerAccs) {
+    if (isDebitRolled(a) && a.linkedAccountId) {
+      debitTarget.set(a.id, a.linkedAccountId);
+    }
+  }
+  const resolveTargetAcc = (id: string): string => debitTarget.get(id) ?? id;
 
   interface TempAcct {
     id: string;
@@ -710,8 +759,8 @@ export function buildNetWorthSeries(db: FinDb): NetWorthSeries | null {
     pts: Array<{ d: string; v: number }>;
   }
 
-  const accts: TempAcct[] = [];
-  let first = "9999-99-99";
+  const snapAccts: TempAcct[] = [];
+  let firstSnap = "9999-99-99";
   let through = "";
 
   for (const asset of liveAssets) {
@@ -724,11 +773,11 @@ export function buildNetWorthSeries(db: FinDb): NetWorthSeries | null {
       .map((v) => ({ d: v.date, v: r2((v.quantity - (v.debt || 0)) * share) }));
 
     if (pts.length === 0) continue;
-    if (pts[0].d < first) first = pts[0].d;
+    if (pts[0].d < firstSnap) firstSnap = pts[0].d;
     const lastDate = pts[pts.length - 1].d;
     if (lastDate > through) through = lastDate;
 
-    accts.push({
+    snapAccts.push({
       id: asset.id,
       portfolio: pf.name,
       group: netWorthGroup(pf.name, asset),
@@ -740,7 +789,41 @@ export function buildNetWorthSeries(db: FinDb): NetWorthSeries | null {
     });
   }
 
-  if (accts.length === 0 || !through) return null;
+  // Chronological non-deleted transactions for ledger cash balances
+  const sortedTxs = db.transactions
+    .filter((t) => !t.deletedAt)
+    .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.timestamp - b.timestamp));
+
+  let firstLedgerTx = "9999-99-99";
+  let lastLedgerTx = "";
+  const ledgerFirstByAcc = new Map<string, string>();
+  const ledgerLastByAcc = new Map<string, string>();
+
+  for (const tx of sortedTxs) {
+    const a1 = resolveTargetAcc(tx.accountId);
+    if (includedLedgerSet.has(a1)) {
+      if (tx.date < firstLedgerTx) firstLedgerTx = tx.date;
+      if (tx.date > lastLedgerTx) lastLedgerTx = tx.date;
+      if (!ledgerFirstByAcc.has(a1)) ledgerFirstByAcc.set(a1, tx.date);
+      ledgerLastByAcc.set(a1, tx.date);
+    }
+    if (tx.type === "transfer" && tx.toAccountId) {
+      const a2 = resolveTargetAcc(tx.toAccountId);
+      if (includedLedgerSet.has(a2)) {
+        if (tx.date < firstLedgerTx) firstLedgerTx = tx.date;
+        if (tx.date > lastLedgerTx) lastLedgerTx = tx.date;
+        if (!ledgerFirstByAcc.has(a2)) ledgerFirstByAcc.set(a2, tx.date);
+        ledgerLastByAcc.set(a2, tx.date);
+      }
+    }
+  }
+
+  if (lastLedgerTx > through) through = lastLedgerTx;
+  // Start timeline at the earliest brokerage snapshot if snapshots exist (so pre-snapshot years
+  // don't show a fake jump when brokerage tracking begins), otherwise at earliest ledger tx.
+  const first = firstSnap !== "9999-99-99" ? firstSnap : firstLedgerTx;
+
+  if (!through || first === "9999-99-99") return null;
 
   const months: NetWorthMonth[] = [];
   let y = Number(first.slice(0, 4));
@@ -757,7 +840,8 @@ export function buildNetWorthSeries(db: FinDb): NetWorthSeries | null {
     }
   }
 
-  const accounts: NetWorthAccountSeries[] = accts.map((a) => {
+  // 1) Brokerage snapshot series (carry forward latest valuation <= month end)
+  const accounts: NetWorthAccountSeries[] = snapAccts.map((a) => {
     const values: number[] = [];
     const asof: Array<string | null> = [];
     for (const mo of months) {
@@ -777,12 +861,95 @@ export function buildNetWorthSeries(db: FinDb): NetWorthSeries | null {
       group: a.group,
       name: a.name,
       label: a.label,
+      source: "snapshot",
       first: a.first,
       last: a.last,
       values,
       asof,
     };
   });
+
+  // 2) Live cash / bank / card / virtual account series from ledger transactions
+  if (includedLedgerAccs.length > 0) {
+    const rateOf = (acc: Account | undefined): number => {
+      if (!acc) return 1;
+      return curById.get(acc.currencyId)?.rateToMain || 1;
+    };
+
+    const runningBal = new Map<string, number>();
+    for (const a of liveLedgerAccs) {
+      const target = resolveTargetAcc(a.id);
+      runningBal.set(target, (runningBal.get(target) ?? 0) + (a.openingBalance || 0));
+    }
+
+    const valuesByAcc = new Map<string, number[]>();
+    const asofByAcc = new Map<string, Array<string | null>>();
+    const latestTxSeenByAcc = new Map<string, string>();
+    for (const a of includedLedgerAccs) {
+      valuesByAcc.set(a.id, []);
+      asofByAcc.set(a.id, []);
+    }
+
+    let txIdx = 0;
+    for (const mo of months) {
+      while (txIdx < sortedTxs.length && sortedTxs[txIdx].date <= mo.d) {
+        const tx = sortedTxs[txIdx++];
+        const src = resolveTargetAcc(tx.accountId);
+        if (includedLedgerSet.has(src)) latestTxSeenByAcc.set(src, tx.date);
+
+        if (tx.type === "income" || tx.type === "adjust_in") {
+          runningBal.set(src, (runningBal.get(src) ?? 0) + tx.amount);
+        } else if (tx.type === "expense" || tx.type === "adjust_out") {
+          runningBal.set(src, (runningBal.get(src) ?? 0) - tx.amount);
+        } else if (tx.type === "transfer") {
+          runningBal.set(src, (runningBal.get(src) ?? 0) - tx.amount);
+          if (tx.toAccountId) {
+            const dst = resolveTargetAcc(tx.toAccountId);
+            if (includedLedgerSet.has(dst)) latestTxSeenByAcc.set(dst, tx.date);
+            const destAcc = accById.get(tx.toAccountId);
+            const destRate = rateOf(destAcc);
+            const destAmount =
+              destAcc && curById.get(destAcc.currencyId)?.iso === tx.currencyIso
+                ? tx.amount
+                : destRate > 0
+                  ? tx.amountMain / destRate
+                  : tx.amount;
+            runningBal.set(dst, (runningBal.get(dst) ?? 0) + destAmount);
+          }
+        }
+      }
+
+      for (const a of includedLedgerAccs) {
+        const curRate = curById.get(a.currencyId)?.rateToMain ?? 1;
+        const valMain = r2((runningBal.get(a.id) ?? 0) * curRate);
+        valuesByAcc.get(a.id)!.push(valMain);
+        asofByAcc.get(a.id)!.push(latestTxSeenByAcc.get(a.id) ?? null);
+      }
+    }
+
+    for (const a of includedLedgerAccs) {
+      const vals = valuesByAcc.get(a.id)!;
+      const hasAnyValue = vals.some((v) => Math.abs(v) >= 0.01);
+      if (!hasAnyValue) continue;
+      const dad = isDadLedgerAccount(a, db.settings.groupRules);
+      const portfolio = dad ? "dad" : "me";
+      const group = dad ? "Dad Cash" : "Cash";
+      accounts.push({
+        id: `ledger_${a.id}`,
+        portfolio,
+        group,
+        name: a.name,
+        label: trackedAssetLabel(portfolio, a.name),
+        source: "ledger",
+        first: ledgerFirstByAcc.get(a.id) ?? first,
+        last: through,
+        values: vals,
+        asof: asofByAcc.get(a.id)!,
+      });
+    }
+  }
+
+  if (accounts.length === 0) return null;
 
   return { through, months, accounts };
 }

@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { Plus, Trash2, Edit2, CalendarCheck, X, Layers, Briefcase } from "lucide-react";
+import { Plus, Trash2, Edit2, CalendarCheck, X, Layers, Briefcase, ChevronRight } from "lucide-react";
 import {
   computeBalances,
   todayIso,
@@ -9,26 +9,24 @@ import {
   type TrackedAsset,
   type TrackedAssetKind,
   type Transaction,
-  type Valuation,
 } from "@finalyzer/core";
 import {
   deleteAccount,
   deleteCurrency,
   deletePortfolio,
   deleteTrackedAsset,
-  deleteValuation,
   upsertAccount,
   upsertCurrency,
   upsertPortfolio,
   upsertTrackedAsset,
   upsertTransaction,
-  upsertValuation,
   upsertValuationsBatch,
 } from "../data/db";
 import { usd } from "../utils/format";
 import { PickerField, PickerSheet, PillSelector } from "../components/PickerSheet";
 import { AccountPickerSheet, ASSET_GROUP_TYPES, groupTypeIcon } from "../components/AccountPickerSheet";
 import { AccountGroupManagerSheet } from "../components/AccountGroupManagerSheet";
+import { BrokerageDetailSheet } from "../components/BrokerageDetailSheet";
 import { CategoryManagerPanel } from "../components/CategoryManagerSheet";
 import { TransactionSheet } from "../components/TransactionSheet";
 import { useBackHandler } from "../utils/backStack";
@@ -44,7 +42,6 @@ const ASSET_KIND_OPTIONS: Array<{ value: TrackedAssetKind; label: string }> = [
   { value: "retirement", label: "Retirement" },
   { value: "stock", label: "Stock" },
   { value: "crypto", label: "Crypto" },
-  { value: "cash", label: "Cash / HYSA" },
   { value: "other", label: "Other" },
 ];
 
@@ -77,28 +74,19 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
   const [newCurIso, setNewCurIso] = useState("");
   const [newCurRate, setNewCurRate] = useState("1");
 
-  // TrackMyStats Portfolio editor
+  // Brokerage Snapshots (Portfolio + Accounts)
   const [newPfName, setNewPfName] = useState("");
   const [newPfOwn, setNewPfOwn] = useState("100");
   const [editingPf, setEditingPf] = useState<Portfolio | null>(null);
 
-  // TrackMyStats Assets & Valuations
   const [pfFilter, setPfFilter] = useState<string>("all");
   const [selectedAssetId, setSelectedAssetId] = useState<string | null>(null);
   const [editingAsset, setEditingAsset] = useState<TrackedAsset | "new" | null>(null);
   const [taName, setTaName] = useState("");
   const [taPfId, setTaPfId] = useState("");
   const [taKind, setTaKind] = useState<TrackedAssetKind>("brokerage");
-  const [taIsCash, setTaIsCash] = useState(false);
   const [taMmAccountId, setTaMmAccountId] = useState("");
   const [taMmPickerOpen, setTaMmPickerOpen] = useState(false);
-
-  // Valuation form
-  const [valDate, setValDate] = useState(() => todayIso());
-  const [valQty, setValQty] = useState("");
-  const [valDebt, setValDebt] = useState("0");
-  const [valNote, setValNote] = useState("");
-  const [editingValId, setEditingValId] = useState<string | null>(null);
 
   // Quick Month-End Snapshot Batch modal
   const [batchOpen, setBatchOpen] = useState(false);
@@ -130,7 +118,10 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
     [db.portfolios],
   );
   const liveAssets = useMemo(
-    () => db.trackedAssets.filter((a) => !a.deletedAt).sort((a, b) => a.order - b.order),
+    () =>
+      db.trackedAssets
+        .filter((a) => !a.deletedAt && !a.isCash && a.kind !== "cash")
+        .sort((a, b) => a.order - b.order),
     [db.trackedAssets],
   );
   const liveVals = useMemo(() => db.valuations.filter((v) => !v.deletedAt), [db.valuations]);
@@ -235,14 +226,12 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
       setTaName("");
       setTaPfId(livePortfolios[0]?.id ?? "pf_me");
       setTaKind("brokerage");
-      setTaIsCash(false);
       setTaMmAccountId("");
     } else {
       setEditingAsset(asset);
       setTaName(asset.name);
       setTaPfId(asset.portfolioId);
-      setTaKind(asset.kind);
-      setTaIsCash(asset.isCash);
+      setTaKind(asset.kind === "cash" ? "brokerage" : asset.kind);
       setTaMmAccountId(asset.mmAccountId ?? "");
     }
   };
@@ -254,7 +243,7 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
       portfolioId: taPfId,
       name: taName.trim(),
       kind: taKind,
-      isCash: taIsCash || taKind === "cash",
+      isCash: false,
       mmAccountId: taMmAccountId || null,
       order: editingAsset === "new" ? liveAssets.length : (editingAsset?.order ?? 0),
     });
@@ -296,6 +285,20 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
     return liveAssets.filter((a) => a.portfolioId === pfFilter);
   }, [liveAssets, pfFilter]);
 
+  const snapshotTotals = useMemo(() => {
+    let brokerage = 0;
+    let retirement = 0;
+    for (const a of filteredAssets) {
+      const latest = liveVals
+        .filter((v) => v.assetId === a.id)
+        .sort((x, y) => (x.date > y.date ? -1 : 1))[0];
+      const net = latest ? latest.quantity - (latest.debt || 0) : 0;
+      if (a.kind === "retirement") retirement += net;
+      else brokerage += net;
+    }
+    return { brokerage, retirement, total: brokerage + retirement };
+  }, [filteredAssets, liveVals]);
+
   const selectedAsset = liveAssets.find((a) => a.id === selectedAssetId) ?? null;
   const selectedAssetVals = useMemo(() => {
     if (!selectedAsset) return [];
@@ -303,25 +306,6 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
       .filter((v) => v.assetId === selectedAsset.id)
       .sort((a, b) => (a.date > b.date ? -1 : 1));
   }, [selectedAsset, liveVals]);
-
-  const saveValuation = async () => {
-    if (!selectedAsset || !valDate || valQty.trim() === "") return;
-    const qty = Number(valQty);
-    const debt = Number(valDebt) || 0;
-    if (!Number.isFinite(qty)) return;
-    await upsertValuation({
-      id: editingValId ?? undefined,
-      assetId: selectedAsset.id,
-      date: valDate,
-      quantity: qty,
-      debt,
-      note: valNote.trim() || undefined,
-    });
-    setEditingValId(null);
-    setValQty("");
-    setValDebt("0");
-    setValNote("");
-  };
 
   const inspectedItem = inspectAccountId
     ? balances.items.find((i) => i.account.id === inspectAccountId) ?? null
@@ -346,7 +330,7 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
           Accounts
         </button>
         <button type="button" className={subTab === "snapshots" ? "active" : ""} onClick={() => setSubTab("snapshots")}>
-          Snapshots (TMS)
+          Snapshots
         </button>
         <button type="button" className={subTab === "categories" ? "active" : ""} onClick={() => setSubTab("categories")}>
           Categories
@@ -545,6 +529,21 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
 
       {subTab === "snapshots" && (
         <>
+          <div className="summary-strip">
+            <div className="strip-cell">
+              <span className="eyebrow">Brokerage</span>
+              <span className="val">{usd(snapshotTotals.brokerage, 0)}</span>
+            </div>
+            <div className="strip-cell">
+              <span className="eyebrow">Retirement</span>
+              <span className="val">{usd(snapshotTotals.retirement, 0)}</span>
+            </div>
+            <div className="strip-cell">
+              <span className="eyebrow">Total</span>
+              <span className="val amt-inc">{usd(snapshotTotals.total, 0)}</span>
+            </div>
+          </div>
+
           <div className="action-bar wrap">
             <PillSelector
               value={pfFilter}
@@ -562,16 +561,16 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
                 <CalendarCheck size={15} /> Month-End
               </button>
               <button type="button" className="btn btn-sm btn-primary" onClick={() => openAssetEditor("new")}>
-                <Plus size={15} /> Add Asset
+                <Plus size={15} /> Add Brokerage
               </button>
             </div>
           </div>
 
           {filteredAssets.length === 0 ? (
             <div className="card empty-card">
-              <p>No TrackMyStats accounts yet.</p>
+              <p>No brokerage snapshot accounts yet.</p>
               <p className="muted-sm">
-                Add tracked brokerage/retirement/cash accounts here or import your <code>trackmystack-backup-*.json</code> in Settings.
+                Add your brokerage, retirement, stock, or crypto accounts here (cash &amp; savings accounts are tracked live from Ledger transactions).
               </p>
             </div>
           ) : (
@@ -592,10 +591,11 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
                     : null;
 
                   return (
-                    <div
+                    <button
                       key={asset.id}
-                      className={`acc-row clickable ${selectedAssetId === asset.id ? "selected-row" : ""}`}
-                      onClick={() => setSelectedAssetId(selectedAssetId === asset.id ? null : asset.id)}
+                      type="button"
+                      className="snap-list-row"
+                      onClick={() => setSelectedAssetId(asset.id)}
                     >
                       <div className="acc-info">
                         <div className="acc-name">
@@ -604,123 +604,46 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
                           <span className="badge">{asset.kind}</span>
                         </div>
                         <div className="muted-sm">
-                          {latest ? `As of ${latest.date} · ${vals.length} snapshots` : "No snapshots"}
+                          {latest ? `As of ${latest.date} · ${vals.length} snapshots` : "No snapshots yet"}
                           {linkedMm ? ` · replaces ${linkedMm}` : ""}
-                          {asset.isCash ? " · NW only (cash)" : ""}
                         </div>
                       </div>
-                      <div className="acc-right">
-                        <div className="acc-bal">{usd(netVal)}</div>
+                      <div className="snap-list-right">
+                        <div className="acc-bal tabular">{usd(netVal, 0)}</div>
                         {diff !== null && (
-                          <div className={`muted-sm ${diff >= 0 ? "amt-inc" : "amt-exp"}`}>
+                          <div className={`muted-sm tabular ${diff >= 0 ? "amt-inc" : "amt-exp"}`}>
                             {diff >= 0 ? "+" : "−"}
                             {usd(Math.abs(diff), 0)}
                           </div>
                         )}
-                        <div className="row-actions" onClick={(e) => e.stopPropagation()}>
-                          <button type="button" className="btn-link" onClick={() => openAssetEditor(asset)}>
-                            <Edit2 size={13} /> Edit
-                          </button>
-                          <button
-                            type="button"
-                            className="btn-link danger"
-                            onClick={async () => {
-                              if (!confirm(`Delete tracked asset "${asset.name}"?`)) return;
-                              await deleteTrackedAsset(asset.id);
-                              if (selectedAssetId === asset.id) setSelectedAssetId(null);
-                            }}
-                          >
-                            <Trash2 size={13} />
-                          </button>
-                        </div>
                       </div>
-                    </div>
+                      <ChevronRight size={16} className="muted-text" style={{ flexShrink: 0 }} />
+                    </button>
                   );
                 })}
               </div>
             </div>
           )}
 
-          {selectedAsset && (
-            <div className="card">
-              <div className="group-head">
-                <strong>Valuations · {selectedAsset.name}</strong>
-                <button type="button" className="icon-btn" onClick={() => setSelectedAssetId(null)}>
-                  <X size={16} />
-                </button>
-              </div>
-              <div className="val-form">
-                <input type="date" value={valDate} onChange={(e) => setValDate(e.target.value)} />
-                <input
-                  type="number"
-                  step="0.01"
-                  placeholder="Holdings ($)"
-                  value={valQty}
-                  onChange={(e) => setValQty(e.target.value)}
-                />
-                <input
-                  type="number"
-                  step="0.01"
-                  placeholder="Margin debt"
-                  value={valDebt}
-                  onChange={(e) => setValDebt(e.target.value)}
-                />
-                <button type="button" className="btn btn-sm btn-primary" onClick={saveValuation}>
-                  {editingValId ? "Update" : "Add Snapshot"}
-                </button>
-              </div>
-              <div className="tbl-wrap">
-                <table className="data-table">
-                  <thead>
-                    <tr>
-                      <th>Date</th>
-                      <th className="num">Holdings</th>
-                      <th className="num">Debt</th>
-                      <th className="num">Net</th>
-                      <th />
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {selectedAssetVals.map((v: Valuation) => (
-                      <tr key={v.id}>
-                        <td>{v.date}</td>
-                        <td className="num">{usd(v.quantity)}</td>
-                        <td className="num">{v.debt ? usd(v.debt) : "—"}</td>
-                        <td className="num">
-                          <strong>{usd(v.quantity - (v.debt || 0))}</strong>
-                        </td>
-                        <td className="num">
-                          <button
-                            type="button"
-                            className="btn-link"
-                            onClick={() => {
-                              setEditingValId(v.id);
-                              setValDate(v.date);
-                              setValQty(String(v.quantity));
-                              setValDebt(String(v.debt || 0));
-                              setValNote(v.note ?? "");
-                            }}
-                          >
-                            Edit
-                          </button>{" "}
-                          <button
-                            type="button"
-                            className="btn-link danger"
-                            onClick={() => {
-                              if (confirm(`Delete snapshot on ${v.date}?`)) void deleteValuation(v.id);
-                            }}
-                          >
-                            Del
-                          </button>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          )}
+          <p className="muted-sm" style={{ padding: "0 4px" }}>
+            Net Worth combines your live ledger cash &amp; bank accounts (excluding brokerage cash) with these brokerage snapshots (cash + holdings).
+          </p>
         </>
+      )}
+
+      {selectedAsset && (
+        <BrokerageDetailSheet
+          asset={selectedAsset}
+          portfolio={livePortfolios.find((p) => p.id === selectedAsset.portfolioId)}
+          linkedAccountName={
+            selectedAsset.mmAccountId
+              ? liveAccounts.find((a) => a.id === selectedAsset.mmAccountId)?.name ?? null
+              : null
+          }
+          valuations={selectedAssetVals}
+          onEditAccount={() => openAssetEditor(selectedAsset)}
+          onClose={() => setSelectedAssetId(null)}
+        />
       )}
 
       {subTab === "categories" && <CategoryManagerPanel db={db} />}
@@ -1026,7 +949,7 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
           <div className="modal-sheet">
             <div className="sheet-handle-wrap"><span className="sheet-handle" /></div>
             <div className="modal-header">
-              <h3>TrackMyStats Portfolios</h3>
+              <h3>Portfolios</h3>
               <button type="button" className="icon-btn" onClick={() => setManagePortfoliosOpen(false)}>
                 <X size={20} />
               </button>
@@ -1109,10 +1032,10 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
         </div>
       )}
 
-      {/* Tracked Asset Editor Modal (ZERO <select> elements!) */}
+      {/* Brokerage Account Editor Modal */}
       {editingAsset && (
         <div
-          className="modal-backdrop"
+          className="modal-backdrop picker-backdrop"
           onClick={(e) => {
             if (e.target === e.currentTarget) setEditingAsset(null);
           }}
@@ -1120,14 +1043,31 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
           <div className="modal-sheet">
             <div className="sheet-handle-wrap"><span className="sheet-handle" /></div>
             <div className="modal-header">
-              <h3>{editingAsset === "new" ? "Add Tracked Asset" : "Edit Tracked Asset"}</h3>
-              <button type="button" className="icon-btn" onClick={() => setEditingAsset(null)}>
-                <X size={20} />
-              </button>
+              <h3>{editingAsset === "new" ? "Add Brokerage Account" : "Edit Brokerage Account"}</h3>
+              <div className="modal-header-actions">
+                {editingAsset !== "new" && (
+                  <button
+                    type="button"
+                    className="icon-btn danger"
+                    aria-label="Delete brokerage account"
+                    onClick={async () => {
+                      if (!confirm(`Delete brokerage account "${editingAsset.name}"?`)) return;
+                      await deleteTrackedAsset(editingAsset.id);
+                      if (selectedAssetId === editingAsset.id) setSelectedAssetId(null);
+                      setEditingAsset(null);
+                    }}
+                  >
+                    <Trash2 size={18} />
+                  </button>
+                )}
+                <button type="button" className="icon-btn" onClick={() => setEditingAsset(null)}>
+                  <X size={20} />
+                </button>
+              </div>
             </div>
             <div className="modal-body">
               <div className="field-row">
-                <label>Asset Name</label>
+                <label>Account Name</label>
                 <input
                   type="text"
                   placeholder="e.g. Robinhood Individual"
@@ -1149,28 +1089,19 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
               </div>
 
               <div className="field-row">
-                <label>Asset Kind</label>
+                <label>Account Kind</label>
                 <PillSelector value={taKind} onChange={setTaKind} options={ASSET_KIND_OPTIONS} />
               </div>
 
               <PickerField
-                label="Replaces Money Manager Brokerage Account (optional)"
+                label="Linked Ledger Brokerage Account (optional)"
                 valueLabel={selectedTaMmAccount?.name ?? ""}
                 placeholder="None"
                 onClick={() => setTaMmPickerOpen(true)}
               />
               <span className="muted-sm">
-                When linked, transfers into this account count as investment deposits and snapshot change minus transfers counts as investment gain.
+                Snapshots record total value (cash + stocks). When linked, transfers into this ledger account count as deposits and snapshot change minus transfers counts as investment gain.
               </span>
-
-              <label className="inline-check">
-                <input
-                  type="checkbox"
-                  checked={taIsCash || taKind === "cash"}
-                  onChange={(e) => setTaIsCash(e.target.checked)}
-                />
-                Cash account (Net Worth only; Money Manager already tracks cash entries)
-              </label>
             </div>
             <div className="modal-footer">
               <button type="button" className="btn btn-ghost" onClick={() => setEditingAsset(null)}>
@@ -1185,7 +1116,7 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
           {taMmPickerOpen && (
             <AccountPickerSheet
               db={db}
-              title="Link Money Manager Account"
+              title="Link Ledger Brokerage Account"
               value={taMmAccountId}
               allowClear={{ label: "None (not linked)" }}
               onSelect={setTaMmAccountId}

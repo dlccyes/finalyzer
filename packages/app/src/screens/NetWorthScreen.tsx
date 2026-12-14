@@ -73,7 +73,7 @@ export function NetWorthScreen({ db }: NetWorthScreenProps) {
   }, [nw, span, range, cfrom, cto]);
 
   const groups = useMemo(() => {
-    const raw = ["Personal", "Retirement", ...new Set(filteredAccts.map((a) => a.group))];
+    const raw = ["Cash", "Brokerage", "Retirement", ...new Set(filteredAccts.map((a) => a.group))];
     return raw.filter((g, i, arr) => arr.indexOf(g) === i && filteredAccts.some((a) => a.group === g));
   }, [filteredAccts]);
 
@@ -91,7 +91,7 @@ export function NetWorthScreen({ db }: NetWorthScreenProps) {
         <div className="card empty-card">
           <h3>No Net Worth Snapshots Yet</h3>
           <p className="muted-sm">
-            Add tracked accounts & valuations under <strong>Accounts → Snapshots (TMS)</strong> or import a TrackMyStats backup JSON in Settings.
+            Add brokerage accounts &amp; valuations under <strong>Accounts → Snapshots</strong> or record cash transactions in the Ledger.
           </p>
         </div>
       </div>
@@ -407,7 +407,7 @@ export function NetWorthScreen({ db }: NetWorthScreenProps) {
                     .map((a) => {
                       const val = a.values[activeIdx] || 0;
                       const asof = a.asof[activeIdx];
-                      const carried = asof && asof.slice(0, 7) !== nw.months[activeIdx].m;
+                      const carried = a.source !== "ledger" && asof && asof.slice(0, 7) !== nw.months[activeIdx].m;
                       const delta = periodBaseIdx >= 0 ? formatDelta(val, a.values[periodBaseIdx] || 0) : null;
                       return (
                         <tr

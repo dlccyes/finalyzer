@@ -204,15 +204,25 @@ describe("TrackMyStats gains, deposits, net worth, and smoothing", () => {
     assert.equal(janAgg.expense, 200);
     assert.equal(marAgg.expense, 200);
 
-    // Net Worth includes cash + carries forward Jan snapshots into Feb
+    // Net Worth uses live ledger cash accounts (excluding brokerage cash like acc_rh)
+    // plus non-cash brokerage snapshots (ignoring cash/HYSA snapshots so savings aren't double-counted)
+    db.accounts.find((a) => a.id === "acc_checking")!.openingBalance = 25000;
     const nw = buildNetWorthSeries(db);
     assert.ok(nw);
     assert.equal(nw.months.length, 2);
     const febTotal = nw.accounts.reduce((s, a) => s + a.values[1], 0);
-    // 12000 (RH) + 50000 (401k carried) + 20000 (HYSA carried) = 82000
-    assert.equal(febTotal, 82000);
-    const hysaSeries = nw.accounts.find((a) => a.id === "tms_hysa");
-    assert.equal(hysaSeries?.asof[1], "2026-01-31");
+    // Checking: 25000 - 600 (Jan car) - 1500 (Feb transfer to RH) = 22900
+    // RH ledger cash (acc_rh) is EXCLUDED because brokerage snapshot tms_rh includes cash + holdings!
+    // Brokerage snapshots: 12000 (RH) + 50000 (401k carried) = 62000; tms_hysa (isCash) is EXCLUDED!
+    // Total = 22900 + 62000 = 84900
+    assert.equal(febTotal, 84900);
+    assert.equal(nw.accounts.some((a) => a.id === "tms_hysa"), false);
+    assert.equal(nw.accounts.some((a) => a.id === "ledger_acc_rh"), false);
+    const chkSeries = nw.accounts.find((a) => a.id === "ledger_acc_checking");
+    assert.equal(chkSeries?.values[0], 24400);
+    assert.equal(chkSeries?.values[1], 22900);
+    const k401Series = nw.accounts.find((a) => a.id === "tms_401k");
+    assert.equal(k401Series?.asof[1], "2026-01-31");
   });
 });
 
