@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { EChartsCoreOption } from "echarts";
 import { RotateCcw, Plus, Trash2 } from "lucide-react";
 import {
@@ -43,7 +43,7 @@ const TW_DEFAULTS = {
 };
 
 export function FireScreen({ db }: FireScreenProps) {
-  const liveInfo = useMemo(() => currentInfoFromDb(db), [db]);
+  const liveInfo = useMemo(() => currentInfoFromDb(db, "USD"), [db]);
   const prof = db.settings.simulatorProfile;
 
   const buildInitial = (): FireInputs => {
@@ -70,8 +70,33 @@ export function FireScreen({ db }: FireScreenProps) {
   };
 
   const [inputs, setInputs] = useState<FireInputs>(buildInitial);
+  const userEditedRef = useRef({ nw: false, spend: false });
   const [statePickerOpen, setStatePickerOpen] = useState(false);
   const symbol = inputs.country === "TW" ? "NT$" : "$";
+
+  // Keep Current Net Worth & default spending synced whenever live DB changes (e.g. git pull or new tx/snapshot)
+  useEffect(() => {
+    if (inputs.country !== "US") return;
+    const liveNw = liveInfo.netWorth ? Math.round(liveInfo.netWorth.value) : null;
+    const liveSpend = liveInfo.spending ? Math.round(liveInfo.spending.value) : null;
+    setInputs((prev) => {
+      let next = prev;
+      if (liveNw !== null && !userEditedRef.current.nw && prev.currentNetWorth !== liveNw) {
+        next = { ...next, currentNetWorth: liveNw };
+      }
+      if (liveSpend !== null && !userEditedRef.current.spend && prev.retirementSpending !== liveSpend) {
+        next = {
+          ...next,
+          retirementSpending: liveSpend,
+          yearlySpending:
+            next.yearlySpending.length === 1
+              ? [{ ...next.yearlySpending[0], amount: liveSpend }]
+              : next.yearlySpending,
+        };
+      }
+      return next;
+    });
+  }, [liveInfo.netWorth?.value, liveInfo.spending?.value, inputs.country]);
 
   const { projection, error } = useMemo(() => {
     try {
@@ -83,6 +108,8 @@ export function FireScreen({ db }: FireScreenProps) {
   }, [inputs]);
 
   const setNum = (field: keyof FireInputs, raw: string) => {
+    if (field === "currentNetWorth") userEditedRef.current.nw = true;
+    if (field === "retirementSpending") userEditedRef.current.spend = true;
     setInputs((prev) => ({ ...prev, [field]: raw === "" ? NaN : Number(raw) }));
   };
 
@@ -192,13 +219,20 @@ export function FireScreen({ db }: FireScreenProps) {
           <div>
             <h3>FIRE / Net Worth Simulator</h3>
             <p className="muted-sm">
-              Prefilled from live personal Net Worth
-              {liveInfo.netWorth ? ` (${usd(liveInfo.netWorth.value, 0)} as of ${liveInfo.netWorth.asOf})` : ""} & trailing 365d spending
+              Synced to USD Net Worth
+              {liveInfo.netWorth ? ` (${usd(liveInfo.netWorth.value, 0)} as of ${liveInfo.netWorth.asOf})` : ""} &amp; trailing 365d spending
               {liveInfo.spending ? ` (${usd(liveInfo.spending.value, 0)})` : ""}.
             </p>
           </div>
           <div className="row-actions">
-            <button type="button" className="btn btn-sm btn-ghost" onClick={() => setInputs(buildInitial())}>
+            <button
+              type="button"
+              className="btn btn-sm btn-ghost"
+              onClick={() => {
+                userEditedRef.current = { nw: false, spend: false };
+                setInputs(buildInitial());
+              }}
+            >
               <RotateCcw size={14} /> Reset
             </button>
             <button type="button" className="btn btn-sm" onClick={() => void saveAsProfile()}>

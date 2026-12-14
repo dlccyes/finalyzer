@@ -1,9 +1,10 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { RefreshCw, Upload, Download, Trash2, Plus, Github, Layers, Tags, ChevronRight } from "lucide-react";
-import { newId, type CategoryKind, type FinDb, type ThemeMode } from "@finalyzer/core";
+import { RefreshCw, Upload, Download, Github, Layers, Tags, ChevronRight, SlidersHorizontal } from "lucide-react";
+import { type CategoryKind, type FinDb, type ThemeMode } from "@finalyzer/core";
 import { clearAllLocalData, saveSettings } from "../data/db";
 import { AccountGroupManagerSheet } from "../components/AccountGroupManagerSheet";
 import { CategoryManagerPanel } from "../components/CategoryManagerSheet";
+import { SmoothingRulesSheet } from "../components/SmoothingRulesSheet";
 import {
   backupToGitHub,
   connectGitHub,
@@ -56,16 +57,11 @@ export function SettingsScreen({ db, onToast, onOfferUpdate }: SettingsScreenPro
   const [ghToken, setGhToken] = useState("");
   const [manageGroupsOpen, setManageGroupsOpen] = useState(false);
   const [manageCatsKind, setManageCatsKind] = useState<CategoryKind | null>(null);
+  const [manageSmoothingOpen, setManageSmoothingOpen] = useState(false);
 
-  // Group rules & smoothing editor
+  // Group rules & profile
   const [dadTerms, setDadTerms] = useState(db.settings.groupRules.dadTerms.join(", "));
   const [birthday, setBirthday] = useState(db.settings.simulatorProfile.birthday);
-  const [smLabel, setSmLabel] = useState("");
-  const [smSub, setSmSub] = useState("car payment");
-  const [smStart, setSmStart] = useState("2024-01-01");
-  const [smEnd, setSmEnd] = useState("2026-01-31");
-  const [smFrom, setSmFrom] = useState("2024-01");
-  const [smTo, setSmTo] = useState("2025-12");
 
   const run = async (fn: () => Promise<string | void>) => {
     setBusy(true);
@@ -118,6 +114,16 @@ export function SettingsScreen({ db, onToast, onOfferUpdate }: SettingsScreenPro
               <span className="muted-sm">
                 {db.categories.filter((c) => !c.deletedAt && c.type === "income" && !c.parentId).length} categories ·{" "}
                 {db.categories.filter((c) => !c.deletedAt && c.type === "income" && Boolean(c.parentId)).length} subcategories
+              </span>
+            </span>
+            <ChevronRight size={17} className="picker-trigger-chev" />
+          </button>
+          <button type="button" className="settings-nav-row" onClick={() => setManageSmoothingOpen(true)}>
+            <span className="settings-nav-icon"><SlidersHorizontal size={18} /></span>
+            <span className="settings-nav-text">
+              <strong>Expense Smoothing Rules</strong>
+              <span className="muted-sm">
+                {db.settings.smoothingRules.length} rule{db.settings.smoothingRules.length === 1 ? "" : "s"} · spread lumpy expenses across months
               </span>
             </span>
             <ChevronRight size={17} className="picker-trigger-chev" />
@@ -403,9 +409,9 @@ export function SettingsScreen({ db, onToast, onOfferUpdate }: SettingsScreenPro
         </div>
       </section>
 
-      {/* Group Classification & Smoothing Rules */}
+      {/* Group Classification */}
       <section className="card section-card">
-        <h3>Group &amp; Smoothing Rules</h3>
+        <h3>Group Rules</h3>
         <div className="field-row">
           <label>Dad-group keywords (comma-separated, matched in category or account name)</label>
           <div className="inline-form">
@@ -427,70 +433,6 @@ export function SettingsScreen({ db, onToast, onOfferUpdate }: SettingsScreenPro
               Save
             </button>
           </div>
-        </div>
-
-        <div style={{ marginTop: 14 }}>
-          <h4 className="section-mini-title">Expense Smoothing Rules (e.g. Car Payments)</h4>
-          {db.settings.smoothingRules.map((r) => (
-            <div key={r.id} className="acc-row">
-              <div>
-                <strong>{r.label}</strong>
-                <div className="muted-sm">
-                  Subcategory <code>{r.subcategory}</code> ({r.matchStart}..{r.matchEnd}) → spread {r.fromMonth}..{r.toMonth}
-                </div>
-              </div>
-              <button
-                type="button"
-                className="icon-btn danger"
-                onClick={() =>
-                  void saveSettings(
-                    { smoothingRules: db.settings.smoothingRules.filter((x) => x.id !== r.id) },
-                    { markDirty: true, touchSettings: true },
-                  )
-                }
-              >
-                <Trash2 size={15} />
-              </button>
-            </div>
-          ))}
-          <div className="sim-grid" style={{ marginTop: 8 }}>
-            <input type="text" placeholder="Label (e.g. Car payments)" value={smLabel} onChange={(e) => setSmLabel(e.target.value)} />
-            <input type="text" placeholder="Subcategory" value={smSub} onChange={(e) => setSmSub(e.target.value)} />
-            <input type="date" value={smStart} onChange={(e) => setSmStart(e.target.value)} />
-            <input type="date" value={smEnd} onChange={(e) => setSmEnd(e.target.value)} />
-            <input type="month" value={smFrom} onChange={(e) => setSmFrom(e.target.value)} />
-            <input type="month" value={smTo} onChange={(e) => setSmTo(e.target.value)} />
-          </div>
-          <button
-            type="button"
-            className="btn btn-sm"
-            style={{ marginTop: 8 }}
-            onClick={() => {
-              if (!smLabel.trim() || !smSub.trim()) return;
-              void saveSettings(
-                {
-                  smoothingRules: [
-                    ...db.settings.smoothingRules,
-                    {
-                      id: newId("sm"),
-                      label: smLabel.trim(),
-                      subcategory: smSub.trim(),
-                      matchStart: smStart,
-                      matchEnd: smEnd,
-                      fromMonth: smFrom,
-                      toMonth: smTo,
-                      enabled: true,
-                    },
-                  ],
-                },
-                { markDirty: true, touchSettings: true },
-              );
-              setSmLabel("");
-              onToast("Added smoothing rule");
-            }}
-          >
-            <Plus size={14} /> Add Smoothing Rule
-          </button>
         </div>
       </section>
 
@@ -582,6 +524,14 @@ export function SettingsScreen({ db, onToast, onOfferUpdate }: SettingsScreenPro
           initialKind={manageCatsKind}
           asModal
           onClose={() => setManageCatsKind(null)}
+        />
+      )}
+
+      {manageSmoothingOpen && (
+        <SmoothingRulesSheet
+          db={db}
+          onToast={onToast}
+          onClose={() => setManageSmoothingOpen(false)}
         />
       )}
     </div>

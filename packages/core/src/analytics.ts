@@ -595,7 +595,7 @@ export function buildAccountingDataset(
           r.source === "mm" &&
           r.group === "personal" &&
           r.kind === "e" &&
-          r.subcategory.toLowerCase() === subLower &&
+          (r.subcategory.toLowerCase() === subLower || r.category.toLowerCase() === subLower) &&
           r.date >= rule.matchStart &&
           r.date <= rule.matchEnd,
       );

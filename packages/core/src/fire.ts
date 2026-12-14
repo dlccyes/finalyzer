@@ -313,14 +313,22 @@ export interface LiveFirePrefill {
   spending: { value: number; from: string; to: string } | null;
 }
 
-export function currentInfoFromDb(db: FinDb): LiveFirePrefill {
+export function currentInfoFromDb(db: FinDb, currencyIso: string = "USD"): LiveFirePrefill {
   const nw = buildNetWorthSeries(db);
+  const targetCur = currencyIso.toUpperCase();
   const netWorth =
     nw && nw.months.length > 0
       ? {
-          value: nw.accounts
-            .filter((a) => a.portfolio.toLowerCase() === "me")
-            .reduce((s, a) => s + (a.values[a.values.length - 1] || 0), 0),
+          value:
+            Math.round(
+              nw.accounts
+                .filter(
+                  (a) =>
+                    a.portfolio.toLowerCase() === "me" &&
+                    (targetCur === "ALL" || a.currencyIso === targetCur),
+                )
+                .reduce((s, a) => s + (a.values[a.values.length - 1] || 0), 0) * 100,
+            ) / 100,
           asOf: nw.months[nw.months.length - 1].d,
         }
       : null;
