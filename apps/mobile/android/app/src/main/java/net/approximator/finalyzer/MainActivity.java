@@ -1,6 +1,7 @@
 package net.approximator.finalyzer;
 
 import android.app.Activity;
+import android.content.Intent;
 import android.content.SharedPreferences;
 import android.os.Bundle;
 import com.getcapacitor.BridgeActivity;
@@ -12,7 +13,26 @@ public class MainActivity extends BridgeActivity {
     public void onCreate(Bundle savedInstanceState) {
         sanitizeOtaBeforeBridgeInit();
         registerPlugin(AppUpdaterPlugin.class);
+        handleQuickActionIntent(getIntent(), false);
         super.onCreate(savedInstanceState);
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handleQuickActionIntent(intent, true);
+    }
+
+    private void handleQuickActionIntent(Intent intent, boolean isWarmLaunch) {
+        if (intent == null) return;
+        if (AddTransactionActivity.ACTION_ADD_TRANSACTION.equals(intent.getAction())) {
+            if (isWarmLaunch && getBridge() != null) {
+                AppUpdaterPlugin.dispatchQuickAction(getBridge(), "add_transaction");
+            } else {
+                AppUpdaterPlugin.setPendingQuickAction("add_transaction");
+            }
+        }
     }
 
     /**

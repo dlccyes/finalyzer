@@ -8,9 +8,11 @@ import android.net.Uri;
 import android.os.Build;
 import android.provider.Settings;
 import androidx.core.content.FileProvider;
+import com.getcapacitor.Bridge;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
+import com.getcapacitor.PluginHandle;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import com.getcapacitor.plugin.WebView;
@@ -41,7 +43,37 @@ public class AppUpdaterPlugin extends Plugin {
     private static final int READ_TIMEOUT_MS = 60_000;
     private static final int MAX_REDIRECTS = 6;
 
+    private static volatile String pendingQuickAction = null;
+
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
+
+    public static void setPendingQuickAction(String action) {
+        pendingQuickAction = action;
+    }
+
+    public static void dispatchQuickAction(Bridge bridge, String action) {
+        PluginHandle handle = bridge != null ? bridge.getPlugin("AppUpdater") : null;
+        Plugin instance = handle != null ? handle.getInstance() : null;
+        if (instance instanceof AppUpdaterPlugin) {
+            AppUpdaterPlugin updater = (AppUpdaterPlugin) instance;
+            if (updater.hasListeners("quickAction")) {
+                JSObject data = new JSObject();
+                data.put("action", action);
+                updater.notifyListeners("quickAction", data);
+                return;
+            }
+        }
+        pendingQuickAction = action;
+    }
+
+    @PluginMethod
+    public void consumePendingQuickAction(PluginCall call) {
+        String action = pendingQuickAction;
+        pendingQuickAction = null;
+        JSObject ret = new JSObject();
+        ret.put("action", action);
+        call.resolve(ret);
+    }
 
     private int getCurrentEffectiveBuild() {
         SharedPreferences prefs = getContext().getSharedPreferences(PREFS_NAME, Activity.MODE_PRIVATE);

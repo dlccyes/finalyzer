@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
   BookOpen,
   Wallet,
@@ -42,6 +42,7 @@ export function AppRoot() {
   const sync = useSyncExternalStore(subscribeGitHubSync, getGitHubSyncState, getGitHubSyncState);
   const [tab, setTab] = useState<TabId>("ledger");
   const [tabResetSeq, setTabResetSeq] = useState(0);
+  const [openNewTxSeq, setOpenNewTxSeq] = useState(0);
   const [toast, setToast] = useState<string | null>(null);
   const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(null);
   const dismissedBuildRef = useRef<number>(0);
@@ -91,11 +92,29 @@ export function AppRoot() {
     }
   };
 
+  const consumeOpenNewTx = useCallback(() => {
+    setOpenNewTxSeq(0);
+  }, []);
+
   useEffect(() => {
+    let cancelled = false;
     void loadDb();
     const stopGitHub = initGitHubAutoBackup();
-    const updater = getPlatform().updater;
-    void updater?.notifyAppReady?.();
+    const platform = getPlatform();
+    void platform.updater?.notifyAppReady?.();
+
+    const triggerQuickAction = (action: string) => {
+      if (action === "add_transaction") {
+        tabHistoryRef.current = ["ledger"];
+        setTab("ledger");
+        setOpenNewTxSeq((n) => n + 1);
+        scrollRef.current?.scrollTo({ top: 0, behavior: "auto" });
+      }
+    };
+    const unsubscribeQuickActions = platform.quickActions?.subscribe(triggerQuickAction);
+    void platform.quickActions?.consumePending().then((pending) => {
+      if (!cancelled && pending) triggerQuickAction(pending);
+    });
 
     const timer = window.setTimeout(() => {
       void checkForAppUpdate(false);
@@ -106,6 +125,8 @@ export function AppRoot() {
     document.addEventListener("visibilitychange", onVisible);
 
     return () => {
+      cancelled = true;
+      unsubscribeQuickActions?.();
       stopGitHub();
       window.clearTimeout(timer);
       document.removeEventListener("visibilitychange", onVisible);
@@ -220,7 +241,15 @@ export function AppRoot() {
 
       <main className="main-content">
         <PullToRefresh scrollRef={scrollRef} onRefresh={handleGitPull} disabled={isSyncing}>
-          {tab === "ledger" && <LedgerScreen key={`ledger-${tabResetSeq}`} db={db} onToast={showToast} />}
+          {tab === "ledger" && (
+            <LedgerScreen
+              key={`ledger-${tabResetSeq}`}
+              db={db}
+              onToast={showToast}
+              openNewTxSeq={openNewTxSeq}
+              onConsumeOpenNewTx={consumeOpenNewTx}
+            />
+          )}
           {tab === "accounts" && <AccountsScreen key={`accounts-${tabResetSeq}`} db={db} />}
           {tab === "accounting" && <AccountingScreen key={`accounting-${tabResetSeq}`} db={db} />}
           {tab === "networth" && <NetWorthScreen key={`networth-${tabResetSeq}`} db={db} />}

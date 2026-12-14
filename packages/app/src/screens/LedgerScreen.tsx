@@ -35,6 +35,8 @@ import { EChart, cssVar } from "../components/EChart";
 interface LedgerScreenProps {
   db: FinDb;
   onToast?: (msg: string) => void;
+  openNewTxSeq?: number;
+  onConsumeOpenNewTx?: () => void;
 }
 
 type ViewMode = "daily" | "calendar" | "monthly" | "search";
@@ -86,7 +88,12 @@ function sortTxsNewest(a: Transaction, b: Transaction): number {
   return b.id.localeCompare(a.id);
 }
 
-export function LedgerScreen({ db, onToast }: LedgerScreenProps) {
+export function LedgerScreen({
+  db,
+  onToast,
+  openNewTxSeq = 0,
+  onConsumeOpenNewTx,
+}: LedgerScreenProps) {
   const latestDate = useMemo(() => {
     let maxD = "";
     for (const t of db.transactions) {
@@ -101,6 +108,7 @@ export function LedgerScreen({ db, onToast }: LedgerScreenProps) {
   const [showGroupBar, setShowGroupBar] = useState(false);
   const [selectedDay, setSelectedDay] = useState<string | null>(null);
   const [editingTx, setEditingTx] = useState<Transaction | null | "new">(null);
+  const [newTxInstanceKey, setNewTxInstanceKey] = useState(0);
   const [monthPickerOpen, setMonthPickerOpen] = useState(false);
 
   // Multi-select & bulk edit state
@@ -139,6 +147,22 @@ export function LedgerScreen({ db, onToast }: LedgerScreenProps) {
   const [searchShowSummary, setSearchShowSummary] = useState(false);
   const [searchPicker, setSearchPicker] = useState<"catExp" | "catInc" | "account" | null>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (openNewTxSeq <= 0) return;
+    setSelectionMode(false);
+    setSelectedIds(new Set());
+    setBulkMenuOpen(false);
+    setBulkModal(null);
+    setMonthPickerOpen(false);
+    setSearchPicker(null);
+    setSelectedDay(null);
+    setYm(todayIso().slice(0, 7));
+    setView("daily");
+    setNewTxInstanceKey((k) => k + 1);
+    setEditingTx("new");
+    onConsumeOpenNewTx?.();
+  }, [openNewTxSeq, onConsumeOpenNewTx]);
 
   useEffect(() => {
     if (view === "search") {
@@ -1676,6 +1700,7 @@ export function LedgerScreen({ db, onToast }: LedgerScreenProps) {
 
       {editingTx && (
         <TransactionSheet
+          key={editingTx === "new" ? `new-${newTxInstanceKey}` : editingTx.id}
           db={db}
           initial={editingTx === "new" ? null : editingTx}
           defaultDate={selectedDay ?? (ym === todayIso().slice(0, 7) ? todayIso() : `${ym}-01`)}

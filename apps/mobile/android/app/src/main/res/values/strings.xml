@@ -4,4 +4,6 @@
     <string name="title_activity_main">Finalyzer</string>
     <string name="package_name">net.approximator.finalyzer</string>
     <string name="custom_url_scheme">net.approximator.finalyzer</string>
+    <string name="shortcut_add_tx_short">Add tx</string>
+    <string name="shortcut_add_tx_long">Add Transaction</string>
 </resources>

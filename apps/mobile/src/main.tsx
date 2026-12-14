@@ -21,12 +21,17 @@ import {
 interface AppUpdaterNativePlugin {
   getInstalledInfo(): Promise<{ build: number; nativeVersion: number; isOta: boolean }>;
   notifyAppReady(): Promise<void>;
+  consumePendingQuickAction(): Promise<{ action: string | null }>;
   checkUpdate(opts: { manifestUrl: string }): Promise<UpdateCheckResult>;
   applyOtaUpdate(opts: { url: string; build: number }): Promise<void>;
   downloadAndInstallApk(opts: { url: string }): Promise<void>;
   addListener(
     eventName: "updateProgress",
     listenerFunc: (p: UpdateProgress) => void,
+  ): Promise<PluginListenerHandle>;
+  addListener(
+    eventName: "quickAction",
+    listenerFunc: (e: { action: string }) => void,
   ): Promise<PluginListenerHandle>;
 }
 
@@ -175,6 +180,31 @@ initPlatform({
           } finally {
             await handle?.remove();
           }
+        },
+      }
+    : undefined,
+  quickActions: isNative
+    ? {
+        consumePending: async () => {
+          const res = await AppUpdater.consumePendingQuickAction();
+          return res?.action ?? null;
+        },
+        subscribe: (listener) => {
+          let active = true;
+          let handle: PluginListenerHandle | null = null;
+          void AppUpdater.addListener("quickAction", (e) => {
+            if (active && e?.action) listener(e.action);
+          }).then((h) => {
+            if (!active) {
+              void h.remove();
+            } else {
+              handle = h;
+            }
+          });
+          return () => {
+            active = false;
+            void handle?.remove();
+          };
         },
       }
     : undefined,

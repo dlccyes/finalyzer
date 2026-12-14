@@ -27,6 +27,11 @@ export interface UpdaterAdapter {
   notifyAppReady?(): Promise<void>;
 }
 
+export interface QuickActionsAdapter {
+  consumePending(): Promise<string | null>;
+  subscribe(listener: (action: string) => void): () => void;
+}
+
 export interface StorageAdapter {
   readRaw(): Promise<string | null>;
   writeRaw(json: string): Promise<void>;
@@ -56,6 +61,7 @@ export interface PlatformAdapter {
   pickBinaryFile(accept?: string): Promise<PickedBinaryFile | null>;
   openExternal(url: string): Promise<void>;
   updater?: UpdaterAdapter;
+  quickActions?: QuickActionsAdapter;
   apkUrl?: string;
   isNative: boolean;
 }

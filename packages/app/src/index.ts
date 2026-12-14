@@ -9,6 +9,7 @@ export type {
   UpdaterAdapter,
   UpdateCheckResult,
   UpdateProgress,
+  QuickActionsAdapter,
 } from "./platform";
 export * from "./data/db";
 export * from "./data/github";
