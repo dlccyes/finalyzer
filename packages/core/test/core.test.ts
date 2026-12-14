@@ -221,8 +221,10 @@ describe("TrackMyStats gains, deposits, net worth, and smoothing", () => {
     const chkSeries = nw.accounts.find((a) => a.id === "ledger_acc_checking");
     assert.equal(chkSeries?.values[0], 24400);
     assert.equal(chkSeries?.values[1], 22900);
+    assert.equal(chkSeries?.currencyIso, "USD");
     const k401Series = nw.accounts.find((a) => a.id === "tms_401k");
     assert.equal(k401Series?.asof[1], "2026-01-31");
+    assert.equal(k401Series?.currencyIso, "USD");
   });
 });
 

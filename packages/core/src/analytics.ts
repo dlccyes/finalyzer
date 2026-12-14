@@ -120,6 +120,7 @@ export interface NetWorthAccountSeries {
   group: string;
   name: string;
   label: string;
+  currencyIso: string;
   source?: "snapshot" | "ledger";
   first: string;
   last: string;
@@ -754,11 +755,13 @@ export function buildNetWorthSeries(db: FinDb): NetWorthSeries | null {
     group: string;
     name: string;
     label: string;
+    currencyIso: string;
     first: string;
     last: string;
     pts: Array<{ d: string; v: number }>;
   }
 
+  const mainIso = (db.settings.mainCurrencyIso || "USD").toUpperCase();
   const snapAccts: TempAcct[] = [];
   let firstSnap = "9999-99-99";
   let through = "";
@@ -777,12 +780,16 @@ export function buildNetWorthSeries(db: FinDb): NetWorthSeries | null {
     const lastDate = pts[pts.length - 1].d;
     if (lastDate > through) through = lastDate;
 
+    const linkedAcc = asset.mmAccountId ? accById.get(asset.mmAccountId) : undefined;
+    const snapCurIso = (linkedAcc ? curById.get(linkedAcc.currencyId)?.iso : undefined) || mainIso;
+
     snapAccts.push({
       id: asset.id,
       portfolio: pf.name,
       group: netWorthGroup(pf.name, asset),
       name: asset.name,
       label: trackedAssetLabel(pf.name, asset.name),
+      currencyIso: snapCurIso.toUpperCase(),
       first: pts[0].d,
       last: lastDate,
       pts,
@@ -861,6 +868,7 @@ export function buildNetWorthSeries(db: FinDb): NetWorthSeries | null {
       group: a.group,
       name: a.name,
       label: a.label,
+      currencyIso: a.currencyIso,
       source: "snapshot",
       first: a.first,
       last: a.last,
@@ -934,12 +942,14 @@ export function buildNetWorthSeries(db: FinDb): NetWorthSeries | null {
       const dad = isDadLedgerAccount(a, db.settings.groupRules);
       const portfolio = dad ? "dad" : "me";
       const group = dad ? "Dad Cash" : "Cash";
+      const curIso = (curById.get(a.currencyId)?.iso || mainIso).toUpperCase();
       accounts.push({
         id: `ledger_${a.id}`,
         portfolio,
         group,
         name: a.name,
         label: trackedAssetLabel(portfolio, a.name),
+        currencyIso: curIso,
         source: "ledger",
         first: ledgerFirstByAcc.get(a.id) ?? first,
         last: through,

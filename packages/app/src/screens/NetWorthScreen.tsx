@@ -9,12 +9,15 @@ interface NetWorthScreenProps {
 }
 
 const PRESETS: PeriodPreset[] = ["1M", "6M", "YTD", "1Y", "ALL", "CUSTOM"];
+const CURRENCY_FILTERS = ["ALL", "USD", "TWD"] as const;
+type CurrencyFilter = (typeof CURRENCY_FILTERS)[number];
 const PALETTE = ["#5c7cfa", "#20c997", "#fcc419", "#ff6b6b", "#cc5de8", "#22b8cf", "#ff922b"];
 
 export function NetWorthScreen({ db }: NetWorthScreenProps) {
   const nw = useMemo(() => buildNetWorthSeries(db), [db]);
 
   const [pf, setPf] = useState<string>("me");
+  const [curFilter, setCurFilter] = useState<CurrencyFilter>("USD");
   const [range, setRange] = useState<PeriodPreset>("ALL");
   const [cfrom, setCfrom] = useState("");
   const [cto, setCto] = useState("");
@@ -33,8 +36,12 @@ export function NetWorthScreen({ db }: NetWorthScreenProps) {
 
   const filteredAccts = useMemo(() => {
     if (!nw) return [];
-    return nw.accounts.filter((a) => effectivePf === "all" || a.portfolio === effectivePf);
-  }, [nw, effectivePf]);
+    return nw.accounts.filter(
+      (a) =>
+        (effectivePf === "all" || a.portfolio === effectivePf) &&
+        (curFilter === "ALL" || a.currencyIso === curFilter),
+    );
+  }, [nw, effectivePf, curFilter]);
 
   const span = useMemo<[number, number]>(() => {
     if (!nw || filteredAccts.length === 0) return [0, 0];
@@ -85,13 +92,109 @@ export function NetWorthScreen({ db }: NetWorthScreenProps) {
       ? 0
       : Math.round(filteredAccts.filter(pred).reduce((s, a) => s + (a.values[monthIdx] || 0), 0) * 100) / 100;
 
-  if (!nw || filteredAccts.length === 0) {
+  if (!nw) {
     return (
       <div className="page-pad">
         <div className="card empty-card">
           <h3>No Net Worth Snapshots Yet</h3>
           <p className="muted-sm">
             Add brokerage accounts &amp; valuations under <strong>Accounts → Snapshots</strong> or record cash transactions in the Ledger.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  const filterBar = (
+    <div className="card filter-card">
+      <div className="nw-filter-row">
+        <div className="seg-tabs">
+          {portfolios.map((p) => (
+            <button
+              key={p}
+              type="button"
+              className={effectivePf === p ? "active" : ""}
+              onClick={() => {
+                setPf(p);
+                setScopeKey(null);
+                setSelMonthIdx(null);
+              }}
+            >
+              {p.charAt(0).toUpperCase() + p.slice(1)}
+            </button>
+          ))}
+          {portfolios.length > 1 && (
+            <button
+              type="button"
+              className={effectivePf === "all" ? "active" : ""}
+              onClick={() => {
+                setPf("all");
+                setScopeKey(null);
+                setSelMonthIdx(null);
+              }}
+            >
+              All
+            </button>
+          )}
+        </div>
+
+        <div className="seg-tabs">
+          {CURRENCY_FILTERS.map((c) => (
+            <button
+              key={c}
+              type="button"
+              className={curFilter === c ? "active" : ""}
+              onClick={() => {
+                setCurFilter(c);
+                setScopeKey(null);
+                setSelMonthIdx(null);
+              }}
+            >
+              {c === "ALL" ? "All" : c}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className="period-pills" style={{ marginTop: 8 }}>
+        {PRESETS.map((p) => (
+          <button
+            key={p}
+            type="button"
+            className={range === p ? "active" : ""}
+            onClick={() => {
+              const next = range === p && p !== "ALL" ? "ALL" : p;
+              if (next === "CUSTOM" && !cfrom) {
+                setCfrom(nw.months[win[0]].m);
+                setCto(nw.months[win[1]].m);
+              }
+              setRange(next);
+              setSelMonthIdx(null);
+            }}
+          >
+            {p}
+          </button>
+        ))}
+      </div>
+
+      {range === "CUSTOM" && (
+        <div className="inline-form" style={{ marginTop: 8 }}>
+          <input type="month" value={cfrom || nw.months[win[0]].m} onChange={(e) => setCfrom(e.target.value)} />
+          <span>to</span>
+          <input type="month" value={cto || nw.months[win[1]].m} onChange={(e) => setCto(e.target.value)} />
+        </div>
+      )}
+    </div>
+  );
+
+  if (filteredAccts.length === 0) {
+    return (
+      <div className="page-pad">
+        {filterBar}
+        <div className="card empty-card">
+          <h3>No {curFilter === "ALL" ? "" : `${curFilter} `}Accounts</h3>
+          <p className="muted-sm">
+            No {curFilter === "ALL" ? "" : `${curFilter} `}accounts found in this portfolio. Switch currency or portfolio above.
           </p>
         </div>
       </div>
@@ -204,67 +307,8 @@ export function NetWorthScreen({ db }: NetWorthScreenProps) {
 
   return (
     <div className="page-pad">
-      {/* Portfolio + Period controls */}
-      <div className="card filter-card">
-        <div className="seg-tabs" style={{ marginBottom: 10 }}>
-          {portfolios.map((p) => (
-            <button
-              key={p}
-              type="button"
-              className={effectivePf === p ? "active" : ""}
-              onClick={() => {
-                setPf(p);
-                setScopeKey(null);
-                setSelMonthIdx(null);
-              }}
-            >
-              {p.charAt(0).toUpperCase() + p.slice(1)}
-            </button>
-          ))}
-          {portfolios.length > 1 && (
-            <button
-              type="button"
-              className={effectivePf === "all" ? "active" : ""}
-              onClick={() => {
-                setPf("all");
-                setScopeKey(null);
-                setSelMonthIdx(null);
-              }}
-            >
-              All
-            </button>
-          )}
-        </div>
-
-        <div className="period-pills">
-          {PRESETS.map((p) => (
-            <button
-              key={p}
-              type="button"
-              className={range === p ? "active" : ""}
-              onClick={() => {
-                const next = range === p && p !== "ALL" ? "ALL" : p;
-                if (next === "CUSTOM" && !cfrom) {
-                  setCfrom(nw.months[wf].m);
-                  setCto(nw.months[wl].m);
-                }
-                setRange(next);
-                setSelMonthIdx(null);
-              }}
-            >
-              {p}
-            </button>
-          ))}
-        </div>
-
-        {range === "CUSTOM" && (
-          <div className="inline-form" style={{ marginTop: 8 }}>
-            <input type="month" value={cfrom || nw.months[wf].m} onChange={(e) => setCfrom(e.target.value)} />
-            <span>to</span>
-            <input type="month" value={cto || nw.months[wl].m} onChange={(e) => setCto(e.target.value)} />
-          </div>
-        )}
-      </div>
+      {/* Portfolio + Currency + Period controls */}
+      {filterBar}
 
       {/* KPI Tiles */}
       <div className="kpi-grid">

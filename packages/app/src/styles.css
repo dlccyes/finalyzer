@@ -3813,3 +3813,11 @@ textarea {
   font-weight: 600;
   color: var(--ink);
 }
+
+.nw-filter-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
