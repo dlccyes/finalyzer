@@ -129,6 +129,10 @@ export function LedgerScreen({ db, onToast }: LedgerScreenProps) {
   const [searchMaxAmt, setSearchMaxAmt] = useState("");
   const [searchSort, setSearchSort] = useState<SearchSort>("date_desc");
   const [searchChartGranularity, setSearchChartGranularity] = useState<"auto" | "year" | "month">("auto");
+  const [searchDrillYear, setSearchDrillYear] = useState<string | null>(null);
+  const [searchDrillMonth, setSearchDrillMonth] = useState<string | null>(null);
+  const [searchBreakdownLevel, setSearchBreakdownLevel] = useState<"cat" | "sub">("cat");
+  const [expandedSearchCats, setExpandedSearchCats] = useState<Set<string>>(() => new Set());
   const [searchShowFilters, setSearchShowFilters] = useState(true);
   const [searchPicker, setSearchPicker] = useState<"catExp" | "catInc" | "account" | null>(null);
 
@@ -318,80 +322,155 @@ export function LedgerScreen({ db, onToast }: LedgerScreenProps) {
     db.settings.groupRules,
   ]);
 
-  const searchDashboard = useMemo(() => {
-    let inc = 0;
-    let exp = 0;
-    const catTotals = new Map<string, { name: string; total: number; n: number }>();
+  // Full timeline totals for interactive Year / Month bar charts (keeps all bars visible when drilling down)
+  const searchTimeline = useMemo(() => {
     const byMonth = new Map<string, { inc: number; exp: number }>();
     const byYear = new Map<string, { inc: number; exp: number }>();
-
     for (const t of filteredSearchTxs) {
       const m = t.date.slice(0, 7);
       const y = t.date.slice(0, 4);
       const bm = byMonth.get(m) ?? { inc: 0, exp: 0 };
       const by = byYear.get(y) ?? { inc: 0, exp: 0 };
       if (t.type === "income") {
-        inc += t.amountMain;
         bm.inc += t.amountMain;
         by.inc += t.amountMain;
       } else if (t.type === "expense") {
-        exp += t.amountMain;
         bm.exp += t.amountMain;
         by.exp += t.amountMain;
       }
       byMonth.set(m, bm);
       byYear.set(y, by);
-
-      if (t.type === "expense" || t.type === "income") {
-        const cp = catParts(t);
-        const cur = catTotals.get(cp.primary) ?? { name: cp.primary, total: 0, n: 0 };
-        cur.total += t.amountMain;
-        cur.n++;
-        catTotals.set(cp.primary, cur);
-      }
     }
-
-    const topCats = [...catTotals.values()]
-      .filter((c) => c.total > 0)
-      .sort((a, b) => b.total - a.total)
-      .slice(0, 6);
-    const topCatsSum = topCats.reduce((s, c) => s + c.total, 0);
-    const months = [...byMonth.entries()].sort((a, b) => a[0].localeCompare(b[0]));
-    const years = [...byYear.entries()].sort((a, b) => a[0].localeCompare(b[0]));
-
     return {
-      count: filteredSearchTxs.length,
-      inc: Math.round(inc * 100) / 100,
-      exp: Math.round(exp * 100) / 100,
-      net: Math.round((inc - exp) * 100) / 100,
-      avgExp: filteredSearchTxs.filter((t) => t.type === "expense").length
-        ? exp / filteredSearchTxs.filter((t) => t.type === "expense").length
-        : 0,
-      topCats,
-      topCatsSum,
-      months,
-      years,
+      months: [...byMonth.entries()].sort((a, b) => a[0].localeCompare(b[0])),
+      years: [...byYear.entries()].sort((a, b) => a[0].localeCompare(b[0])),
     };
   }, [filteredSearchTxs]);
 
+  // Scoped search results after clicking a Year or Month bar in the chart
+  const activeDrillMonth =
+    searchDrillMonth && searchTimeline.months.some(([k]) => k === searchDrillMonth) ? searchDrillMonth : null;
+  const activeDrillYear =
+    searchDrillYear && searchTimeline.years.some(([k]) => k === searchDrillYear) ? searchDrillYear : null;
+
+  const scopedSearchTxs = useMemo(() => {
+    if (activeDrillMonth) return filteredSearchTxs.filter((t) => t.date.startsWith(activeDrillMonth));
+    if (activeDrillYear) return filteredSearchTxs.filter((t) => t.date.startsWith(activeDrillYear));
+    return filteredSearchTxs;
+  }, [filteredSearchTxs, activeDrillYear, activeDrillMonth]);
+
+  const searchDashboard = useMemo(() => {
+    let inc = 0;
+    let exp = 0;
+    let expCount = 0;
+    const catTotals = new Map<
+      string,
+      {
+        name: string;
+        total: number;
+        n: number;
+        subs: Map<string, { name: string; total: number; n: number }>;
+      }
+    >();
+    const flatSubs = new Map<string, { key: string; primary: string; sub: string; total: number; n: number }>();
+
+    for (const t of scopedSearchTxs) {
+      if (t.type === "income") {
+        inc += t.amountMain;
+      } else if (t.type === "expense") {
+        exp += t.amountMain;
+        expCount++;
+      }
+
+      if (t.type === "expense" || t.type === "income") {
+        const cp = catParts(t);
+        const cur = catTotals.get(cp.primary) ?? { name: cp.primary, total: 0, n: 0, subs: new Map() };
+        cur.total += t.amountMain;
+        cur.n++;
+        const subName = cp.sub || "(no subcategory)";
+        const subEntry = cur.subs.get(subName) ?? { name: subName, total: 0, n: 0 };
+        subEntry.total += t.amountMain;
+        subEntry.n++;
+        cur.subs.set(subName, subEntry);
+        catTotals.set(cp.primary, cur);
+
+        const flatKey = `${cp.primary}›${subName}`;
+        const f = flatSubs.get(flatKey) ?? { key: flatKey, primary: cp.primary, sub: subName, total: 0, n: 0 };
+        f.total += t.amountMain;
+        f.n++;
+        flatSubs.set(flatKey, f);
+      }
+    }
+
+    const cats = [...catTotals.values()]
+      .filter((c) => c.total > 0)
+      .map((c) => ({
+        name: c.name,
+        total: Math.round(c.total * 100) / 100,
+        n: c.n,
+        subs: [...c.subs.values()]
+          .filter((s) => s.total !== 0)
+          .map((s) => ({ ...s, total: Math.round(s.total * 100) / 100 }))
+          .sort((a, b) => b.total - a.total),
+      }))
+      .sort((a, b) => b.total - a.total);
+
+    const subs = [...flatSubs.values()]
+      .filter((s) => s.total > 0)
+      .map((s) => ({ ...s, total: Math.round(s.total * 100) / 100 }))
+      .sort((a, b) => b.total - a.total);
+
+    const catsSum = cats.reduce((s, c) => s + c.total, 0);
+    const subsSum = subs.reduce((s, x) => s + x.total, 0);
+
+    return {
+      count: scopedSearchTxs.length,
+      inc: Math.round(inc * 100) / 100,
+      exp: Math.round(exp * 100) / 100,
+      net: Math.round((inc - exp) * 100) / 100,
+      avgExp: expCount ? exp / expCount : 0,
+      cats,
+      catsSum,
+      subs,
+      subsSum,
+    };
+  }, [scopedSearchTxs]);
+
   const effectiveSearchGranularity: "year" | "month" =
     searchChartGranularity === "auto"
-      ? searchDashboard.years.length > 1 && searchDashboard.months.length > 14
+      ? searchTimeline.years.length > 1 && searchTimeline.months.length > 14
         ? "year"
         : "month"
       : searchChartGranularity;
 
-  const searchBarOption: EChartsCoreOption | null = useMemo(() => {
-    const seriesSource = effectiveSearchGranularity === "year" ? searchDashboard.years : searchDashboard.months;
-    if (seriesSource.length < 2) return null;
+  const primarySearchSeries =
+    effectiveSearchGranularity === "year" ? searchTimeline.years : searchTimeline.months;
+
+  const buildSearchBarOption = (
+    seriesSource: Array<[string, { inc: number; exp: number }]>,
+    mode: "year" | "month",
+    selectedKey: string | null,
+  ): EChartsCoreOption | null => {
+    if (seriesSource.length === 0) return null;
+    if (seriesSource.length < 2 && !selectedKey) return null;
     const muted = cssVar("--muted") || "#8b949e";
     const grid = cssVar("--grid") || "rgba(128,128,128,0.15)";
+    const incColor = cssVar("--income") || "#20c997";
+    const expColor = cssVar("--spend") || "#ff6b6b";
+    const picked = selectedKey != null;
+
     return {
       grid: { left: 6, right: 6, top: 10, bottom: 2, containLabel: true },
       tooltip: { trigger: "axis", confine: true },
       xAxis: {
         type: "category",
-        data: seriesSource.map(([k]) => (effectiveSearchGranularity === "year" ? k : k.slice(2))),
+        data: seriesSource.map(([k]) =>
+          mode === "year"
+            ? k
+            : seriesSource.length <= 12 && seriesSource[0][0].slice(0, 4) === seriesSource[seriesSource.length - 1][0].slice(0, 4)
+              ? new Date(`${k}-15T00:00:00Z`).toLocaleString("en-US", { timeZone: "UTC", month: "short" })
+              : k.slice(2),
+        ),
         axisLabel: { color: muted, fontSize: 10, interval: seriesSource.length > 14 ? "auto" : 0 },
         axisTick: { show: false },
       },
@@ -404,20 +483,53 @@ export function LedgerScreen({ db, onToast }: LedgerScreenProps) {
         {
           name: "Income",
           type: "bar",
-          barMaxWidth: 20,
-          itemStyle: { color: cssVar("--income") || "#20c997", borderRadius: [3, 3, 0, 0] },
-          data: seriesSource.map(([, v]) => Math.round(v.inc * 100) / 100),
+          barMaxWidth: 22,
+          data: seriesSource.map(([k, v]) => ({
+            value: Math.round(v.inc * 100) / 100,
+            itemStyle: {
+              color: incColor,
+              opacity: picked && k !== selectedKey ? 0.28 : 1,
+              borderRadius: [3, 3, 0, 0],
+            },
+          })),
         },
         {
           name: "Expense",
           type: "bar",
-          barMaxWidth: 20,
-          itemStyle: { color: cssVar("--spend") || "#ff6b6b", borderRadius: [3, 3, 0, 0] },
-          data: seriesSource.map(([, v]) => Math.round(v.exp * 100) / 100),
+          barMaxWidth: 22,
+          data: seriesSource.map(([k, v]) => ({
+            value: Math.round(v.exp * 100) / 100,
+            itemStyle: {
+              color: expColor,
+              opacity: picked && k !== selectedKey ? 0.28 : 1,
+              borderRadius: [3, 3, 0, 0],
+            },
+          })),
         },
       ],
     };
-  }, [searchDashboard.years, searchDashboard.months, effectiveSearchGranularity]);
+  };
+
+  const searchBarOption = useMemo(
+    () =>
+      buildSearchBarOption(
+        primarySearchSeries,
+        effectiveSearchGranularity,
+        effectiveSearchGranularity === "year" ? activeDrillYear : activeDrillMonth,
+      ),
+    [primarySearchSeries, effectiveSearchGranularity, activeDrillYear, activeDrillMonth],
+  );
+
+  // Months inside the clicked Year (shown when drilling into a year, just like Stats!)
+  const drillYearMonths = useMemo(() => {
+    if (effectiveSearchGranularity !== "year" || !activeDrillYear) return [];
+    return searchTimeline.months.filter(([m]) => m.startsWith(activeDrillYear));
+  }, [effectiveSearchGranularity, activeDrillYear, searchTimeline.months]);
+
+  const drillMonthBarOption = useMemo(
+    () => buildSearchBarOption(drillYearMonths, "month", activeDrillMonth),
+    [drillYearMonths, activeDrillMonth],
+  );
 
   const activeSearchFilterCount = [
     searchQuery.trim(),
@@ -428,6 +540,7 @@ export function LedgerScreen({ db, onToast }: LedgerScreenProps) {
     searchAccountId,
     searchMinAmt.trim(),
     searchMaxAmt.trim(),
+    activeDrillYear || activeDrillMonth ? "1" : "",
   ].filter(Boolean).length;
 
   const clearSearchFilters = () => {
@@ -442,14 +555,16 @@ export function LedgerScreen({ db, onToast }: LedgerScreenProps) {
     setSearchMinAmt("");
     setSearchMaxAmt("");
     setSearchSort("date_desc");
+    setSearchDrillYear(null);
+    setSearchDrillMonth(null);
   };
 
   // Multi-select helpers
   const visibleSelectableIds = useMemo(() => {
-    if (view === "search") return filteredSearchTxs.slice(0, 250).map((t) => t.id);
+    if (view === "search") return scopedSearchTxs.slice(0, 250).map((t) => t.id);
     if (view === "daily" || view === "calendar") return groupedByDay.flatMap((g) => g.items.map((t) => t.id));
     return [];
-  }, [view, filteredSearchTxs, groupedByDay]);
+  }, [view, scopedSearchTxs, groupedByDay]);
 
   const selectedList = useMemo(() => {
     const out: Transaction[] = [];
@@ -1095,12 +1210,31 @@ export function LedgerScreen({ db, onToast }: LedgerScreenProps) {
           <div className="card section-card">
             <div className="section-head">
               <div>
-                <h3>Filtered Summary</h3>
+                <h3>
+                  Filtered Summary
+                  {activeDrillMonth
+                    ? ` · ${fmtMonth(activeDrillMonth)}`
+                    : activeDrillYear
+                      ? ` · ${activeDrillYear}`
+                      : ""}
+                </h3>
                 <p className="muted-sm">
                   {searchDashboard.count} matching transaction{searchDashboard.count === 1 ? "" : "s"}
                   {searchDashboard.avgExp > 0 ? ` · avg expense ${usd(searchDashboard.avgExp)}` : ""}
                 </p>
               </div>
+              {(activeDrillYear || activeDrillMonth) && (
+                <button
+                  type="button"
+                  className="btn-link"
+                  onClick={() => {
+                    setSearchDrillYear(null);
+                    setSearchDrillMonth(null);
+                  }}
+                >
+                  Clear period ×
+                </button>
+              )}
             </div>
             <div className="summary-strip mm-boxed-strip">
               <div className="strip-cell">
@@ -1119,53 +1253,197 @@ export function LedgerScreen({ db, onToast }: LedgerScreenProps) {
 
             {searchBarOption && (
               <div style={{ marginTop: 8 }}>
-                {searchDashboard.years.length > 1 && (
-                  <div className="section-head" style={{ marginBottom: 4 }}>
-                    <span className="muted-sm">
-                      {effectiveSearchGranularity === "year"
-                        ? `${searchDashboard.years[0][0]}–${searchDashboard.years[searchDashboard.years.length - 1][0]} by year`
-                        : `${searchDashboard.months[0][0]}–${searchDashboard.months[searchDashboard.months.length - 1][0]} by month`}
-                    </span>
+                <div className="section-head" style={{ marginBottom: 4 }}>
+                  <span className="muted-sm">
+                    {effectiveSearchGranularity === "year"
+                      ? `${searchTimeline.years[0][0]}–${searchTimeline.years[searchTimeline.years.length - 1][0]} by year (tap a bar to filter)`
+                      : `${searchTimeline.months[0][0]}–${searchTimeline.months[searchTimeline.months.length - 1][0]} by month (tap a bar to filter)`}
+                  </span>
+                  {searchTimeline.years.length > 1 && (
                     <div className="seg-tabs compact">
                       <button
                         type="button"
                         className={effectiveSearchGranularity === "year" ? "active" : ""}
-                        onClick={() => setSearchChartGranularity("year")}
+                        onClick={() => {
+                          setSearchChartGranularity("year");
+                          setSearchDrillMonth(null);
+                        }}
                       >
                         Year
                       </button>
                       <button
                         type="button"
                         className={effectiveSearchGranularity === "month" ? "active" : ""}
-                        onClick={() => setSearchChartGranularity("month")}
+                        onClick={() => {
+                          setSearchChartGranularity("month");
+                          setSearchDrillYear(null);
+                        }}
                       >
                         Month
                       </button>
                     </div>
-                  </div>
-                )}
-                <EChart option={searchBarOption} height={150} />
+                  )}
+                </div>
+                <EChart
+                  option={searchBarOption}
+                  height={150}
+                  columnCount={primarySearchSeries.length}
+                  onColumnClick={(idx) => {
+                    const entry = primarySearchSeries[idx];
+                    if (!entry) return;
+                    const key = entry[0];
+                    if (effectiveSearchGranularity === "year") {
+                      if (activeDrillYear === key) {
+                        setSearchDrillYear(null);
+                        setSearchDrillMonth(null);
+                      } else {
+                        setSearchDrillYear(key);
+                        setSearchDrillMonth(null);
+                      }
+                    } else {
+                      if (activeDrillMonth === key) {
+                        setSearchDrillMonth(null);
+                        setSearchDrillYear(null);
+                      } else {
+                        setSearchDrillMonth(key);
+                        setSearchDrillYear(key.slice(0, 4));
+                      }
+                    }
+                  }}
+                />
               </div>
             )}
 
-            {searchDashboard.topCats.length > 0 && (
-              <div className="mm-pct-list" style={{ marginTop: 8 }}>
-                {searchDashboard.topCats.map((c, idx) => {
-                  const p = Math.round(pct(c.total, searchDashboard.topCatsSum));
-                  return (
-                    <div key={c.name} className="mm-pct-row">
-                      <span
-                        className="mm-pct-badge"
-                        style={{ background: BADGE_COLORS[idx % BADGE_COLORS.length] }}
-                      >
-                        {p}%
-                      </span>
-                      <span className="mm-pct-name">{c.name}</span>
-                      <span className="muted-sm">{c.n}</span>
-                      <span className="mm-pct-amt tabular">{usd(c.total)}</span>
-                    </div>
-                  );
-                })}
+            {/* Drill-down Months Chart when a Year bar is selected (matching Stats) */}
+            {drillMonthBarOption && activeDrillYear && (
+              <div style={{ marginTop: 8, paddingTop: 6, borderTop: "1px solid var(--rule)" }}>
+                <div className="section-head" style={{ marginBottom: 4 }}>
+                  <span className="muted-sm">
+                    Months in <strong>{activeDrillYear}</strong> (tap a month to filter)
+                  </span>
+                  {activeDrillMonth && (
+                    <button type="button" className="btn-link" onClick={() => setSearchDrillMonth(null)}>
+                      All {activeDrillYear}
+                    </button>
+                  )}
+                </div>
+                <EChart
+                  option={drillMonthBarOption}
+                  height={135}
+                  columnCount={drillYearMonths.length}
+                  onColumnClick={(idx) => {
+                    const entry = drillYearMonths[idx];
+                    if (!entry) return;
+                    const mKey = entry[0];
+                    setSearchDrillMonth((cur) => (cur === mKey ? null : mKey));
+                  }}
+                />
+              </div>
+            )}
+
+            {/* Category & Subcategory Breakdown */}
+            {searchDashboard.cats.length > 0 && (
+              <div style={{ marginTop: 10 }}>
+                <div className="section-head" style={{ marginBottom: 4 }}>
+                  <span className="eyebrow">Breakdown</span>
+                  <div className="seg-tabs compact">
+                    <button
+                      type="button"
+                      className={searchBreakdownLevel === "cat" ? "active" : ""}
+                      onClick={() => setSearchBreakdownLevel("cat")}
+                    >
+                      Cat
+                    </button>
+                    <button
+                      type="button"
+                      className={searchBreakdownLevel === "sub" ? "active" : ""}
+                      onClick={() => setSearchBreakdownLevel("sub")}
+                    >
+                      Sub
+                    </button>
+                  </div>
+                </div>
+
+                {searchBreakdownLevel === "cat" ? (
+                  <div className="mm-pct-list">
+                    {searchDashboard.cats.map((c, idx) => {
+                      const p = Math.round(pct(c.total, searchDashboard.catsSum));
+                      const hasSubs = c.subs.length > 0 && !(c.subs.length === 1 && c.subs[0].name === "(no subcategory)");
+                      const autoExpand = searchDashboard.cats.length === 1 && hasSubs;
+                      const isExpanded = autoExpand || expandedSearchCats.has(c.name);
+                      return (
+                        <div key={c.name} className="mm-pct-group">
+                          <button
+                            type="button"
+                            className={`mm-pct-row mm-pct-btn ${hasSubs ? "clickable" : ""}`}
+                            onClick={() => {
+                              if (!hasSubs || autoExpand) return;
+                              setExpandedSearchCats((prev) => {
+                                const next = new Set(prev);
+                                if (next.has(c.name)) next.delete(c.name);
+                                else next.add(c.name);
+                                return next;
+                              });
+                            }}
+                          >
+                            <span
+                              className="mm-pct-badge"
+                              style={{ background: BADGE_COLORS[idx % BADGE_COLORS.length] }}
+                            >
+                              {p}%
+                            </span>
+                            <span className="mm-pct-name">
+                              {hasSubs && !autoExpand && (
+                                <span className={`chev ${isExpanded ? "open" : ""}`} style={{ marginRight: 4 }}>
+                                  ▶
+                                </span>
+                              )}
+                              {c.name}
+                            </span>
+                            <span className="muted-sm">{c.n}</span>
+                            <span className="mm-pct-amt tabular">{usd(c.total)}</span>
+                          </button>
+                          {isExpanded && hasSubs && (
+                            <div className="mm-sub-breakdown">
+                              {c.subs.map((s) => {
+                                const sp = Math.round(pct(s.total, c.total));
+                                return (
+                                  <div key={s.name} className="mm-sub-row">
+                                    <span className="mm-sub-pct muted-sm tabular">{sp}%</span>
+                                    <span className="mm-sub-name">{s.name}</span>
+                                    <span className="muted-sm">{s.n}</span>
+                                    <span className="mm-sub-amt tabular">{usd(s.total)}</span>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <div className="mm-pct-list">
+                    {searchDashboard.subs.map((s, idx) => {
+                      const p = Math.round(pct(s.total, searchDashboard.subsSum));
+                      return (
+                        <div key={s.key} className="mm-pct-row">
+                          <span
+                            className="mm-pct-badge"
+                            style={{ background: BADGE_COLORS[idx % BADGE_COLORS.length] }}
+                          >
+                            {p}%
+                          </span>
+                          <span className="mm-pct-name">
+                            {s.sub === "(no subcategory)" ? s.primary : `${s.primary} › ${s.sub}`}
+                          </span>
+                          <span className="muted-sm">{s.n}</span>
+                          <span className="mm-pct-amt tabular">{usd(s.total)}</span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -1173,20 +1451,20 @@ export function LedgerScreen({ db, onToast }: LedgerScreenProps) {
           {/* Matching Transactions List */}
           <div className="card day-card">
             <div className="day-head">
-              <span>Results ({filteredSearchTxs.length}{filteredSearchTxs.length > 250 ? ", top 250" : ""})</span>
-              {!selectionMode && filteredSearchTxs.length > 0 && (
+              <span>Results ({scopedSearchTxs.length}{scopedSearchTxs.length > 250 ? ", top 250" : ""})</span>
+              {!selectionMode && scopedSearchTxs.length > 0 && (
                 <button type="button" className="btn-link" onClick={() => setSelectionMode(true)}>
                   <CheckSquare size={13} /> Select
                 </button>
               )}
             </div>
             <div className="tx-list">
-              {filteredSearchTxs.length === 0 ? (
+              {scopedSearchTxs.length === 0 ? (
                 <p className="muted-sm" style={{ padding: 16, textAlign: "center" }}>
                   No transactions match the current filters.
                 </p>
               ) : (
-                filteredSearchTxs.slice(0, 250).map((tx) => renderMoneyManagerRow(tx, true))
+                scopedSearchTxs.slice(0, 250).map((tx) => renderMoneyManagerRow(tx, true))
               )}
             </div>
           </div>

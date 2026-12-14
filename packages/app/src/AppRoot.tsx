@@ -41,6 +41,7 @@ export function AppRoot() {
   const db = useDb();
   const sync = useSyncExternalStore(subscribeGitHubSync, getGitHubSyncState, getGitHubSyncState);
   const [tab, setTab] = useState<TabId>("ledger");
+  const [tabResetSeq, setTabResetSeq] = useState(0);
   const [toast, setToast] = useState<string | null>(null);
   const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(null);
   const dismissedBuildRef = useRef<number>(0);
@@ -59,7 +60,8 @@ export function AppRoot() {
 
   const navigateTab = (next: TabId) => {
     if (next === tab) {
-      // #10 & #2: tapping the active tab jumps instantly to the top (no animation)
+      // Pressing the active tab resets it to its initial default view and jumps to top
+      setTabResetSeq((n) => n + 1);
       scrollRef.current?.scrollTo({ top: 0, behavior: "auto" });
       return;
     }
@@ -213,13 +215,14 @@ export function AppRoot() {
 
       <main className="main-content">
         <PullToRefresh scrollRef={scrollRef} onRefresh={handleGitPull} disabled={isSyncing}>
-          {tab === "ledger" && <LedgerScreen db={db} onToast={showToast} />}
-          {tab === "accounts" && <AccountsScreen db={db} />}
-          {tab === "accounting" && <AccountingScreen db={db} />}
-          {tab === "networth" && <NetWorthScreen db={db} />}
-          {tab === "fire" && <FireScreen db={db} />}
+          {tab === "ledger" && <LedgerScreen key={`ledger-${tabResetSeq}`} db={db} onToast={showToast} />}
+          {tab === "accounts" && <AccountsScreen key={`accounts-${tabResetSeq}`} db={db} />}
+          {tab === "accounting" && <AccountingScreen key={`accounting-${tabResetSeq}`} db={db} />}
+          {tab === "networth" && <NetWorthScreen key={`networth-${tabResetSeq}`} db={db} />}
+          {tab === "fire" && <FireScreen key={`fire-${tabResetSeq}`} db={db} />}
           {tab === "settings" && (
             <SettingsScreen
+              key={`settings-${tabResetSeq}`}
               db={db}
               onToast={showToast}
               onOfferUpdate={(info) => setUpdateInfo(info)}

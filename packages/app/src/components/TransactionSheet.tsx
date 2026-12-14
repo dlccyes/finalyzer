@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { ArrowLeft, Trash2, Calculator, Copy, ArrowRightLeft, Delete, X } from "lucide-react";
+import { ArrowLeft, Trash2, Calculator, ArrowRightLeft, Delete, X } from "lucide-react";
 import {
   evaluateAmountExpression,
   todayIso,
@@ -83,8 +83,7 @@ export function TransactionSheet({
         ? "transfer"
         : "expense";
 
-  const [editingId, setEditingId] = useState<string | undefined>(initial?.id);
-  const [isDuplicate, setIsDuplicate] = useState(false);
+  const editingId = initial?.id;
   const [type, setType] = useState<EntryType>(initialEntryType);
   const [date, setDate] = useState(initial?.date ?? defaultDate ?? todayIso());
   const [timeStr, setTimeStr] = useState(() => localTimeHHMM(initial?.timestamp));
@@ -248,35 +247,18 @@ export function TransactionSheet({
             <h3>
               {editingId
                 ? "Edit"
-                : isDuplicate
-                  ? "Duplicate"
-                  : type === "income"
-                    ? "Income"
-                    : type === "transfer"
-                      ? "Transfer"
-                      : "Expense"}
+                : type === "income"
+                  ? "Income"
+                  : type === "transfer"
+                    ? "Transfer"
+                    : "Expense"}
             </h3>
           </div>
           <div className="modal-header-actions">
             {editingId && (
-              <>
-                <button
-                  type="button"
-                  className="btn btn-sm btn-ghost"
-                  title="Duplicate as new transaction"
-                  onClick={() => {
-                    setEditingId(undefined);
-                    setIsDuplicate(true);
-                    setDate(todayIso());
-                    setTimeStr(localTimeHHMM());
-                  }}
-                >
-                  <Copy size={14} /> Copy
-                </button>
-                <button type="button" className="icon-btn danger" onClick={handleDelete} aria-label="Delete">
-                  <Trash2 size={18} />
-                </button>
-              </>
+              <button type="button" className="icon-btn danger" onClick={handleDelete} aria-label="Delete">
+                <Trash2 size={18} />
+              </button>
             )}
           </div>
         </div>

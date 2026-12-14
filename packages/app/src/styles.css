@@ -3755,3 +3755,61 @@ textarea {
   width: 28px;
   height: 28px;
 }
+
+/* Search Subcategory Breakdown */
+.mm-pct-group {
+  border-bottom: 1px solid var(--rule);
+}
+
+.mm-pct-group:last-child {
+  border-bottom: none;
+}
+
+.mm-pct-btn {
+  width: 100%;
+  border: none;
+  border-bottom: none !important;
+  background: transparent;
+  color: var(--ink);
+  text-align: left;
+}
+
+.mm-pct-btn.clickable {
+  cursor: pointer;
+}
+
+.mm-sub-breakdown {
+  padding: 2px 4px 6px 46px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.mm-sub-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  min-width: 0;
+}
+
+.mm-sub-pct {
+  width: 30px;
+  text-align: right;
+  flex-shrink: 0;
+}
+
+.mm-sub-name {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--ink);
+}
+
+.mm-sub-amt {
+  flex-shrink: 0;
+  font-weight: 600;
+  color: var(--ink);
+}
