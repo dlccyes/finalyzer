@@ -1435,6 +1435,10 @@ textarea {
   flex-wrap: wrap;
 }
 
+.acc-detail-sheet {
+  position: relative;
+}
+
 .acc-detail-actions {
   display: flex;
   align-items: center;
@@ -1444,8 +1448,15 @@ textarea {
   flex-wrap: wrap;
 }
 
-.acc-detail-add-btn {
-  margin-left: auto;
+.acc-detail-sheet .modal-body {
+  padding-bottom: calc(76px + env(safe-area-inset-bottom, 0px));
+}
+
+.fab.acc-detail-fab {
+  position: absolute;
+  right: 16px;
+  bottom: calc(18px + env(safe-area-inset-bottom, 0px));
+  z-index: 10;
 }
 
 .alert-error {

@@ -801,7 +801,7 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
             if (e.target === e.currentTarget) setInspectAccountId(null);
           }}
         >
-          <div className="modal-sheet tall wide">
+          <div className="modal-sheet tall wide acc-detail-sheet">
             <div className="sheet-handle-wrap"><span className="sheet-handle" /></div>
             <div className="modal-header">
               <div>
@@ -834,13 +834,6 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
                 onClick={() => openAccountEditor(inspectedItem.account)}
               >
                 <Edit2 size={14} /> Edit
-              </button>
-              <button
-                type="button"
-                className="btn btn-sm btn-primary acc-detail-add-btn"
-                onClick={() => setEditingTx("new")}
-              >
-                <Plus size={14} /> Add Tx
               </button>
             </div>
             <div className="modal-body">
@@ -888,6 +881,14 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
                 </div>
               )}
             </div>
+            <button
+              type="button"
+              className="fab acc-detail-fab"
+              onClick={() => setEditingTx("new")}
+              aria-label="Add transaction"
+            >
+              <Plus size={22} />
+            </button>
           </div>
         </div>
       )}
