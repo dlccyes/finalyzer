@@ -4079,3 +4079,75 @@ input.no-native-clear::-webkit-search-decoration {
   appearance: none;
   display: none;
 }
+
+/* Compact Accounts tab & collapsible group cards */
+.page-pad.accounts-pad {
+  gap: 6px;
+}
+
+.group-card {
+  padding: 6px 10px;
+}
+
+.group-card .group-head {
+  margin-bottom: 3px;
+  min-height: 26px;
+  font-size: 13px;
+}
+
+.group-card .group-head.clickable {
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.group-card .group-head.collapsed {
+  margin-bottom: 0;
+}
+
+.group-card .group-head-left {
+  gap: 6px;
+  min-width: 0;
+}
+
+.group-card .group-chevron {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted);
+  flex: 0 0 auto;
+}
+
+.group-card .group-head .row-actions {
+  gap: 4px;
+}
+
+.group-card .group-head .icon-btn {
+  width: 24px;
+  height: 24px;
+}
+
+.group-card .acc-row,
+.group-card .acc-row.clickable {
+  padding: 5px 4px;
+  gap: 8px;
+  min-height: 30px;
+  border-radius: 6px;
+}
+
+.group-card .acc-name {
+  font-size: 13.5px;
+  line-height: 1.25;
+  gap: 4px;
+}
+
+.group-card .acc-bal {
+  font-size: 13.5px;
+  line-height: 1.25;
+}
+
+.group-card .acc-info .muted-sm,
+.group-card .acc-right .muted-sm {
+  font-size: 11px;
+  line-height: 1.15;
+}

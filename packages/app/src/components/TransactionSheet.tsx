@@ -101,7 +101,7 @@ export function TransactionSheet({
   const [note, setNote] = useState(initial?.note ?? "");
   const [noteSuggestOpen, setNoteSuggestOpen] = useState(false);
   const [memo, setMemo] = useState(initial?.memo ?? "");
-  const noteInputRef = useRef<HTMLInputElement>(null);
+  const noteInputRef = useRef<HTMLTextAreaElement>(null);
   const noteRowRef = useRef<HTMLDivElement>(null);
   const noteBlurTimerRef = useRef<number | null>(null);
   const memoRef = useRef<HTMLTextAreaElement>(null);
@@ -165,13 +165,19 @@ export function TransactionSheet({
     return sameType.concat(otherType.slice(0, LIMIT - sameType.length));
   }, [noteSuggestOpen, note, type, noteHistory]);
 
+  const [activeField, setActiveField] = useState<"amount" | "note" | "memo" | null>(initial ? null : "amount");
+  useEffect(() => {
+    const el = noteInputRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.max(el.scrollHeight, 24)}px`;
+  }, [note, activeField]);
   useEffect(() => {
     const el = memoRef.current;
     if (!el) return;
     el.style.height = "auto";
     el.style.height = `${Math.max(el.scrollHeight, 24)}px`;
   }, [memo]);
-  const [activeField, setActiveField] = useState<"amount" | "note" | "memo" | null>(initial ? null : "amount");
   const [calcOps, setCalcOps] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -503,14 +509,14 @@ export function TransactionSheet({
           {/* Note with fast history substring autocomplete */}
           <div
             ref={noteRowRef}
-            className={`mm-form-row mm-note-row ${activeField === "note" ? "focused" : ""}`}
+            className={`mm-form-row multiline mm-note-row ${activeField === "note" ? "focused" : ""}`}
           >
             <span className="mm-form-label">Note</span>
             <div className="mm-form-field mm-note-field">
-              <input
+              <textarea
                 ref={noteInputRef}
-                type="text"
-                className="mm-plain-input"
+                rows={Math.max(1, note.split("\n").length)}
+                className="mm-plain-input mm-plain-textarea"
                 autoComplete="off"
                 placeholder=""
                 value={note}
