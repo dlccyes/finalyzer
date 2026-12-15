@@ -1435,6 +1435,19 @@ textarea {
   flex-wrap: wrap;
 }
 
+.acc-detail-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--rule);
+  flex-wrap: wrap;
+}
+
+.acc-detail-add-btn {
+  margin-left: auto;
+}
+
 .alert-error {
   background: rgba(224, 49, 49, 0.14);
   border: 1px solid rgba(224, 49, 49, 0.4);

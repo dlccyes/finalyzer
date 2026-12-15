@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { Plus, Trash2, Edit2, CalendarCheck, X, Layers, Briefcase, ChevronRight, GripVertical, ArrowUpDown, Check } from "lucide-react";
+import { Plus, Trash2, Edit2, CalendarCheck, X, Layers, Briefcase, ChevronRight, GripVertical, ArrowUpDown, Check, SlidersHorizontal } from "lucide-react";
 import {
   computeBalances,
   todayIso,
@@ -199,6 +199,14 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
       memo: accMemo.trim(),
       order: editingAccount === "new" ? db.accounts.length : (editingAccount?.order ?? 0),
     });
+    if (
+      editingAccount &&
+      editingAccount !== "new" &&
+      inspectAccountId === editingAccount.id &&
+      (accStatus === "deleted" || (accStatus === "hidden" && !showHidden))
+    ) {
+      setInspectAccountId(null);
+    }
     setEditingAccount(null);
   };
 
@@ -534,27 +542,6 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
                               {item.balance.toLocaleString("en-US")} {item.currency.iso}
                             </div>
                           )}
-                          {!reorderAccountsMode && (
-                            <div className="row-actions" onClick={(e) => e.stopPropagation()}>
-                              <button
-                                type="button"
-                                className="btn-link"
-                                onClick={() => {
-                                  setAdjustTarget({ account: item.account, currentBal: item.balance });
-                                  setTargetBalStr(String(item.balance));
-                                }}
-                              >
-                                Adjust
-                              </button>
-                              <button
-                                type="button"
-                                className="btn-link"
-                                onClick={() => openAccountEditor(item.account)}
-                              >
-                                Edit
-                              </button>
-                            </div>
-                          )}
                         </div>
                       </div>
                     ))}
@@ -821,20 +808,40 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
                 <h3>{inspectedItem.account.name}</h3>
                 <p className="muted-sm">
                   {inspectedItem.group?.name} · Balance: <strong>{usd(inspectedItem.balanceMain)}</strong>
+                  {inspectedItem.currency && inspectedItem.currency.iso !== db.settings.mainCurrencyIso && (
+                    <> ({inspectedItem.balance.toLocaleString("en-US")} {inspectedItem.currency.iso})</>
+                  )}
                 </p>
               </div>
-              <div className="modal-header-actions">
-                <button
-                  type="button"
-                  className="btn btn-sm btn-primary"
-                  onClick={() => setEditingTx("new")}
-                >
-                  <Plus size={14} /> Add Tx
-                </button>
-                <button type="button" className="icon-btn" onClick={() => setInspectAccountId(null)}>
-                  <X size={20} />
-                </button>
-              </div>
+              <button type="button" className="icon-btn" onClick={() => setInspectAccountId(null)} aria-label="Close">
+                <X size={20} />
+              </button>
+            </div>
+            <div className="acc-detail-actions">
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => {
+                  setAdjustTarget({ account: inspectedItem.account, currentBal: inspectedItem.balance });
+                  setTargetBalStr(String(inspectedItem.balance));
+                }}
+              >
+                <SlidersHorizontal size={14} /> Adjust
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => openAccountEditor(inspectedItem.account)}
+              >
+                <Edit2 size={14} /> Edit
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm btn-primary acc-detail-add-btn"
+                onClick={() => setEditingTx("new")}
+              >
+                <Plus size={14} /> Add Tx
+              </button>
             </div>
             <div className="modal-body">
               {inspectedTxs.length === 0 ? (
@@ -914,6 +921,7 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
                     onClick={async () => {
                       if (!confirm(`Delete account "${editingAccount.name}"?`)) return;
                       await deleteAccount(editingAccount.id);
+                      if (inspectAccountId === editingAccount.id) setInspectAccountId(null);
                       setEditingAccount(null);
                     }}
                   >
