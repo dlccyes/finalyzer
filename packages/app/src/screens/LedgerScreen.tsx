@@ -661,7 +661,10 @@ export function LedgerScreen({
   ): EChartsCoreOption | null => {
     if (seriesSource.length === 0) return null;
     if (seriesSource.length < 2 && !selectedKey) return null;
+    const ink = cssVar("--ink") || "#eef2f6";
     const muted = cssVar("--muted") || "#8b949e";
+    const surface = cssVar("--surface") || "#181c22";
+    const rule = cssVar("--rule") || "#2d333d";
     const grid = cssVar("--grid") || "rgba(128,128,128,0.15)";
     const incColor = cssVar("--income") || "#20c997";
     const expColor = cssVar("--spend") || "#ff6b6b";
@@ -669,7 +672,25 @@ export function LedgerScreen({
 
     return {
       grid: { left: 6, right: 6, top: 10, bottom: 2, containLabel: true },
-      tooltip: { trigger: "axis", confine: true },
+      tooltip: {
+        trigger: "axis",
+        triggerOn: "mousemove",
+        confine: true,
+        hideDelay: 0,
+        axisPointer: { type: "shadow" },
+        backgroundColor: surface,
+        borderColor: rule,
+        textStyle: { color: ink, fontSize: 12 },
+        extraCssText:
+          "max-width: min(260px, 82vw); white-space: normal; word-break: break-word; pointer-events: none;",
+        formatter: (ps: Array<{ dataIndex: number }>) => {
+          const entry = seriesSource[ps[0]?.dataIndex ?? 0];
+          if (!entry) return "";
+          const [key, val] = entry;
+          const title = mode === "year" ? key : fmtMonth(key);
+          return `<b>${escapeHtml(title)}</b><br/>Income: ${usd(val.inc)}<br/>Spending: ${usd(val.exp)}<br/>Net: ${usd(val.inc - val.exp)}`;
+        },
+      },
       xAxis: {
         type: "category",
         data: seriesSource.map(([k]) =>
@@ -743,7 +764,9 @@ export function LedgerScreen({
     if (scopedSearchTxs.length === 0) return null;
 
     const muted = cssVar("--muted") || "#8b949e";
-    const ink = cssVar("--ink") || "#e6edf3";
+    const ink = cssVar("--ink") || "#eef2f6";
+    const surface = cssVar("--surface") || "#181c22";
+    const rule = cssVar("--rule") || "#2d333d";
     const grid = cssVar("--grid") || "rgba(128,128,128,0.15)";
     const incColor = cssVar("--income") || "#20c997";
     const expColor = cssVar("--spend") || "#ff6b6b";
@@ -816,7 +839,15 @@ export function LedgerScreen({
       grid: { left: 6, right: 12, top: 8, bottom: 2, containLabel: true },
       tooltip: {
         trigger: "item",
+        triggerOn: "mousemove",
         confine: true,
+        hideDelay: 0,
+        backgroundColor: surface,
+        borderColor: rule,
+        padding: [6, 9],
+        textStyle: { color: ink, fontSize: 11.5 },
+        extraCssText:
+          "max-width: min(260px, 82vw); white-space: normal; word-break: break-word; line-height: 1.35; pointer-events: none;",
         formatter: (raw: unknown) => {
           const p = raw as {
             seriesType?: string;
@@ -952,7 +983,7 @@ export function LedgerScreen({
       ],
     };
 
-    const height = groups.length === 1 ? 94 : groups.length === 2 ? 138 : 180;
+    const height = groups.length === 1 ? 114 : groups.length === 2 ? 154 : 194;
     const summaryText =
       groups.length === 1
         ? `med ${usd(groups[0].stats.median)} · avg ${usd(groups[0].stats.mean)}`

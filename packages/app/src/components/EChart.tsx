@@ -29,6 +29,8 @@ export function EChart({
   const colClickRef = useRef(onColumnClick);
   const colCountRef = useRef(columnCount);
   const sliceClickRef = useRef(onSliceClick);
+  const touchActiveRef = useRef(false);
+  const lastTouchEndRef = useRef(0);
 
   colClickRef.current = onColumnClick;
   colCountRef.current = columnCount;
@@ -40,12 +42,58 @@ export function EChart({
     const chart = echarts.init(el);
     chartRef.current = chart;
 
+    const hideTimers: number[] = [];
+    const clearHideTimers = () => {
+      while (hideTimers.length > 0) {
+        const id = hideTimers.pop();
+        if (id !== undefined) window.clearTimeout(id);
+      }
+    };
+    const hideTipNow = () => {
+      if (chart.isDisposed()) return;
+      chart.dispatchAction({ type: "hideTip" });
+      chart.dispatchAction({ type: "updateAxisPointer", currTrigger: "leave" });
+    };
+
+    const onTouchStart = () => {
+      touchActiveRef.current = true;
+      clearHideTimers();
+    };
+    const onTouchEnd = () => {
+      if (!touchActiveRef.current) return;
+      touchActiveRef.current = false;
+      lastTouchEndRef.current = Date.now();
+      hideTipNow();
+      clearHideTimers();
+      hideTimers.push(
+        window.setTimeout(() => {
+          if (!touchActiveRef.current) hideTipNow();
+        }, 0),
+        window.setTimeout(() => {
+          if (!touchActiveRef.current) hideTipNow();
+        }, 120),
+      );
+    };
+    const onMouseLeave = () => {
+      hideTipNow();
+    };
+
+    el.addEventListener("touchstart", onTouchStart, { passive: true });
+    el.addEventListener("mouseleave", onMouseLeave);
+    window.addEventListener("touchend", onTouchEnd, { passive: true });
+    window.addEventListener("touchcancel", onTouchEnd, { passive: true });
+
     const ro = new ResizeObserver(() => {
       chart.resize();
     });
     ro.observe(el);
 
     return () => {
+      clearHideTimers();
+      el.removeEventListener("touchstart", onTouchStart);
+      el.removeEventListener("mouseleave", onMouseLeave);
+      window.removeEventListener("touchend", onTouchEnd);
+      window.removeEventListener("touchcancel", onTouchEnd);
       ro.disconnect();
       chart.dispose();
       chartRef.current = null;
@@ -57,6 +105,10 @@ export function EChart({
     if (!chart) return;
     chart.setOption(option, true);
     chart.resize();
+    if (!touchActiveRef.current && Date.now() - lastTouchEndRef.current < 500) {
+      chart.dispatchAction({ type: "hideTip" });
+      chart.dispatchAction({ type: "updateAxisPointer", currTrigger: "leave" });
+    }
   }, [option]);
 
   useEffect(() => {
