@@ -241,8 +241,8 @@ export function TransactionSheet({
 
   const commitSave = async () => {
     setError(null);
-    if (evaluated === null || evaluated === 0) {
-      setError("Enter a valid non-zero amount");
+    if (evaluated === null) {
+      setError("Enter a valid amount");
       setActiveField("amount");
       return;
     }

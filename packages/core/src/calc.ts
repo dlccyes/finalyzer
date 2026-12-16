@@ -84,7 +84,8 @@ export function evaluateAmountExpression(expr: string): number | null {
   try {
     const result = parseExpression();
     if (pos !== cleaned.length || !Number.isFinite(result)) return null;
-    return Math.round(result * 100) / 100;
+    const rounded = Math.round(result * 100) / 100;
+    return Object.is(rounded, -0) ? 0 : rounded;
   } catch {
     return null;
   }

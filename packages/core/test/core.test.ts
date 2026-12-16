@@ -21,6 +21,10 @@ describe("calculator expression evaluator", () => {
     assert.equal(evaluateAmountExpression("12.50 + 4.25"), 16.75);
     assert.equal(evaluateAmountExpression("(100 - 20) / 4 * 2"), 40);
     assert.equal(evaluateAmountExpression("-15.5"), -15.5);
+    assert.equal(evaluateAmountExpression("0"), 0);
+    assert.equal(evaluateAmountExpression("0.00"), 0);
+    assert.equal(evaluateAmountExpression("10 - 10"), 0);
+    assert.ok(Object.is(evaluateAmountExpression("-0"), 0));
     assert.equal(evaluateAmountExpression("10 / 0"), null);
     assert.equal(evaluateAmountExpression("alert(1)"), null);
   });
