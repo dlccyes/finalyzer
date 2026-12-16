@@ -241,7 +241,8 @@ export function TransactionSheet({
 
   const commitSave = async () => {
     setError(null);
-    if (evaluated === null) {
+    const resolvedAmount = amountExpr.trim() === "" ? 0 : evaluated;
+    if (resolvedAmount === null) {
       setError("Enter a valid amount");
       setActiveField("amount");
       return;
@@ -282,8 +283,8 @@ export function TransactionSheet({
         date,
         timestamp: ts,
         type: finalType,
-        amount: evaluated,
-        amountMain: computedMain ?? evaluated,
+        amount: resolvedAmount,
+        amountMain: computedMain ?? resolvedAmount,
         currencyIso,
         accountId,
         toAccountId: type === "transfer" ? toAccountId : null,
