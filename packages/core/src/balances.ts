@@ -1,4 +1,18 @@
-import type { Account, AssetGroup, Currency, FinDb } from "./model";
+import type { Account, AssetGroup, Currency, FinDb, Transaction } from "./model";
+
+export interface AccountTxBalanceRow {
+  tx: Transaction;
+  /** Signed balance change in the account's native currency */
+  delta: number;
+  /** Signed balance change in main currency */
+  deltaMain: number;
+  /** Account balance immediately after this transaction (native currency) */
+  balanceAfter: number;
+  /** Account balance immediately after this transaction (main currency) */
+  balanceAfterMain: number;
+  /** Present when the transaction was recorded on a rolled-up debit card linked to this account */
+  viaDebitAccountName?: string;
+}
 
 export interface AccountBalance {
   account: Account;
@@ -130,4 +144,103 @@ export function computeBalances(db: FinDb, includeAll = false): BalancesSummary 
     totalLiabilitiesMain: r2(totalLiabilitiesMain),
     netMain: r2(totalAssetsMain - totalLiabilitiesMain),
   };
+}
+
+/**
+ * Compute transactions for a single account (including rolled-up linked debit cards
+ * for checking/bank accounts) with the exact running balance immediately after each
+ * transaction, returned newest-first.
+ */
+export function computeAccountRunningBalances(db: FinDb, accountId: string): AccountTxBalanceRow[] {
+  const curById = new Map(db.currencies.filter((c) => !c.deletedAt).map((c) => [c.id, c]));
+  const grpById = new Map(db.assetGroups.filter((g) => !g.deletedAt).map((g) => [g.id, g]));
+  const accs = db.accounts.filter((a) => !a.deletedAt);
+  const accById = new Map(accs.map((a) => [a.id, a]));
+
+  const target = accById.get(accountId);
+  if (!target) return [];
+
+  const rateOf = (acc: Account | undefined): number => {
+    if (!acc) return 1;
+    return curById.get(acc.currencyId)?.rateToMain || 1;
+  };
+
+  const targetGroup = grpById.get(target.groupId);
+  const targetIsDebitRolled = targetGroup?.type === "debit" && Boolean(target.linkedAccountId);
+
+  const includedIds = new Set<string>([target.id]);
+  if (!targetIsDebitRolled) {
+    for (const a of accs) {
+      const g = grpById.get(a.groupId);
+      if (g?.type === "debit" && a.linkedAccountId === target.id) {
+        includedIds.add(a.id);
+      }
+    }
+  }
+
+  let running = 0;
+  for (const id of includedIds) {
+    running += accById.get(id)?.openingBalance || 0;
+  }
+
+  const relevant = db.transactions
+    .filter(
+      (t) =>
+        !t.deletedAt &&
+        (includedIds.has(t.accountId) || (t.toAccountId != null && includedIds.has(t.toAccountId))),
+    )
+    .sort((a, b) => {
+      if (a.date !== b.date) return a.date < b.date ? -1 : 1;
+      if (a.timestamp !== b.timestamp) return a.timestamp - b.timestamp;
+      return a.id.localeCompare(b.id);
+    });
+
+  const targetRate = rateOf(target);
+  const rows: AccountTxBalanceRow[] = [];
+
+  for (const tx of relevant) {
+    let delta = 0;
+    if (tx.type === "income" || tx.type === "adjust_in") {
+      if (includedIds.has(tx.accountId)) delta += tx.amount;
+    } else if (tx.type === "expense" || tx.type === "adjust_out") {
+      if (includedIds.has(tx.accountId)) delta -= tx.amount;
+    } else if (tx.type === "transfer") {
+      if (includedIds.has(tx.accountId)) delta -= tx.amount;
+      if (tx.toAccountId && includedIds.has(tx.toAccountId)) {
+        const destAcc = accById.get(tx.toAccountId);
+        const destRate = rateOf(destAcc);
+        const destAmount =
+          destAcc && curById.get(destAcc.currencyId)?.iso === tx.currencyIso
+            ? tx.amount
+            : destRate > 0
+              ? tx.amountMain / destRate
+              : tx.amount;
+        delta += destAmount;
+      }
+    }
+
+    running += delta;
+    const balanceAfter = r2(running);
+    const balanceAfterMain = r2(balanceAfter * targetRate);
+    const deltaR = r2(delta);
+    const deltaMain = r2(deltaR * targetRate);
+
+    let viaDebitAccountName: string | undefined;
+    if (tx.accountId !== target.id && includedIds.has(tx.accountId)) {
+      viaDebitAccountName = accById.get(tx.accountId)?.name;
+    } else if (tx.toAccountId && tx.toAccountId !== target.id && includedIds.has(tx.toAccountId)) {
+      viaDebitAccountName = accById.get(tx.toAccountId)?.name;
+    }
+
+    rows.push({
+      tx,
+      delta: deltaR,
+      deltaMain,
+      balanceAfter,
+      balanceAfterMain,
+      viaDebitAccountName,
+    });
+  }
+
+  return rows.reverse();
 }

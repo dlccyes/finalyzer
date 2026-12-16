@@ -612,6 +612,23 @@ textarea {
   font-family: var(--mono);
 }
 
+.tx-bal {
+  font-size: 11.5px;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  margin-top: 1px;
+  white-space: nowrap;
+}
+
+.tx-bal-native {
+  font-size: 10.5px;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
 .tx-native {
   font-size: 11px;
   color: var(--muted);

@@ -4,6 +4,7 @@ import {
   aggregateRows,
   buildAccountingDataset,
   buildNetWorthSeries,
+  computeAccountRunningBalances,
   computeBalances,
   computeBoxPlotStats,
   createEmptyDb,
@@ -450,5 +451,93 @@ describe("box plot statistics", () => {
     assert.equal(withOutlier.whiskerHigh, 20);
     assert.equal(withOutlier.max, 100);
     assert.equal(withOutlier.mean, 25.63);
+  });
+});
+
+describe("account running balances", () => {
+  it("computes exact running balance after each tx including refunds and debit roll-up", () => {
+    const db = createEmptyDb(1000);
+    db.accounts.push({
+      id: "acc_debit",
+      groupId: "grp_debit",
+      name: "BofA Debit",
+      currencyId: "cur_usd",
+      openingBalance: 0,
+      linkedAccountId: "acc_checking",
+      status: "active",
+      order: 10,
+      updatedAt: 1000,
+      deletedAt: null,
+    });
+    const checking = db.accounts.find((a) => a.id === "acc_checking")!;
+    checking.openingBalance = 100;
+
+    db.transactions.push(
+      {
+        id: "t1",
+        date: "2026-01-01",
+        timestamp: 1000,
+        type: "income",
+        amount: 500,
+        amountMain: 500,
+        currencyIso: "USD",
+        accountId: "acc_checking",
+        categoryId: "cat_salary",
+        note: "Pay",
+        memo: "",
+        updatedAt: 1000,
+        deletedAt: null,
+      },
+      {
+        id: "t2",
+        date: "2026-01-02",
+        timestamp: 2000,
+        type: "expense",
+        amount: 40,
+        amountMain: 40,
+        currencyIso: "USD",
+        accountId: "acc_debit",
+        categoryId: "cat_food",
+        note: "Lunch",
+        memo: "",
+        updatedAt: 2000,
+        deletedAt: null,
+      },
+      {
+        id: "t3",
+        date: "2026-01-03",
+        timestamp: 3000,
+        type: "expense",
+        amount: -15,
+        amountMain: -15,
+        currencyIso: "USD",
+        accountId: "acc_checking",
+        categoryId: "cat_food",
+        note: "Refund",
+        memo: "",
+        updatedAt: 3000,
+        deletedAt: null,
+      },
+    );
+
+    const summary = computeBalances(db);
+    const checkingItem = summary.items.find((i) => i.account.id === "acc_checking")!;
+    const rows = computeAccountRunningBalances(db, "acc_checking");
+
+    assert.equal(rows.length, 3);
+    // Newest first
+    assert.equal(rows[0].tx.id, "t3");
+    assert.equal(rows[0].delta, 15);
+    assert.equal(rows[0].balanceAfter, 575);
+    assert.equal(rows[0].balanceAfter, checkingItem.balance);
+
+    assert.equal(rows[1].tx.id, "t2");
+    assert.equal(rows[1].delta, -40);
+    assert.equal(rows[1].balanceAfter, 560);
+    assert.equal(rows[1].viaDebitAccountName, "BofA Debit");
+
+    assert.equal(rows[2].tx.id, "t1");
+    assert.equal(rows[2].delta, 500);
+    assert.equal(rows[2].balanceAfter, 600);
   });
 });

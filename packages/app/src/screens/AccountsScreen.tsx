@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { Plus, Trash2, Edit2, CalendarCheck, X, Layers, Briefcase, ChevronDown, ChevronRight, GripVertical, ArrowUpDown, Check, SlidersHorizontal } from "lucide-react";
 import {
+  computeAccountRunningBalances,
   computeBalances,
   todayIso,
   type Account,
@@ -70,6 +71,7 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
   const [manageGroupsOpen, setManageGroupsOpen] = useState(false);
   const [managePortfoliosOpen, setManagePortfoliosOpen] = useState(false);
   const [inspectAccountId, setInspectAccountId] = useState<string | null>(null);
+  const [inspectTxLimit, setInspectTxLimit] = useState(120);
   const [editingTx, setEditingTx] = useState<Transaction | "new" | null>(null);
 
   // Account editing modal
@@ -356,13 +358,14 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
   const inspectedItem = inspectAccountId
     ? balances.items.find((i) => i.account.id === inspectAccountId) ?? null
     : null;
-  const inspectedTxs = useMemo(() => {
+  const inspectedRows = useMemo(() => {
     if (!inspectAccountId) return [];
-    return db.transactions
-      .filter((t) => !t.deletedAt && (t.accountId === inspectAccountId || t.toAccountId === inspectAccountId))
-      .sort((a, b) => (a.date !== b.date ? (a.date > b.date ? -1 : 1) : b.timestamp - a.timestamp))
-      .slice(0, 120);
-  }, [db.transactions, inspectAccountId]);
+    return computeAccountRunningBalances(db, inspectAccountId);
+  }, [db, inspectAccountId]);
+  const visibleInspectedRows = useMemo(
+    () => inspectedRows.slice(0, inspectTxLimit),
+    [inspectedRows, inspectTxLimit],
+  );
 
   const selectedAccGroup = liveGroups.find((g) => g.id === accGroupId);
   const selectedAccCurrency = liveCurrencies.find((c) => c.id === accCurId);
@@ -526,7 +529,10 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
                           className={`acc-row ${reorderAccountsMode ? "" : "clickable"} ${dnd.isDragging(accListKey, item.account.id) ? "is-dragging" : ""}`}
                           style={dnd.itemStyle(accListKey, item.account.id)}
                           onClick={() => {
-                            if (!reorderAccountsMode) setInspectAccountId(item.account.id);
+                            if (!reorderAccountsMode) {
+                              setInspectTxLimit(120);
+                              setInspectAccountId(item.account.id);
+                            }
                           }}
                         >
                           {reorderAccountsMode && grp.items.length > 1 && (
@@ -865,13 +871,14 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
               </button>
             </div>
             <div className="modal-body">
-              {inspectedTxs.length === 0 ? (
+              {inspectedRows.length === 0 ? (
                 <p className="muted-sm" style={{ textAlign: "center", padding: 20 }}>
                   No transactions on this account yet.
                 </p>
               ) : (
                 <div className="tx-list">
-                  {inspectedTxs.map((tx) => {
+                  {visibleInspectedRows.map((row) => {
+                    const { tx } = row;
                     const c = tx.categoryId ? catById.get(tx.categoryId) : undefined;
                     const p = c?.parentId ? catById.get(c.parentId) : undefined;
                     const catText =
@@ -882,10 +889,12 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
                             ? `${p.name} › ${c.name}`
                             : c.name
                           : tx.type;
-                    const isOut =
-                      tx.type === "expense" ||
-                      tx.type === "adjust_out" ||
-                      (tx.type === "transfer" && tx.accountId === inspectedItem.account.id);
+                    const isForeign =
+                      Boolean(inspectedItem.currency) &&
+                      inspectedItem.currency!.iso !== db.settings.mainCurrencyIso;
+                    const amtClass =
+                      row.delta < 0 ? "amt-exp" : row.delta > 0 ? "amt-inc" : "";
+                    const sign = row.delta < 0 ? "−" : row.delta > 0 ? "+" : "";
                     return (
                       <button
                         key={tx.id}
@@ -894,18 +903,37 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
                         onClick={() => setEditingTx(tx)}
                       >
                         <div className="tx-left">
-                          <div className="tx-cat">{tx.date} · {catText}</div>
+                          <div className="tx-cat">
+                            {tx.date} · {catText}
+                            {row.viaDebitAccountName && <> · {row.viaDebitAccountName}</>}
+                          </div>
                           <div className="tx-note">{tx.note || "(no note)"}</div>
                         </div>
-                        <div className={`tx-right ${isOut ? "amt-exp" : "amt-inc"}`}>
-                          <div className="tx-amt">
-                            {isOut ? "−" : "+"}
-                            {usd(Math.abs(tx.amountMain))}
+                        <div className="tx-right">
+                          <div className={`tx-amt ${amtClass}`}>
+                            {sign}
+                            {usd(Math.abs(row.deltaMain))}
                           </div>
+                          <div className="tx-bal">Bal {usd(row.balanceAfterMain)}</div>
+                          {isForeign && (
+                            <div className="tx-bal-native">
+                              {row.balanceAfter.toLocaleString("en-US")} {inspectedItem.currency!.iso}
+                            </div>
+                          )}
                         </div>
                       </button>
                     );
                   })}
+                  {inspectedRows.length > visibleInspectedRows.length && (
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      style={{ margin: "10px auto", display: "block" }}
+                      onClick={() => setInspectTxLimit((n) => n + 120)}
+                    >
+                      Show more ({inspectedRows.length - visibleInspectedRows.length} remaining)
+                    </button>
+                  )}
                 </div>
               )}
             </div>
