@@ -963,3 +963,73 @@ export function buildNetWorthSeries(db: FinDb): NetWorthSeries | null {
 
   return { through, months, accounts };
 }
+
+export interface BoxPlotStats {
+  count: number;
+  min: number;
+  whiskerLow: number;
+  q1: number;
+  median: number;
+  mean: number;
+  q3: number;
+  whiskerHigh: number;
+  max: number;
+  iqr: number;
+}
+
+/**
+ * Compute Tukey 5-number summary + mean for a list of numeric amounts.
+ * Uses linear interpolation (R-7 / NumPy default) for quartiles and 1.5*IQR fences for whiskers.
+ */
+export function computeBoxPlotStats(values: number[]): BoxPlotStats | null {
+  const finite = values.filter((v) => Number.isFinite(v));
+  const n = finite.length;
+  if (n === 0) return null;
+  const sorted = [...finite].sort((a, b) => a - b);
+
+  const quantile = (p: number): number => {
+    const idx = (n - 1) * p;
+    const lo = Math.floor(idx);
+    const hi = Math.ceil(idx);
+    if (lo === hi) return sorted[lo];
+    return sorted[lo] + (sorted[hi] - sorted[lo]) * (idx - lo);
+  };
+
+  const q1 = quantile(0.25);
+  const median = quantile(0.5);
+  const q3 = quantile(0.75);
+  const iqr = q3 - q1;
+  const lowFence = q1 - 1.5 * iqr;
+  const highFence = q3 + 1.5 * iqr;
+
+  let whiskerLow = sorted[0];
+  for (let i = 0; i < n; i++) {
+    if (sorted[i] >= lowFence) {
+      whiskerLow = sorted[i];
+      break;
+    }
+  }
+  let whiskerHigh = sorted[n - 1];
+  for (let i = n - 1; i >= 0; i--) {
+    if (sorted[i] <= highFence) {
+      whiskerHigh = sorted[i];
+      break;
+    }
+  }
+
+  let sum = 0;
+  for (let i = 0; i < n; i++) sum += sorted[i];
+
+  return {
+    count: n,
+    min: r2(sorted[0]),
+    whiskerLow: r2(whiskerLow),
+    q1: r2(q1),
+    median: r2(median),
+    mean: r2(sum / n),
+    q3: r2(q3),
+    whiskerHigh: r2(whiskerHigh),
+    max: r2(sorted[n - 1]),
+    iqr: r2(iqr),
+  };
+}

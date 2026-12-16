@@ -5,6 +5,7 @@ import {
   buildAccountingDataset,
   buildNetWorthSeries,
   computeBalances,
+  computeBoxPlotStats,
   createEmptyDb,
   evaluateAmountExpression,
   mergeDb,
@@ -419,5 +420,35 @@ describe("FIRE calculator & importers", () => {
       through: "2026-08-15",
     });
     assert.deepEqual(win, ["2026-01-01", "2026-08-15"]);
+  });
+});
+
+describe("box plot statistics", () => {
+  it("computes Tukey quartiles, whiskers, and mean cleanly", () => {
+    assert.equal(computeBoxPlotStats([]), null);
+
+    const single = computeBoxPlotStats([8.24]);
+    assert.deepEqual(single, {
+      count: 1,
+      min: 8.24,
+      whiskerLow: 8.24,
+      q1: 8.24,
+      median: 8.24,
+      mean: 8.24,
+      q3: 8.24,
+      whiskerHigh: 8.24,
+      max: 8.24,
+      iqr: 0,
+    });
+
+    const withOutlier = computeBoxPlotStats([10, 12, 14, 15, 16, 18, 20, 100]);
+    assert.ok(withOutlier);
+    assert.equal(withOutlier.count, 8);
+    assert.equal(withOutlier.min, 10);
+    assert.equal(withOutlier.whiskerLow, 10);
+    assert.equal(withOutlier.median, 15.5);
+    assert.equal(withOutlier.whiskerHigh, 20);
+    assert.equal(withOutlier.max, 100);
+    assert.equal(withOutlier.mean, 25.63);
   });
 });

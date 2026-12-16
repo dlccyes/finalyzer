@@ -16,8 +16,10 @@ import {
 } from "lucide-react";
 import {
   classifyTransaction,
+  computeBoxPlotStats,
   shiftMonths,
   todayIso,
+  type BoxPlotStats,
   type FinDb,
   type Transaction,
   type TxGroup,
@@ -107,6 +109,24 @@ function sortTxsNewest(a: Transaction, b: Transaction): number {
   if (a.date !== b.date) return a.date > b.date ? -1 : 1;
   if (a.timestamp !== b.timestamp) return b.timestamp - a.timestamp;
   return b.id.localeCompare(a.id);
+}
+
+/** Deterministic FNV-1a hash mapped to [-1, 1] for stable scatter jitter inside a box plot row. */
+function hashUnit(s: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return ((h >>> 0) / 0xffffffff) * 2 - 1;
+}
+
+function escapeHtml(s: string): string {
+  return s
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
 }
 
 export function LedgerScreen({
@@ -712,6 +732,234 @@ export function LedgerScreen({
     () => buildSearchBarOption(drillYearMonths, "month", activeDrillMonth),
     [drillYearMonths, activeDrillMonth],
   );
+
+  // Horizontal Box Plot + Strip Scatter (1 dot = 1 entry) for the currently scoped filtered results
+  const searchBoxPlot = useMemo<{
+    option: EChartsCoreOption;
+    height: number;
+    summaryText: string;
+    totalCount: number;
+  } | null>(() => {
+    if (scopedSearchTxs.length === 0) return null;
+
+    const muted = cssVar("--muted") || "#8b949e";
+    const ink = cssVar("--ink") || "#e6edf3";
+    const grid = cssVar("--grid") || "rgba(128,128,128,0.15)";
+    const incColor = cssVar("--income") || "#20c997";
+    const expColor = cssVar("--spend") || "#ff6b6b";
+    const accentColor = cssVar("--accent") || "#5c7cfa";
+
+    const expTxs: Transaction[] = [];
+    const incTxs: Transaction[] = [];
+    const trfTxs: Transaction[] = [];
+    const adjTxs: Transaction[] = [];
+    for (const t of scopedSearchTxs) {
+      if (t.type === "expense") expTxs.push(t);
+      else if (t.type === "income") incTxs.push(t);
+      else if (t.type === "transfer") trfTxs.push(t);
+      else adjTxs.push(t);
+    }
+
+    type BoxGroup = {
+      label: string;
+      color: string;
+      fill: string;
+      txs: Transaction[];
+      stats: BoxPlotStats;
+    };
+
+    const groups: BoxGroup[] = [];
+    const pushGroup = (label: string, color: string, fill: string, txs: Transaction[]) => {
+      if (txs.length === 0) return;
+      const stats = computeBoxPlotStats(txs.map((t) => t.amountMain));
+      if (!stats) return;
+      groups.push({ label, color, fill, txs, stats });
+    };
+
+    pushGroup("Expense", expColor, "rgba(255, 107, 107, 0.14)", expTxs);
+    pushGroup("Income", incColor, "rgba(32, 201, 151, 0.14)", incTxs);
+    pushGroup("Transfer", accentColor, "rgba(92, 124, 250, 0.14)", trfTxs);
+    if (groups.length === 0) {
+      pushGroup("Adjust", muted, "rgba(139, 148, 158, 0.14)", adjTxs);
+    }
+    if (groups.length === 0) return null;
+
+    let dataMin = Infinity;
+    let dataMax = -Infinity;
+    let totalCount = 0;
+    for (const g of groups) {
+      totalCount += g.txs.length;
+      if (g.stats.min < dataMin) dataMin = g.stats.min;
+      if (g.stats.max > dataMax) dataMax = g.stats.max;
+    }
+
+    let xMin: number;
+    let xMax: number;
+    if (dataMin === dataMax) {
+      const pad = dataMin === 0 ? 1 : Math.max(Math.abs(dataMin) * 0.15, 1);
+      xMin = dataMin > 0 ? Math.max(0, dataMin - pad) : dataMin - pad;
+      xMax = dataMax + pad;
+    } else {
+      const span = dataMax - dataMin;
+      const pad = span * 0.06;
+      xMin = dataMin > 0 ? Math.max(0, dataMin - pad) : dataMin - pad;
+      xMax = dataMax + pad;
+    }
+    xMin = Math.round(xMin * 100) / 100;
+    xMax = Math.round(xMax * 100) / 100;
+
+    const dotSize = totalCount <= 30 ? 7 : totalCount <= 120 ? 5.5 : totalCount <= 500 ? 4.5 : 3.5;
+    const dotOpacity = totalCount <= 30 ? 0.88 : totalCount <= 150 ? 0.72 : totalCount <= 500 ? 0.52 : 0.36;
+
+    const option: EChartsCoreOption = {
+      animation: totalCount <= 300,
+      grid: { left: 6, right: 12, top: 8, bottom: 2, containLabel: true },
+      tooltip: {
+        trigger: "item",
+        confine: true,
+        formatter: (raw: unknown) => {
+          const p = raw as {
+            seriesType?: string;
+            seriesName?: string;
+            data?: {
+              value?: number[];
+              stats?: BoxPlotStats;
+              groupLabel?: string;
+              txDate?: string;
+              txNote?: string;
+              txCat?: string;
+              txAcc?: string;
+            };
+          };
+          const d = p?.data;
+          if (!d) return "";
+          if (p.seriesType === "boxplot" && d.stats) {
+            const s = d.stats;
+            return [
+              `<strong>${escapeHtml(d.groupLabel || p.seriesName || "")}</strong> (n=${s.count})`,
+              `Max ${usd(s.max)} · Q3 ${usd(s.q3)}`,
+              `Median <strong>${usd(s.median)}</strong> · Mean ${usd(s.mean)}`,
+              `Q1 ${usd(s.q1)} · Min ${usd(s.min)}`,
+            ].join("<br/>");
+          }
+          if (p.seriesType === "scatter" && Array.isArray(d.value)) {
+            const title = escapeHtml(d.txNote || d.txCat || p.seriesName || "Entry");
+            const meta = [d.txCat, d.txAcc]
+              .filter((v): v is string => Boolean(v))
+              .map(escapeHtml)
+              .join(" · ");
+            return [
+              `<strong>${title}</strong>`,
+              `${escapeHtml(d.txDate || "")} · <strong>${usd(d.value[0])}</strong>`,
+              meta ? `<span style="opacity:0.75">${meta}</span>` : "",
+            ]
+              .filter(Boolean)
+              .join("<br/>");
+          }
+          return "";
+        },
+      },
+      xAxis: {
+        type: "value",
+        min: xMin,
+        max: xMax,
+        axisLabel: { color: muted, fontSize: 10, formatter: (v: number) => shortMoney(v) },
+        splitLine: { lineStyle: { color: grid } },
+      },
+      yAxis: [
+        {
+          type: "category",
+          data: groups.map((g) => g.label),
+          inverse: true,
+          axisLabel: { color: muted, fontSize: 10.5 },
+          axisLine: { show: false },
+          axisTick: { show: false },
+          splitLine: { show: false },
+        },
+        {
+          type: "value",
+          min: -0.5,
+          max: groups.length - 0.5,
+          inverse: true,
+          show: false,
+        },
+      ],
+      series: [
+        {
+          name: "Summary",
+          type: "boxplot",
+          layout: "vertical",
+          yAxisIndex: 0,
+          z: 2,
+          boxWidth: [14, 34],
+          data: groups.map((g) => ({
+            value: [g.stats.whiskerLow, g.stats.q1, g.stats.median, g.stats.q3, g.stats.whiskerHigh],
+            stats: g.stats,
+            groupLabel: g.label,
+            itemStyle: {
+              color: g.fill,
+              borderColor: g.color,
+              borderWidth: 1.6,
+            },
+          })),
+        },
+        ...groups.map((g, rowIdx) => ({
+          name: g.label,
+          type: "scatter" as const,
+          yAxisIndex: 1,
+          z: 4,
+          symbolSize: dotSize,
+          progressive: 1000,
+          progressiveThreshold: 1500,
+          itemStyle: {
+            color: g.color,
+            opacity: dotOpacity,
+          },
+          emphasis: {
+            scale: 1.6,
+            itemStyle: {
+              opacity: 1,
+              borderColor: ink,
+              borderWidth: 1.5,
+            },
+          },
+          data: g.txs.map((t) => {
+            const val = Math.round(t.amountMain * 100) / 100;
+            const isOutlier = val < g.stats.whiskerLow || val > g.stats.whiskerHigh;
+            const jitter = g.txs.length === 1 ? 0 : hashUnit(t.id) * 0.24;
+            const cp = catParts(t);
+            const catLabel = cp.sub ? `${cp.primary} / ${cp.sub}` : cp.primary;
+            const accName = accMap.get(t.accountId)?.name ?? "";
+            return {
+              value: [val, rowIdx + jitter],
+              txDate: t.date,
+              txNote: (t.note || "").trim(),
+              txCat: catLabel,
+              txAcc: accName,
+              ...(isOutlier
+                ? {
+                    itemStyle: {
+                      color: g.color,
+                      opacity: Math.min(1, dotOpacity + 0.22),
+                      borderColor: ink,
+                      borderWidth: 1,
+                    },
+                  }
+                : {}),
+            };
+          }),
+        })),
+      ],
+    };
+
+    const height = groups.length === 1 ? 94 : groups.length === 2 ? 138 : 180;
+    const summaryText =
+      groups.length === 1
+        ? `med ${usd(groups[0].stats.median)} · avg ${usd(groups[0].stats.mean)}`
+        : `${totalCount} entries`;
+
+    return { option, height, summaryText, totalCount };
+  }, [scopedSearchTxs, accMap, catMap]);
 
   const activeSearchFilterCount = [
     searchQuery.trim(),
@@ -1597,6 +1845,19 @@ export function LedgerScreen({
                     setSearchDrillMonth((cur) => (cur === mKey ? null : mKey));
                   }}
                 />
+              </div>
+            )}
+
+            {/* Box Plot + Entry Dots (1 dot = 1 entry) */}
+            {searchBoxPlot && (
+              <div style={{ marginTop: 8, paddingTop: 6, borderTop: "1px solid var(--rule)" }}>
+                <div className="section-head" style={{ marginBottom: 4 }}>
+                  <span className="muted-sm">
+                    Distribution (1 dot = 1 entry)
+                  </span>
+                  <span className="muted-sm mono">{searchBoxPlot.summaryText}</span>
+                </div>
+                <EChart option={searchBoxPlot.option} height={searchBoxPlot.height} />
               </div>
             )}
 
