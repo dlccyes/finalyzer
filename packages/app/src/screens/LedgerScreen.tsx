@@ -53,6 +53,27 @@ function shiftYm(ym: string, delta: number): string {
   return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
 }
 
+function enumerateMonths(startYm: string, endYm: string): string[] {
+  if (!/^\d{4}-\d{2}$/.test(startYm) || !/^\d{4}-\d{2}$/.test(endYm) || startYm > endYm) {
+    return [];
+  }
+  const out: string[] = [];
+  let y = Number(startYm.slice(0, 4));
+  let m = Number(startYm.slice(5, 7));
+  const endY = Number(endYm.slice(0, 4));
+  const endM = Number(endYm.slice(5, 7));
+  while (y < endY || (y === endY && m <= endM)) {
+    out.push(`${y}-${String(m).padStart(2, "0")}`);
+    if (m === 12) {
+      y++;
+      m = 1;
+    } else {
+      m++;
+    }
+  }
+  return out;
+}
+
 function fmtTime(ts: number): string {
   if (!ts) return "";
   const d = new Date(ts);
@@ -393,13 +414,17 @@ export function LedgerScreen({
     return filteredSearchTxs.filter((t) => matchesDrillCat(t, searchDrillCat));
   }, [filteredSearchTxs, searchDrillCat, catMap]);
 
-  // Full timeline totals for interactive Year / Month bar charts (keeps all bars visible when drilling down)
+  // Full timeline totals for interactive Year / Month bar charts (keeps all bars visible and zero-fills empty months/years)
   const searchTimeline = useMemo(() => {
     const byMonth = new Map<string, { inc: number; exp: number }>();
     const byYear = new Map<string, { inc: number; exp: number }>();
+    let minTxYm = "";
+    let maxTxYm = "";
     for (const t of catFilteredSearchTxs) {
       const m = t.date.slice(0, 7);
       const y = t.date.slice(0, 4);
+      if (!minTxYm || m < minTxYm) minTxYm = m;
+      if (!maxTxYm || m > maxTxYm) maxTxYm = m;
       const bm = byMonth.get(m) ?? { inc: 0, exp: 0 };
       const by = byYear.get(y) ?? { inc: 0, exp: 0 };
       if (t.type === "income") {
@@ -412,17 +437,106 @@ export function LedgerScreen({
       byMonth.set(m, bm);
       byYear.set(y, by);
     }
-    return {
-      months: [...byMonth.entries()].sort((a, b) => a[0].localeCompare(b[0])),
-      years: [...byYear.entries()].sort((a, b) => a[0].localeCompare(b[0])),
-    };
-  }, [catFilteredSearchTxs]);
+    if (!minTxYm || !maxTxYm) {
+      return {
+        months: [] as Array<[string, { inc: number; exp: number }]>,
+        years: [] as Array<[string, { inc: number; exp: number }]>,
+      };
+    }
+
+    const boundStartYm =
+      searchPeriod === "CUSTOM"
+        ? searchFrom
+          ? searchFrom.slice(0, 7)
+          : null
+        : (searchDateBounds?.[0]?.slice(0, 7) ?? null);
+    const boundEndYm =
+      searchPeriod === "CUSTOM"
+        ? searchTo
+          ? searchTo.slice(0, 7)
+          : null
+        : (searchDateBounds?.[1]?.slice(0, 7) ?? null);
+
+    const startYm = boundStartYm && boundStartYm < minTxYm ? boundStartYm : minTxYm;
+    const endYm = boundEndYm && boundEndYm > maxTxYm ? boundEndYm : maxTxYm;
+
+    const months: Array<[string, { inc: number; exp: number }]> = enumerateMonths(startYm, endYm).map((m) => [
+      m,
+      byMonth.get(m) ?? { inc: 0, exp: 0 },
+    ]);
+
+    const startY = Number(startYm.slice(0, 4));
+    const endY = Number(endYm.slice(0, 4));
+    const years: Array<[string, { inc: number; exp: number }]> = [];
+    for (let y = startY; y <= endY; y++) {
+      const yStr = String(y);
+      years.push([yStr, byYear.get(yStr) ?? { inc: 0, exp: 0 }]);
+    }
+
+    return { months, years };
+  }, [catFilteredSearchTxs, searchPeriod, searchFrom, searchTo, searchDateBounds]);
+
+  const effectiveSearchGranularity: "year" | "month" =
+    searchChartGranularity === "auto"
+      ? searchTimeline.years.length > 1 && searchTimeline.months.length > 14
+        ? "year"
+        : "month"
+      : searchChartGranularity;
+
+  const activeDrillYear =
+    searchDrillYear && searchTimeline.years.some(([k]) => k === searchDrillYear) ? searchDrillYear : null;
+
+  // Months inside the clicked Year (zero-filled across the year, bounded by active date filter / latest data month)
+  const drillYearMonths = useMemo(() => {
+    if (effectiveSearchGranularity !== "year" || !activeDrillYear) return [];
+    const byM = new Map(searchTimeline.months);
+    const yearStart = `${activeDrillYear}-01`;
+    const yearEnd = `${activeDrillYear}-12`;
+    const latestYm = latestDate.slice(0, 7);
+    const boundStart =
+      searchPeriod === "CUSTOM"
+        ? searchFrom
+          ? searchFrom.slice(0, 7)
+          : null
+        : (searchDateBounds?.[0]?.slice(0, 7) ?? null);
+    const boundEnd =
+      searchPeriod === "CUSTOM"
+        ? searchTo
+          ? searchTo.slice(0, 7)
+          : null
+        : (searchDateBounds?.[1]?.slice(0, 7) ?? null);
+
+    const startYm = boundStart && boundStart > yearStart ? boundStart : yearStart;
+    let endYm = boundEnd && boundEnd < yearEnd ? boundEnd : yearEnd;
+    if (activeDrillYear === latestYm.slice(0, 4) && latestYm < endYm) {
+      const maxInYear = searchTimeline.months
+        .filter(([m]) => m.startsWith(activeDrillYear))
+        .map(([m]) => m)
+        .pop();
+      endYm = maxInYear && maxInYear > latestYm ? maxInYear : latestYm;
+    }
+
+    return enumerateMonths(startYm, endYm).map(
+      (m): [string, { inc: number; exp: number }] => [m, byM.get(m) ?? { inc: 0, exp: 0 }],
+    );
+  }, [
+    effectiveSearchGranularity,
+    activeDrillYear,
+    searchTimeline.months,
+    searchPeriod,
+    searchFrom,
+    searchTo,
+    searchDateBounds,
+    latestDate,
+  ]);
 
   // Scoped search results after clicking a Year or Month bar in the chart
   const activeDrillMonth =
-    searchDrillMonth && searchTimeline.months.some(([k]) => k === searchDrillMonth) ? searchDrillMonth : null;
-  const activeDrillYear =
-    searchDrillYear && searchTimeline.years.some(([k]) => k === searchDrillYear) ? searchDrillYear : null;
+    searchDrillMonth &&
+    (searchTimeline.months.some(([k]) => k === searchDrillMonth) ||
+      drillYearMonths.some(([k]) => k === searchDrillMonth))
+      ? searchDrillMonth
+      : null;
 
   // Period-filtered txs (without searchDrillCat) so the Breakdown list keeps sibling categories/subs visible & switchable
   const periodFilteredSearchTxs = useMemo(() => {
@@ -517,13 +631,6 @@ export function LedgerScreen({
     };
   }, [scopedSearchTxs, periodFilteredSearchTxs]);
 
-  const effectiveSearchGranularity: "year" | "month" =
-    searchChartGranularity === "auto"
-      ? searchTimeline.years.length > 1 && searchTimeline.months.length > 14
-        ? "year"
-        : "month"
-      : searchChartGranularity;
-
   const primarySearchSeries =
     effectiveSearchGranularity === "year" ? searchTimeline.years : searchTimeline.months;
 
@@ -600,12 +707,6 @@ export function LedgerScreen({
       ),
     [primarySearchSeries, effectiveSearchGranularity, activeDrillYear, activeDrillMonth],
   );
-
-  // Months inside the clicked Year (shown when drilling into a year, just like Stats!)
-  const drillYearMonths = useMemo(() => {
-    if (effectiveSearchGranularity !== "year" || !activeDrillYear) return [];
-    return searchTimeline.months.filter(([m]) => m.startsWith(activeDrillYear));
-  }, [effectiveSearchGranularity, activeDrillYear, searchTimeline.months]);
 
   const drillMonthBarOption = useMemo(
     () => buildSearchBarOption(drillYearMonths, "month", activeDrillMonth),
