@@ -4,6 +4,7 @@ import type {
   CustomGroup,
   FinDb,
   GroupRules,
+  Owner,
   Portfolio,
   SmoothingRule,
   TrackedAsset,
@@ -124,17 +125,17 @@ export interface NetWorthMonth {
   d: string;
 }
 
-export interface NetWorthGroupMeta {
-  id: TxGroup;
+export interface NetWorthOwnerMeta {
+  id: string;
   name: string;
 }
 
 export interface NetWorthAccountSeries {
   id: string;
-  /** Transaction group ID (`DEFAULT_GROUP_ID` = "personal", or a custom group ID) */
-  txGroup: TxGroup;
-  /** Display name of the transaction group */
-  txGroupName: string;
+  /** Owner ID (`db.portfolios` record; partitions Net Worth across accounts + snapshots) */
+  ownerId: string;
+  /** Display name of the owner (e.g. "Personal", "Dad") */
+  ownerName: string;
   group: string;
   name: string;
   label: string;
@@ -149,7 +150,7 @@ export interface NetWorthAccountSeries {
 export interface NetWorthSeries {
   through: string;
   months: NetWorthMonth[];
-  groups: NetWorthGroupMeta[];
+  owners: NetWorthOwnerMeta[];
   accounts: NetWorthAccountSeries[];
 }
 
@@ -415,10 +416,51 @@ export function resolveCustomGroups(source: {
   return synthesized;
 }
 
+const FALLBACK_PRIMARY_OWNER: Owner = {
+  id: "pf_me",
+  name: "Personal",
+  ownership: 100,
+  order: 0,
+  updatedAt: 0,
+};
+
+/** Ordered list of active Owners (stored in `db.portfolios`), always non-empty. */
+export function resolveOwners(db: Pick<FinDb, "portfolios">): Owner[] {
+  const live = db.portfolios
+    .filter((p) => !p.deletedAt)
+    .sort((a, b) => a.order - b.order);
+  return live.length > 0 ? live : [FALLBACK_PRIMARY_OWNER];
+}
+
+/** Primary (default) Owner — first ordered active Owner; unassigned ledger accounts belong here. */
+export function resolvePrimaryOwner(db: Pick<FinDb, "portfolios">): Owner {
+  return resolveOwners(db)[0];
+}
+
+/** Effective Owner of a ledger Account (defaults to the primary owner when `ownerId` is unset). */
+export function resolveAccountOwner(
+  acc: Pick<Account, "ownerId"> | undefined,
+  owners: Owner[],
+): Owner {
+  const fallback = owners[0] ?? FALLBACK_PRIMARY_OWNER;
+  if (!acc?.ownerId) return fallback;
+  return owners.find((o) => o.id === acc.ownerId) ?? fallback;
+}
+
+/** Effective Owner of a snapshot TrackedAsset (defaults to the primary owner if its portfolio was removed). */
+export function resolveAssetOwner(
+  asset: Pick<TrackedAsset, "portfolioId">,
+  owners: Owner[],
+): Owner {
+  const fallback = owners[0] ?? FALLBACK_PRIMARY_OWNER;
+  return owners.find((o) => o.id === asset.portfolioId) ?? fallback;
+}
+
 /**
- * Classify a transaction using the explicit ordered protocol:
+ * Classify a transaction for Stats using the explicit ordered protocol:
  *   0. Per-transaction override (`tx.groupId`), if valid -> that group (including fallback default).
  *   1..N. Ordered custom groups (first match wins: Group 1 `if`, Group 2 `else if`, ..., Group N `else if`).
+ *         Within a group, conditions are OR (any matching owner, account, category, tx override, or legacy term).
  *   Fallback (`else`): `DEFAULT_GROUP_ID` ("personal").
  */
 export function classifyTransaction(
@@ -427,6 +469,7 @@ export function classifyTransaction(
   catMap: Map<string, Category>,
   rules: GroupRules,
   customGroups?: CustomGroup[],
+  owners?: Owner[],
 ): TxGroup {
   const groups = customGroups ?? resolveCustomGroups({ settings: { groupRules: rules } });
 
@@ -440,6 +483,12 @@ export function classifyTransaction(
   const parent = cat?.parentId ? catMap.get(cat.parentId) : undefined;
   const acc = accMap.get(tx.accountId);
   const toAcc = tx.toAccountId ? accMap.get(tx.toAccountId) : undefined;
+  const accOwnerId = acc
+    ? (owners && owners.length > 0 ? resolveAccountOwner(acc, owners).id : (acc.ownerId ?? null))
+    : null;
+  const toAccOwnerId = toAcc
+    ? (owners && owners.length > 0 ? resolveAccountOwner(toAcc, owners).id : (toAcc.ownerId ?? null))
+    : null;
 
   const texts = [cat?.name, parent?.name, acc?.name, toAcc?.name]
     .filter((s): s is string => Boolean(s))
@@ -449,6 +498,8 @@ export function classifyTransaction(
     if (g.txIds.includes(tx.id)) return g.id;
     if (g.accountIds.includes(tx.accountId)) return g.id;
     if (tx.toAccountId && g.accountIds.includes(tx.toAccountId)) return g.id;
+    if (accOwnerId && g.portfolioIds.includes(accOwnerId)) return g.id;
+    if (toAccOwnerId && g.portfolioIds.includes(toAccOwnerId)) return g.id;
     if (tx.categoryId && g.categoryIds.includes(tx.categoryId)) return g.id;
     if (parent && g.categoryIds.includes(parent.id)) return g.id;
     if (g.terms && g.terms.length > 0) {
@@ -485,33 +536,16 @@ export function classifyTrackedAsset(
   return { group: "personal", category: "📈 Investment gains" };
 }
 
-export function trackedAssetLabel(customGroupName: string | null, assetName: string): string {
-  return customGroupName ? `${assetName} (${customGroupName})` : assetName;
+export function trackedAssetLabel(nonPrimaryOwnerName: string | null, assetName: string): string {
+  return nonPrimaryOwnerName ? `${assetName} (${nonPrimaryOwnerName})` : assetName;
 }
 
-export function netWorthGroup(customGroupName: string | null, asset: TrackedAsset): string {
+export function netWorthGroup(nonPrimaryOwnerName: string | null, asset: TrackedAsset): string {
   const isRet = asset.kind === "retirement" || RETIREMENT_RE.test(asset.name);
-  if (customGroupName) {
-    return `${customGroupName} ${isRet ? "Retirement" : "Brokerage"}`;
+  if (nonPrimaryOwnerName) {
+    return `${nonPrimaryOwnerName} ${isRet ? "Retirement" : "Brokerage"}`;
   }
   return isRet ? "Retirement" : "Brokerage";
-}
-
-function findLedgerAccountCustomGroup(acc: Account, customGroups: CustomGroup[]): CustomGroup | null {
-  const lower = acc.name.toLowerCase();
-  for (const g of customGroups) {
-    if (g.accountIds.includes(acc.id)) return g;
-    if (
-      g.terms &&
-      g.terms.some((term) => {
-        const needle = term.toLowerCase();
-        return Boolean(needle) && lower.includes(needle);
-      })
-    ) {
-      return g;
-    }
-  }
-  return null;
 }
 
 /* ---------- Tree & Period Aggregation ---------- */
@@ -580,9 +614,8 @@ export function buildAccountingDataset(
 
   const accMap = new Map(db.accounts.filter((a) => !a.deletedAt).map((a) => [a.id, a]));
   const catMap = new Map(db.categories.filter((c) => !c.deletedAt).map((c) => [c.id, c]));
-  const pfMap = new Map<string, Portfolio>(
-    db.portfolios.filter((p) => !p.deletedAt).map((p) => [p.id, p]),
-  );
+  const owners = resolveOwners(db);
+  const pfMap = new Map<string, Portfolio>(owners.map((p) => [p.id, p]));
   const customGroupDefs = resolveCustomGroups(db);
 
   // Build TrackMyStats derived rows & replaced Money Manager account IDs
@@ -719,7 +752,7 @@ export function buildAccountingDataset(
     if (replacedAccIds.has(tx.accountId)) continue;
     if (!minDate || tx.date < minDate) minDate = tx.date;
 
-    const group = classifyTransaction(tx, accMap, catMap, db.settings.groupRules, customGroupDefs);
+    const group = classifyTransaction(tx, accMap, catMap, db.settings.groupRules, customGroupDefs, owners);
     const cat = tx.categoryId ? catMap.get(tx.categoryId) : undefined;
     const parent = cat?.parentId ? catMap.get(cat.parentId) : undefined;
     const category = parent?.name ?? cat?.name ?? "(none)";
@@ -940,14 +973,13 @@ export function buildNetWorthSeries(db: FinDb): NetWorthSeries | null {
   }
   const resolveTargetAcc = (id: string): string => debitTarget.get(id) ?? id;
 
-  const customGroupDefs = resolveCustomGroups(db);
-  const customGroupById = new Map(customGroupDefs.map((g) => [g.id, g]));
-  const defaultGroupName = resolveDefaultGroupName(db.settings.groupRules);
+  const owners = resolveOwners(db);
+  const primaryOwner = owners[0];
 
   interface TempAcct {
     id: string;
-    txGroup: TxGroup;
-    txGroupName: string;
+    ownerId: string;
+    ownerName: string;
     group: string;
     name: string;
     label: string;
@@ -963,11 +995,9 @@ export function buildNetWorthSeries(db: FinDb): NetWorthSeries | null {
   let through = "";
 
   for (const asset of liveAssets) {
-    const pf = pfMap.get(asset.portfolioId);
-    if (!pf) continue;
-    const role = classifyTrackedAsset(pf, asset, customGroupDefs);
-    if (!role) continue;
-    const share = (pf.ownership ?? 100) / 100;
+    const owner = pfMap.get(asset.portfolioId);
+    if (!owner) continue;
+    const share = (owner.ownership ?? 100) / 100;
     const pts = liveVals
       .filter((v) => v.assetId === asset.id)
       .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0))
@@ -980,15 +1010,15 @@ export function buildNetWorthSeries(db: FinDb): NetWorthSeries | null {
 
     const linkedAcc = asset.mmAccountId ? accById.get(asset.mmAccountId) : undefined;
     const snapCurIso = (linkedAcc ? curById.get(linkedAcc.currencyId)?.iso : undefined) || mainIso;
-    const customGrp = role.group === DEFAULT_GROUP_ID ? null : (customGroupById.get(role.group) ?? null);
+    const nonPrimaryName = owner.id === primaryOwner.id ? null : owner.name;
 
     snapAccts.push({
       id: asset.id,
-      txGroup: role.group,
-      txGroupName: customGrp ? customGrp.name : defaultGroupName,
-      group: netWorthGroup(customGrp?.name ?? null, asset),
+      ownerId: owner.id,
+      ownerName: owner.name,
+      group: netWorthGroup(nonPrimaryName, asset),
       name: asset.name,
-      label: trackedAssetLabel(customGrp?.name ?? null, asset.name),
+      label: trackedAssetLabel(nonPrimaryName, asset.name),
       currencyIso: snapCurIso.toUpperCase(),
       first: pts[0].d,
       last: lastDate,
@@ -1064,8 +1094,8 @@ export function buildNetWorthSeries(db: FinDb): NetWorthSeries | null {
     }
     return {
       id: a.id,
-      txGroup: a.txGroup,
-      txGroupName: a.txGroupName,
+      ownerId: a.ownerId,
+      ownerName: a.ownerName,
       group: a.group,
       name: a.name,
       label: a.label,
@@ -1140,18 +1170,17 @@ export function buildNetWorthSeries(db: FinDb): NetWorthSeries | null {
       const vals = valuesByAcc.get(a.id)!;
       const hasAnyValue = vals.some((v) => Math.abs(v) >= 0.01);
       if (!hasAnyValue) continue;
-      const customGrp = findLedgerAccountCustomGroup(a, customGroupDefs);
-      const txGroup: TxGroup = customGrp ? customGrp.id : DEFAULT_GROUP_ID;
-      const txGroupName = customGrp ? customGrp.name : defaultGroupName;
-      const group = customGrp ? `${customGrp.name} Cash` : "Cash";
+      const owner = resolveAccountOwner(a, owners);
+      const nonPrimaryName = owner.id === primaryOwner.id ? null : owner.name;
+      const group = nonPrimaryName ? `${nonPrimaryName} Cash` : "Cash";
       const curIso = (curById.get(a.currencyId)?.iso || mainIso).toUpperCase();
       accounts.push({
         id: `ledger_${a.id}`,
-        txGroup,
-        txGroupName,
+        ownerId: owner.id,
+        ownerName: owner.name,
         group,
         name: a.name,
-        label: trackedAssetLabel(customGrp?.name ?? null, a.name),
+        label: trackedAssetLabel(nonPrimaryName, a.name),
         currencyIso: curIso,
         source: "ledger",
         first: ledgerFirstByAcc.get(a.id) ?? first,
@@ -1164,18 +1193,12 @@ export function buildNetWorthSeries(db: FinDb): NetWorthSeries | null {
 
   if (accounts.length === 0) return null;
 
-  const presentGroupIds = new Set(accounts.map((a) => a.txGroup));
-  const groups: NetWorthGroupMeta[] = [];
-  if (presentGroupIds.has(DEFAULT_GROUP_ID)) {
-    groups.push({ id: DEFAULT_GROUP_ID, name: defaultGroupName });
-  }
-  for (const g of customGroupDefs) {
-    if (presentGroupIds.has(g.id)) {
-      groups.push({ id: g.id, name: g.name });
-    }
-  }
+  const presentOwnerIds = new Set(accounts.map((a) => a.ownerId));
+  const nwOwners: NetWorthOwnerMeta[] = owners
+    .filter((o) => presentOwnerIds.has(o.id))
+    .map((o) => ({ id: o.id, name: o.name }));
 
-  return { through, months, groups, accounts };
+  return { through, months, owners: nwOwners, accounts };
 }
 
 export interface BoxPlotStats {

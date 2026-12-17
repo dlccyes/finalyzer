@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
-import { RefreshCw, Upload, Download, Github, Layers, Tags, ChevronRight, SlidersHorizontal, Users } from "lucide-react";
-import { resolveCustomGroups, resolveDefaultGroupName, type CategoryKind, type FinDb, type ThemeMode } from "@finalyzer/core";
+import { RefreshCw, Upload, Download, Github, Layers, Tags, ChevronRight, SlidersHorizontal, Users, UserCheck } from "lucide-react";
+import { resolveCustomGroups, resolveDefaultGroupName, resolveOwners, type CategoryKind, type FinDb, type ThemeMode } from "@finalyzer/core";
 import { clearAllLocalData, saveSettings } from "../data/db";
 import { AccountGroupManagerSheet } from "../components/AccountGroupManagerSheet";
 import { CategoryManagerPanel } from "../components/CategoryManagerSheet";
 import { GroupManagerSheet } from "../components/GroupManagerSheet";
+import { OwnerManagerSheet } from "../components/OwnerManagerSheet";
 import { SmoothingRulesSheet } from "../components/SmoothingRulesSheet";
 import {
   backupToGitHub,
@@ -57,11 +58,13 @@ export function SettingsScreen({ db, onToast, onOfferUpdate }: SettingsScreenPro
   const [ghBranch, setGhBranch] = useState(db.settings.github?.branch ?? DEFAULT_GITHUB_BRANCH);
   const [ghToken, setGhToken] = useState("");
   const [manageGroupsOpen, setManageGroupsOpen] = useState(false);
+  const [manageOwnersOpen, setManageOwnersOpen] = useState(false);
   const [manageTxGroupsOpen, setManageTxGroupsOpen] = useState(false);
   const [manageCatsKind, setManageCatsKind] = useState<CategoryKind | null>(null);
   const [manageSmoothingOpen, setManageSmoothingOpen] = useState(false);
 
-  // Profile & custom groups
+  // Profile, owners & custom groups
+  const owners = useMemo(() => resolveOwners(db), [db]);
   const customGroups = useMemo(() => resolveCustomGroups(db), [db]);
   const defaultGroupName = useMemo(
     () => resolveDefaultGroupName(db.settings.groupRules),
@@ -98,6 +101,16 @@ export function SettingsScreen({ db, onToast, onOfferUpdate }: SettingsScreenPro
               <span className="muted-sm">
                 {db.accounts.filter((a) => !a.deletedAt && a.status !== "deleted").length} accounts ·{" "}
                 {db.assetGroups.filter((g) => !g.deletedAt).length} groups · add, edit, hide, reorder
+              </span>
+            </span>
+            <ChevronRight size={17} className="picker-trigger-chev" />
+          </button>
+          <button type="button" className="settings-nav-row" onClick={() => setManageOwnersOpen(true)}>
+            <span className="settings-nav-icon"><UserCheck size={18} /></span>
+            <span className="settings-nav-text">
+              <strong>Owners</strong>
+              <span className="muted-sm">
+                {owners.length} owner{owners.length === 1 ? "" : "s"} ({owners.map((o) => o.name).join(", ")}) · partitions Net Worth
               </span>
             </span>
             <ChevronRight size={17} className="picker-trigger-chev" />
@@ -514,6 +527,10 @@ export function SettingsScreen({ db, onToast, onOfferUpdate }: SettingsScreenPro
 
       {manageGroupsOpen && (
         <AccountGroupManagerSheet db={db} onClose={() => setManageGroupsOpen(false)} />
+      )}
+
+      {manageOwnersOpen && (
+        <OwnerManagerSheet db={db} onClose={() => setManageOwnersOpen(false)} />
       )}
 
       {manageCatsKind && (

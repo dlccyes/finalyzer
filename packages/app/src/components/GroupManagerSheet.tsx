@@ -12,7 +12,7 @@ import {
 import { saveSettings, updateTransactionsBatch, upsertPortfolio } from "../data/db";
 import { AccountPickerSheet } from "./AccountPickerSheet";
 import { CategoryPickerSheet } from "./CategoryPickerSheet";
-import { PortfolioManagerSheet } from "./PortfolioManagerSheet";
+import { OwnerManagerSheet } from "./OwnerManagerSheet";
 import { TransactionSheet } from "./TransactionSheet";
 import { usd } from "../utils/format";
 import { useBackHandler } from "../utils/backStack";
@@ -296,7 +296,7 @@ export function GroupManagerSheet({ db, onClose, onToast }: GroupManagerSheetPro
     });
     setPortfolioIds((cur) => (cur.includes(saved.id) ? cur : [...cur, saved.id]));
     setNewPfName("");
-    onToast?.(`Created portfolio "${trimmed}"`);
+    onToast?.(`Created owner "${trimmed}"`);
   };
 
   const accountsSummary = useMemo(() => {
@@ -349,8 +349,8 @@ export function GroupManagerSheet({ db, onClose, onToast }: GroupManagerSheetPro
             <h3>{editing ? (editing === "new" ? "New Group" : `Edit ${editing.name}`) : "Transaction Groups"}</h3>
             <p className="muted-sm">
               {editing
-                ? "Tap any row to multi-select accounts, categories, portfolios, or tx overrides."
-                : "Ordered first-match rules: per-tx override, then groups #1..N, then fallback else."}
+                ? "Matches Stats rows if ANY selected owner, account, category, or tx override hits (OR)."
+                : "Stats cashflow rules: per-tx override, then groups #1..N (if / else if), then fallback else."}
             </p>
           </div>
           <button
@@ -381,9 +381,9 @@ export function GroupManagerSheet({ db, onClose, onToast }: GroupManagerSheetPro
                   {customGroups.map((g, idx) => {
                     const txCount = txOverridesForGroup(g.id, g.txIds).length;
                     const parts = [
+                      g.portfolioIds.length ? `${g.portfolioIds.length} owner${g.portfolioIds.length === 1 ? "" : "s"}` : "",
                       g.accountIds.length ? `${g.accountIds.length} account${g.accountIds.length === 1 ? "" : "s"}` : "",
                       g.categoryIds.length ? `${g.categoryIds.length} categor${g.categoryIds.length === 1 ? "y" : "ies"}` : "",
-                      g.portfolioIds.length ? `${g.portfolioIds.length} portfolio${g.portfolioIds.length === 1 ? "" : "s"}` : "",
                       txCount ? `${txCount} tx override${txCount === 1 ? "" : "s"}` : "",
                     ].filter(Boolean);
                     return (
@@ -420,7 +420,7 @@ export function GroupManagerSheet({ db, onClose, onToast }: GroupManagerSheetPro
                           <span className="settings-nav-text">
                             <strong>{g.name}</strong>
                             <span className="muted-sm">
-                              {parts.length > 0 ? parts.join(" · ") : "No accounts, categories, or portfolios selected"}
+                              {parts.length > 0 ? parts.join(" · ") : "No owners, accounts, or categories selected"}
                             </span>
                           </span>
                           <ChevronRight size={17} className="muted-icon" />
@@ -509,15 +509,15 @@ export function GroupManagerSheet({ db, onClose, onToast }: GroupManagerSheetPro
                 </div>
               </div>
 
-              {/* Portfolios (multi-select Portfolio picker) */}
+              {/* Owners (multi-select Owner picker) */}
               <div
                 className={`mm-form-row clickable ${picker === "portfolios" ? "focused" : ""}`}
                 onClick={() => setPicker("portfolios")}
               >
-                <span className="mm-form-label">Portfolios</span>
+                <span className="mm-form-label">Owners</span>
                 <div className="mm-form-field mm-acc-line">
                   <span className={portfoliosSummary ? "mm-field-text" : "mm-field-placeholder"}>
-                    {portfoliosSummary || "Select portfolios"}
+                    {portfoliosSummary || "Select owners"}
                   </span>
                   {portfolioIds.length > 0 && <span className="badge">{portfolioIds.length}</span>}
                 </div>
@@ -631,7 +631,7 @@ export function GroupManagerSheet({ db, onClose, onToast }: GroupManagerSheetPro
         />
       )}
 
-      {/* Multi-select Portfolios Picker */}
+      {/* Multi-select Owners Picker */}
       {picker === "portfolios" && (
         <div
           className="modal-backdrop picker-backdrop"
@@ -639,14 +639,14 @@ export function GroupManagerSheet({ db, onClose, onToast }: GroupManagerSheetPro
             if (e.target === e.currentTarget) setPicker(null);
           }}
         >
-          <div className="modal-sheet split-picker-sheet" role="dialog" aria-modal="true" aria-label="Select Portfolios">
+          <div className="modal-sheet split-picker-sheet" role="dialog" aria-modal="true" aria-label="Select Owners">
             <div className="split-picker-bar">
-              <strong>Snapshot Portfolios</strong>
+              <strong>Owners</strong>
               <div className="modal-header-actions">
                 <button
                   type="button"
                   className="icon-btn"
-                  title="Manage portfolios"
+                  title="Manage owners"
                   onClick={() => setPicker("managePortfolios")}
                 >
                   <Pencil size={17} />
@@ -680,7 +680,7 @@ export function GroupManagerSheet({ db, onClose, onToast }: GroupManagerSheetPro
                   type="text"
                   value={newPfName}
                   onChange={(e) => setNewPfName(e.target.value)}
-                  placeholder="New portfolio name (e.g. joint)"
+                  placeholder="New owner name (e.g. Joint)"
                   onKeyDown={(e) => {
                     if (e.key === "Enter") void handleAddPortfolio();
                   }}
@@ -700,7 +700,7 @@ export function GroupManagerSheet({ db, onClose, onToast }: GroupManagerSheetPro
       )}
 
       {picker === "managePortfolios" && (
-        <PortfolioManagerSheet db={db} onClose={() => setPicker("portfolios")} />
+        <OwnerManagerSheet db={db} onClose={() => setPicker("portfolios")} />
       )}
 
       {/* Searchable Multi-select Transaction Overrides Picker */}

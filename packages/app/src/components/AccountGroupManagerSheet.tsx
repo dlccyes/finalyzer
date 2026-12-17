@@ -1,6 +1,13 @@
 import { useMemo, useState } from "react";
-import { ArrowUpDown, Check, Edit2, Eye, EyeOff, GripVertical, Plus, Trash2, X } from "lucide-react";
-import type { Account, AssetGroup, AssetGroupType, FinDb } from "@finalyzer/core";
+import { ArrowUpDown, Check, Edit2, Eye, EyeOff, GripVertical, Plus, Trash2, User, X } from "lucide-react";
+import {
+  resolveAccountOwner,
+  resolveOwners,
+  type Account,
+  type AssetGroup,
+  type AssetGroupType,
+  type FinDb,
+} from "@finalyzer/core";
 import {
   deleteAccount,
   deleteAssetGroup,
@@ -10,6 +17,7 @@ import {
   upsertAssetGroup,
 } from "../data/db";
 import { AccountPickerSheet, ASSET_GROUP_TYPES, groupTypeIcon } from "./AccountPickerSheet";
+import { OwnerManagerSheet } from "./OwnerManagerSheet";
 import { PickerField, PickerSheet, PillSelector } from "./PickerSheet";
 import { useBackHandler } from "../utils/backStack";
 import { useDragReorder } from "../utils/useDragReorder";
@@ -44,17 +52,20 @@ export function AccountGroupManagerSheet({
     () => db.accounts.filter((a) => !a.deletedAt && a.status !== "deleted").sort((a, b) => a.order - b.order),
     [db.accounts],
   );
+  const owners = useMemo(() => resolveOwners(db), [db]);
+  const primaryOwner = owners[0];
 
   // Account editor state
   const [editingAcc, setEditingAcc] = useState<Account | "new" | null>(null);
   const [accName, setAccName] = useState("");
   const [accGroupId, setAccGroupId] = useState("");
   const [accCurId, setAccCurId] = useState("");
+  const [accOwnerId, setAccOwnerId] = useState("");
   const [accStatus, setAccStatus] = useState<"active" | "hidden">("active");
   const [accLinkedId, setAccLinkedId] = useState("");
   const [accOpening, setAccOpening] = useState("0");
   const [accMemo, setAccMemo] = useState("");
-  const [accSubPicker, setAccSubPicker] = useState<"group" | "currency" | "linked" | null>(null);
+  const [accSubPicker, setAccSubPicker] = useState<"group" | "currency" | "owner" | "manageOwners" | "linked" | null>(null);
 
   // Group editor state (simplified: Name + Icon/Category + Debit roll-up toggle — no confusing 2-layer jargon)
   const [editingGrp, setEditingGrp] = useState<AssetGroup | "new" | null>(null);
@@ -68,6 +79,7 @@ export function AccountGroupManagerSheet({
       setAccName("");
       setAccGroupId(defaultGroupId ?? groups[0]?.id ?? "");
       setAccCurId(currencies[0]?.id ?? "");
+      setAccOwnerId(primaryOwner.id);
       setAccStatus("active");
       setAccLinkedId("");
       setAccOpening("0");
@@ -77,6 +89,7 @@ export function AccountGroupManagerSheet({
       setAccName(a.name);
       setAccGroupId(a.groupId);
       setAccCurId(a.currencyId);
+      setAccOwnerId(resolveAccountOwner(a, owners).id);
       setAccStatus(a.status === "hidden" ? "hidden" : "active");
       setAccLinkedId(a.linkedAccountId ?? "");
       setAccOpening(String(a.openingBalance || 0));
@@ -91,6 +104,7 @@ export function AccountGroupManagerSheet({
       name: accName.trim(),
       groupId: accGroupId,
       currencyId: accCurId,
+      ownerId: accOwnerId || primaryOwner.id,
       status: accStatus,
       linkedAccountId: accLinkedId || null,
       openingBalance: Number(accOpening) || 0,
@@ -220,6 +234,12 @@ export function AccountGroupManagerSheet({
                       valueLabel={selectedCur ? `${selectedCur.iso} (${selectedCur.symbol})` : ""}
                       onClick={() => setAccSubPicker("currency")}
                     />
+                    <PickerField
+                      label="Owner"
+                      valueLabel={(owners.find((o) => o.id === accOwnerId) ?? primaryOwner).name}
+                      icon={<User size={15} />}
+                      onClick={() => setAccSubPicker("owner")}
+                    />
                     <div className="field-grid-2">
                       <div className="field-row">
                         <label>Opening Balance</label>
@@ -313,6 +333,9 @@ export function AccountGroupManagerSheet({
                                 <div className="cat-mgr-title" style={{ flex: 1 }}>
                                   <span className="sub-name">
                                     {a.name}
+                                    {resolveAccountOwner(a, owners).id !== primaryOwner.id && (
+                                      <span className="badge">{resolveAccountOwner(a, owners).name}</span>
+                                    )}
                                     {a.status === "hidden" && <span className="badge">Hidden</span>}
                                   </span>
                                   <span className="muted-sm">{cur?.iso ?? "USD"}</span>
@@ -499,6 +522,29 @@ export function AccountGroupManagerSheet({
           onSelect={setAccCurId}
           onClose={() => setAccSubPicker(null)}
         />
+      )}
+
+      {accSubPicker === "owner" && (
+        <PickerSheet
+          title="Owner"
+          value={accOwnerId || primaryOwner.id}
+          options={owners.map((o, idx) => ({
+            value: o.id,
+            label: o.name,
+            subtitle: idx === 0 ? "Primary owner" : undefined,
+            icon: <User size={15} />,
+          }))}
+          headerAction={{
+            label: "Manage Owners",
+            onClick: () => setAccSubPicker("manageOwners"),
+          }}
+          onSelect={setAccOwnerId}
+          onClose={() => setAccSubPicker(null)}
+        />
+      )}
+
+      {accSubPicker === "manageOwners" && (
+        <OwnerManagerSheet db={db} onClose={() => setAccSubPicker("owner")} />
       )}
 
       {accSubPicker === "linked" && (

@@ -20,6 +20,7 @@ import {
   DEFAULT_GROUP_ID,
   resolveCustomGroups,
   resolveDefaultGroupName,
+  resolveOwners,
   shiftMonths,
   todayIso,
   type BoxPlotStats,
@@ -256,6 +257,7 @@ export function LedgerScreen({
   const liveTxById = useMemo(() => new Map(liveTxs.map((t) => [t.id, t])), [liveTxs]);
 
   const customGroups = useMemo(() => resolveCustomGroups(db), [db]);
+  const owners = useMemo(() => resolveOwners(db), [db]);
   const defaultGroupName = useMemo(
     () => resolveDefaultGroupName(db.settings.groupRules),
     [db.settings.groupRules],
@@ -272,9 +274,9 @@ export function LedgerScreen({
   const scopedTxs = useMemo(() => {
     if (groupFilter === "all") return liveTxs;
     return liveTxs.filter(
-      (t) => classifyTransaction(t, accMap, catMap, db.settings.groupRules, customGroups) === groupFilter,
+      (t) => classifyTransaction(t, accMap, catMap, db.settings.groupRules, customGroups, owners) === groupFilter,
     );
-  }, [liveTxs, groupFilter, accMap, catMap, db.settings.groupRules, customGroups]);
+  }, [liveTxs, groupFilter, accMap, catMap, db.settings.groupRules, customGroups, owners]);
 
   const monthTxs = useMemo(
     () => scopedTxs.filter((t) => t.date.startsWith(ym)).sort(sortTxsNewest),
@@ -385,7 +387,7 @@ export function LedgerScreen({
       if (searchDateBounds && (t.date < searchDateBounds[0] || t.date > searchDateBounds[1])) return false;
       if (searchType !== "all" && t.type !== searchType) return false;
       if (searchGroup !== "all") {
-        if (classifyTransaction(t, accMap, catMap, db.settings.groupRules, customGroups) !== searchGroup) return false;
+        if (classifyTransaction(t, accMap, catMap, db.settings.groupRules, customGroups, owners) !== searchGroup) return false;
       }
       if (searchCategoryId && (!t.categoryId || !matchCatIds.has(t.categoryId))) return false;
       if (searchAccountId && t.accountId !== searchAccountId && t.toAccountId !== searchAccountId) return false;
@@ -431,6 +433,7 @@ export function LedgerScreen({
     searchMinAmt,
     searchMaxAmt,
     searchSort,
+    owners,
     accMap,
     catMap,
     db.categories,

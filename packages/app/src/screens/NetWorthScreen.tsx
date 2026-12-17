@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import type { EChartsCoreOption } from "echarts";
-import { buildNetWorthSeries, DEFAULT_GROUP_ID, type FinDb, type PeriodPreset, type TxGroup } from "@finalyzer/core";
+import { buildNetWorthSeries, type FinDb, type PeriodPreset } from "@finalyzer/core";
 import { EChart, cssVar } from "../components/EChart";
 import { fmtDay, fmtMonth, fmtShortMonth, formatDelta, pct, shortMoney, usd } from "../utils/format";
 
@@ -16,7 +16,7 @@ const PALETTE = ["#5c7cfa", "#20c997", "#fcc419", "#ff6b6b", "#cc5de8", "#22b8cf
 export function NetWorthScreen({ db }: NetWorthScreenProps) {
   const nw = useMemo(() => buildNetWorthSeries(db), [db]);
 
-  const [groupFilter, setGroupFilter] = useState<"all" | TxGroup>(DEFAULT_GROUP_ID);
+  const [ownerFilter, setOwnerFilter] = useState<string>("");
   const [curFilter, setCurFilter] = useState<CurrencyFilter>("USD");
   const [range, setRange] = useState<PeriodPreset>("ALL");
   const [cfrom, setCfrom] = useState("");
@@ -26,21 +26,21 @@ export function NetWorthScreen({ db }: NetWorthScreenProps) {
   const [view, setView] = useState<"pie" | "list">("pie");
   const [level, setLevel] = useState<"group" | "account">("group");
 
-  const nwGroups = useMemo(() => nw?.groups ?? [], [nw]);
+  const nwOwners = useMemo(() => nw?.owners ?? [], [nw]);
 
-  const effectiveGroup: "all" | TxGroup =
-    groupFilter === "all" || nwGroups.some((g) => g.id === groupFilter)
-      ? groupFilter
-      : (nwGroups[0]?.id ?? DEFAULT_GROUP_ID);
+  const effectiveOwner: string =
+    ownerFilter === "all" || nwOwners.some((o) => o.id === ownerFilter)
+      ? ownerFilter
+      : (nwOwners[0]?.id ?? "all");
 
   const filteredAccts = useMemo(() => {
     if (!nw) return [];
     return nw.accounts.filter(
       (a) =>
-        (effectiveGroup === "all" || a.txGroup === effectiveGroup) &&
+        (effectiveOwner === "all" || a.ownerId === effectiveOwner) &&
         (curFilter === "ALL" || a.currencyIso === curFilter),
     );
-  }, [nw, effectiveGroup, curFilter]);
+  }, [nw, effectiveOwner, curFilter]);
 
   const span = useMemo<[number, number]>(() => {
     if (!nw || filteredAccts.length === 0) return [0, 0];
@@ -108,26 +108,26 @@ export function NetWorthScreen({ db }: NetWorthScreenProps) {
     <div className="card filter-card">
       <div className="nw-filter-row">
         <div className="seg-tabs">
-          {nwGroups.map((g) => (
+          {nwOwners.map((o) => (
             <button
-              key={g.id}
+              key={o.id}
               type="button"
-              className={effectiveGroup === g.id ? "active" : ""}
+              className={effectiveOwner === o.id ? "active" : ""}
               onClick={() => {
-                setGroupFilter(g.id);
+                setOwnerFilter(o.id);
                 setScopeKey(null);
                 setSelMonthIdx(null);
               }}
             >
-              {g.name}
+              {o.name}
             </button>
           ))}
-          {nwGroups.length > 1 && (
+          {nwOwners.length > 1 && (
             <button
               type="button"
-              className={effectiveGroup === "all" ? "active" : ""}
+              className={effectiveOwner === "all" ? "active" : ""}
               onClick={() => {
-                setGroupFilter("all");
+                setOwnerFilter("all");
                 setScopeKey(null);
                 setSelMonthIdx(null);
               }}
@@ -193,7 +193,7 @@ export function NetWorthScreen({ db }: NetWorthScreenProps) {
         <div className="card empty-card">
           <h3>No {curFilter === "ALL" ? "" : `${curFilter} `}Accounts</h3>
           <p className="muted-sm">
-            No {curFilter === "ALL" ? "" : `${curFilter} `}accounts found in this group. Switch currency or group above.
+            No {curFilter === "ALL" ? "" : `${curFilter} `}accounts found for this owner. Switch currency or owner above.
           </p>
         </div>
       </div>

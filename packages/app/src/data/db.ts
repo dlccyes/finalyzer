@@ -375,9 +375,85 @@ export async function upsertPortfolio(
 export async function deletePortfolio(id: string): Promise<void> {
   await updateDb((db, now) => {
     const p = db.portfolios.find((x) => x.id === id);
-    if (p) {
-      p.deletedAt = now;
-      p.updatedAt = now;
+    if (!p) return;
+    const remaining = db.portfolios
+      .filter((x) => !x.deletedAt && x.id !== id)
+      .sort((a, b) => a.order - b.order);
+    const fallbackId = remaining[0]?.id;
+    if (fallbackId) {
+      for (const a of db.accounts) {
+        if (!a.deletedAt && a.ownerId === id) {
+          a.ownerId = fallbackId;
+          a.updatedAt = now;
+        }
+      }
+      for (const ta of db.trackedAssets) {
+        if (!ta.deletedAt && ta.portfolioId === id) {
+          ta.portfolioId = fallbackId;
+          ta.updatedAt = now;
+        }
+      }
+    }
+    if (db.settings.groupRules.customGroups) {
+      for (const g of db.settings.groupRules.customGroups) {
+        if (g.portfolioIds.includes(id)) {
+          g.portfolioIds = g.portfolioIds.filter((pid) => pid !== id);
+          db.settings.updatedAt = now;
+        }
+      }
+    }
+    p.deletedAt = now;
+    p.updatedAt = now;
+  });
+}
+
+export async function assignOwnerItems(
+  ownerId: string,
+  selectedAccountIds: string[],
+  selectedAssetIds: string[],
+): Promise<void> {
+  await updateDb((db, now) => {
+    const liveOwners = db.portfolios
+      .filter((p) => !p.deletedAt)
+      .sort((a, b) => a.order - b.order);
+    const primaryId = liveOwners[0]?.id;
+    if (!primaryId) return;
+    const liveOwnerIds = new Set(liveOwners.map((p) => p.id));
+    const accSet = new Set(selectedAccountIds);
+    const assetSet = new Set(selectedAssetIds);
+    const fallbackOnUncheck =
+      ownerId !== primaryId
+        ? primaryId
+        : liveOwners.length === 2
+          ? liveOwners[1].id
+          : null;
+
+    for (const a of db.accounts) {
+      if (a.deletedAt || a.status === "deleted") continue;
+      const curOwner = a.ownerId && liveOwnerIds.has(a.ownerId) ? a.ownerId : primaryId;
+      if (accSet.has(a.id)) {
+        if (a.ownerId !== ownerId) {
+          a.ownerId = ownerId;
+          a.updatedAt = now;
+        }
+      } else if (curOwner === ownerId && fallbackOnUncheck && fallbackOnUncheck !== ownerId) {
+        a.ownerId = fallbackOnUncheck;
+        a.updatedAt = now;
+      }
+    }
+
+    for (const ta of db.trackedAssets) {
+      if (ta.deletedAt || ta.isCash || ta.kind === "cash") continue;
+      const curOwner = liveOwnerIds.has(ta.portfolioId) ? ta.portfolioId : primaryId;
+      if (assetSet.has(ta.id)) {
+        if (ta.portfolioId !== ownerId) {
+          ta.portfolioId = ownerId;
+          ta.updatedAt = now;
+        }
+      } else if (curOwner === ownerId && fallbackOnUncheck && fallbackOnUncheck !== ownerId) {
+        ta.portfolioId = fallbackOnUncheck;
+        ta.updatedAt = now;
+      }
     }
   });
 }

@@ -1,7 +1,7 @@
 import usTaxConfig from "./tax-rates/US.json";
 import twTaxConfig from "./tax-rates/TW.json";
 import type { FinDb } from "./model";
-import { addDaysIso, buildAccountingDataset, buildNetWorthSeries, DEFAULT_GROUP_ID } from "./analytics";
+import { addDaysIso, buildAccountingDataset, buildNetWorthSeries, resolvePrimaryOwner } from "./analytics";
 
 export const US_PRE_TAX_401K_LIMIT = 24_500;
 
@@ -315,6 +315,7 @@ export interface LiveFirePrefill {
 
 export function currentInfoFromDb(db: FinDb, currencyIso: string = "USD"): LiveFirePrefill {
   const nw = buildNetWorthSeries(db);
+  const primaryOwnerId = resolvePrimaryOwner(db).id;
   const targetCur = currencyIso.toUpperCase();
   const netWorth =
     nw && nw.months.length > 0
@@ -324,7 +325,7 @@ export function currentInfoFromDb(db: FinDb, currencyIso: string = "USD"): LiveF
               nw.accounts
                 .filter(
                   (a) =>
-                    a.txGroup === DEFAULT_GROUP_ID &&
+                    a.ownerId === primaryOwnerId &&
                     (targetCur === "ALL" || a.currencyIso === targetCur),
                 )
                 .reduce((s, a) => s + (a.values[a.values.length - 1] || 0), 0) * 100,

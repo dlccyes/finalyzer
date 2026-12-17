@@ -67,7 +67,7 @@ export function createEmptyDb(now = Date.now()): FinDb {
     ],
     transactions: [],
     portfolios: [
-      { id: "pf_me", name: "me", ownership: 100, order: 0, updatedAt: now },
+      { id: "pf_me", name: "Personal", ownership: 100, order: 0, updatedAt: now },
     ],
     trackedAssets: [],
     valuations: [],

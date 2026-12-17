@@ -35,6 +35,8 @@ export interface Account extends SyncEntity {
   name: string;
   currencyId: string;
   openingBalance: number;
+  /** Owner ID (references `db.portfolios`; null/undefined defaults to the primary owner) */
+  ownerId?: string | null;
   /** For debit cards: the bank account they draw from. For credit cards: payment account. */
   linkedAccountId?: string | null;
   memo?: string;
@@ -75,10 +77,13 @@ export interface Transaction extends SyncEntity {
 
 export interface Portfolio extends SyncEntity {
   name: string;
-  /** Ownership percentage 0..100 */
+  /** Legacy ownership share 0..100 (always 100 in UI) */
   ownership: number;
   order: number;
 }
+
+/** Semantic alias: Owners govern Net Worth across both ledger accounts and snapshot accounts. */
+export type Owner = Portfolio;
 
 export type TrackedAssetKind =
   | "brokerage"

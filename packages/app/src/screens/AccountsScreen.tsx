@@ -1,8 +1,10 @@
 import { useMemo, useState } from "react";
-import { Plus, Trash2, Edit2, CalendarCheck, X, Layers, Briefcase, ChevronDown, ChevronRight, GripVertical, ArrowUpDown, Check, SlidersHorizontal } from "lucide-react";
+import { Plus, Trash2, Edit2, CalendarCheck, X, Layers, Users, ChevronDown, ChevronRight, GripVertical, ArrowUpDown, Check, SlidersHorizontal } from "lucide-react";
 import {
   computeAccountRunningBalances,
   computeBalances,
+  resolveAccountOwner,
+  resolveOwners,
   todayIso,
   type Account,
   type FinDb,
@@ -27,7 +29,7 @@ import { usd } from "../utils/format";
 import { PickerField, PickerSheet, PillSelector } from "../components/PickerSheet";
 import { AccountPickerSheet, ASSET_GROUP_TYPES, groupTypeIcon } from "../components/AccountPickerSheet";
 import { AccountGroupManagerSheet } from "../components/AccountGroupManagerSheet";
-import { PortfolioManagerSheet } from "../components/PortfolioManagerSheet";
+import { OwnerManagerSheet } from "../components/OwnerManagerSheet";
 import { BrokerageDetailSheet } from "../components/BrokerageDetailSheet";
 import { CategoryManagerPanel } from "../components/CategoryManagerSheet";
 import { TransactionSheet } from "../components/TransactionSheet";
@@ -67,7 +69,8 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
 
   // Managers & Drill-downs
   const [manageGroupsOpen, setManageGroupsOpen] = useState(false);
-  const [managePortfoliosOpen, setManagePortfoliosOpen] = useState(false);
+  const [manageOwnersOpen, setManageOwnersOpen] = useState(false);
+  const [accOwnerFilter, setAccOwnerFilter] = useState<string>("all");
   const [inspectAccountId, setInspectAccountId] = useState<string | null>(null);
   const [inspectTxLimit, setInspectTxLimit] = useState(120);
   const [editingTx, setEditingTx] = useState<Transaction | "new" | null>(null);
@@ -77,6 +80,7 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
   const [accName, setAccName] = useState("");
   const [accGroupId, setAccGroupId] = useState("");
   const [accCurId, setAccCurId] = useState("");
+  const [accOwnerId, setAccOwnerId] = useState("");
   const [accStatus, setAccStatus] = useState<"active" | "hidden" | "deleted">("active");
   const [accLinkedId, setAccLinkedId] = useState("");
   const [accOpening, setAccOpening] = useState("0");
@@ -111,7 +115,7 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
   useBackHandler(() => setInspectAccountId(null), Boolean(inspectAccountId));
   useBackHandler(() => setEditingAccount(null), Boolean(editingAccount));
   useBackHandler(() => setAdjustTarget(null), Boolean(adjustTarget));
-  useBackHandler(() => setManagePortfoliosOpen(false), managePortfoliosOpen);
+  useBackHandler(() => setManageOwnersOpen(false), manageOwnersOpen);
   useBackHandler(() => setEditingAsset(null), Boolean(editingAsset));
   useBackHandler(() => setBatchOpen(false), batchOpen);
 
@@ -128,10 +132,8 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
     () => db.accounts.filter((a) => !a.deletedAt && a.status !== "deleted").sort((a, b) => a.order - b.order),
     [db.accounts],
   );
-  const livePortfolios = useMemo(
-    () => db.portfolios.filter((p) => !p.deletedAt).sort((a, b) => a.order - b.order),
-    [db.portfolios],
-  );
+  const liveOwners = useMemo(() => resolveOwners(db), [db]);
+  const primaryOwner = liveOwners[0];
   const liveAssets = useMemo(
     () =>
       db.trackedAssets
@@ -152,6 +154,9 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
       map.set(g.id, { groupId: g.id, groupName: g.name, groupType: g.type, items: [], totalMain: 0 });
     }
     for (const item of balances.items) {
+      if (accOwnerFilter !== "all" && resolveAccountOwner(item.account, liveOwners).id !== accOwnerFilter) {
+        continue;
+      }
       const gId = item.group?.id ?? "other";
       let entry = map.get(gId);
       if (!entry) {
@@ -167,8 +172,28 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
       entry.items.push(item);
       if (!item.isDebitRolled) entry.totalMain += item.balanceMain;
     }
-    return [...map.values()];
-  }, [balances, liveGroups]);
+    return [...map.values()].filter((g) => accOwnerFilter === "all" || g.items.length > 0);
+  }, [balances, liveGroups, accOwnerFilter, liveOwners]);
+
+  const accountTotals = useMemo(() => {
+    if (accOwnerFilter === "all") {
+      return {
+        assets: balances.totalAssetsMain,
+        liabilities: balances.totalLiabilitiesMain,
+        net: balances.netMain,
+      };
+    }
+    let assets = 0;
+    let liabilities = 0;
+    for (const grp of groupedBalances) {
+      for (const item of grp.items) {
+        if (item.isDebitRolled) continue;
+        if (item.balanceMain >= 0) assets += item.balanceMain;
+        else liabilities += Math.abs(item.balanceMain);
+      }
+    }
+    return { assets, liabilities, net: assets - liabilities };
+  }, [accOwnerFilter, balances, groupedBalances]);
 
   const openAccountEditor = (acc: Account | "new", prefillGroupId?: string) => {
     if (acc === "new") {
@@ -176,6 +201,7 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
       setAccName("");
       setAccGroupId(prefillGroupId ?? liveGroups[0]?.id ?? "");
       setAccCurId(liveCurrencies[0]?.id ?? "");
+      setAccOwnerId(accOwnerFilter !== "all" ? accOwnerFilter : primaryOwner.id);
       setAccStatus("active");
       setAccLinkedId("");
       setAccOpening("0");
@@ -185,6 +211,7 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
       setAccName(acc.name);
       setAccGroupId(acc.groupId);
       setAccCurId(acc.currencyId);
+      setAccOwnerId(resolveAccountOwner(acc, liveOwners).id);
       setAccStatus(acc.status);
       setAccLinkedId(acc.linkedAccountId ?? "");
       setAccOpening(String(acc.openingBalance || 0));
@@ -199,6 +226,7 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
       name: accName.trim(),
       groupId: accGroupId,
       currencyId: accCurId,
+      ownerId: accOwnerId || primaryOwner.id,
       status: accStatus,
       linkedAccountId: accLinkedId || null,
       openingBalance: Number(accOpening) || 0,
@@ -247,7 +275,7 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
     if (asset === "new") {
       setEditingAsset("new");
       setTaName("");
-      setTaPfId(livePortfolios[0]?.id ?? "pf_me");
+      setTaPfId(pfFilter !== "all" ? pfFilter : primaryOwner.id);
       setTaKind("brokerage");
       setTaMmAccountId("");
     } else {
@@ -407,19 +435,29 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
           <div className="summary-strip">
             <div className="strip-cell">
               <span className="eyebrow">Assets</span>
-              <span className="val amt-inc">{usd(balances.totalAssetsMain, 0)}</span>
+              <span className="val amt-inc">{usd(accountTotals.assets, 0)}</span>
             </div>
             <div className="strip-cell">
               <span className="eyebrow">Liabilities</span>
-              <span className="val amt-exp">{usd(balances.totalLiabilitiesMain, 0)}</span>
+              <span className="val amt-exp">{usd(accountTotals.liabilities, 0)}</span>
             </div>
             <div className="strip-cell">
               <span className="eyebrow">Total</span>
-              <span className="val">{usd(balances.netMain, 0)}</span>
+              <span className="val">{usd(accountTotals.net, 0)}</span>
             </div>
           </div>
 
           <div className="action-bar wrap">
+            {liveOwners.length > 1 && (
+              <PillSelector
+                value={accOwnerFilter}
+                onChange={setAccOwnerFilter}
+                options={[
+                  { value: "all", label: "All" },
+                  ...liveOwners.map((o) => ({ value: o.id, label: o.name })),
+                ]}
+              />
+            )}
             <label className="inline-check">
               <input type="checkbox" checked={showHidden} onChange={(e) => setShowHidden(e.target.checked)} />
               Show hidden
@@ -431,6 +469,9 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
                 onClick={() => setReorderAccountsMode((v) => !v)}
               >
                 {reorderAccountsMode ? <><Check size={14} /> Done</> : <><ArrowUpDown size={14} /> Reorder</>}
+              </button>
+              <button type="button" className="btn btn-sm" onClick={() => setManageOwnersOpen(true)}>
+                <Users size={14} /> Owners
               </button>
               <button type="button" className="btn btn-sm" onClick={() => setManageGroupsOpen(true)}>
                 <Layers size={14} /> Manage
@@ -551,6 +592,9 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
                           <div className="acc-info">
                             <div className="acc-name">
                               {item.account.name}
+                              {resolveAccountOwner(item.account, liveOwners).id !== primaryOwner.id && (
+                                <span className="badge">{resolveAccountOwner(item.account, liveOwners).name}</span>
+                              )}
                               {item.account.status !== "active" && (
                                 <span className="badge">{item.account.status}</span>
                               )}
@@ -678,7 +722,7 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
               onChange={setPfFilter}
               options={[
                 { value: "all", label: "All" },
-                ...livePortfolios.map((p) => ({ value: p.id, label: p.name })),
+                ...liveOwners.map((o) => ({ value: o.id, label: o.name })),
               ]}
             />
             <div className="row-actions">
@@ -691,8 +735,8 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
                   {reorderSnapshotsMode ? <><Check size={14} /> Done</> : <><ArrowUpDown size={14} /> Reorder</>}
                 </button>
               )}
-              <button type="button" className="btn btn-sm" onClick={() => setManagePortfoliosOpen(true)}>
-                <Briefcase size={14} /> Portfolios
+              <button type="button" className="btn btn-sm" onClick={() => setManageOwnersOpen(true)}>
+                <Users size={14} /> Owners
               </button>
               <button type="button" className="btn btn-sm" onClick={openBatchModal} disabled={liveAssets.length === 0}>
                 <CalendarCheck size={15} /> Month-End
@@ -715,7 +759,7 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
               <div className="acc-list">
                 {dnd.getOrdered(`snapshots:${pfFilter}`, filteredAssets, (a) => a.id).map((asset) => {
                   const snapListKey = `snapshots:${pfFilter}`;
-                  const pf = livePortfolios.find((p) => p.id === asset.portfolioId);
+                  const pf = liveOwners.find((p) => p.id === asset.portfolioId);
                   const vals = liveVals
                     .filter((v) => v.assetId === asset.id)
                     .sort((a, b) => (a.date > b.date ? -1 : 1));
@@ -802,7 +846,7 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
       {selectedAsset && (
         <BrokerageDetailSheet
           asset={selectedAsset}
-          portfolio={livePortfolios.find((p) => p.id === selectedAsset.portfolioId)}
+          portfolio={liveOwners.find((p) => p.id === selectedAsset.portfolioId)}
           linkedAccountName={
             selectedAsset.mmAccountId
               ? liveAccounts.find((a) => a.id === selectedAsset.mmAccountId)?.name ?? null
@@ -1014,6 +1058,15 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
               />
 
               <div className="field-row">
+                <label>Owner</label>
+                <PillSelector
+                  value={accOwnerId || primaryOwner.id}
+                  onChange={setAccOwnerId}
+                  options={liveOwners.map((o) => ({ value: o.id, label: o.name }))}
+                />
+              </div>
+
+              <div className="field-row">
                 <label>Opening Balance</label>
                 <input
                   type="number"
@@ -1150,9 +1203,9 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
         </div>
       )}
 
-      {/* Manage Portfolios Modal (aligned with Manage Accounts UI) */}
-      {managePortfoliosOpen && (
-        <PortfolioManagerSheet db={db} onClose={() => setManagePortfoliosOpen(false)} />
+      {/* Manage Owners Modal (aligned with Manage Accounts UI) */}
+      {manageOwnersOpen && (
+        <OwnerManagerSheet db={db} onClose={() => setManageOwnersOpen(false)} />
       )}
 
       {/* Brokerage Account Editor Modal */}
@@ -1200,11 +1253,11 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
               </div>
 
               <div className="field-row">
-                <label>Portfolio</label>
+                <label>Owner</label>
                 <PillSelector
                   value={taPfId}
                   onChange={setTaPfId}
-                  options={livePortfolios.map((p) => ({
+                  options={liveOwners.map((p) => ({
                     value: p.id,
                     label: p.name,
                   }))}
@@ -1272,7 +1325,7 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
               </div>
               <div className="batch-list">
                 {liveAssets.map((a) => {
-                  const pf = livePortfolios.find((p) => p.id === a.portfolioId);
+                  const pf = liveOwners.find((p) => p.id === a.portfolioId);
                   const row = batchValues[a.id] ?? { qty: "", debt: "0" };
                   return (
                     <div key={a.id} className="batch-row">
