@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { ArrowDown, ArrowUp, Check, ChevronRight, Plus, Search, Trash2, X } from "lucide-react";
+import { ArrowDown, ArrowUp, Check, ChevronRight, Pencil, Plus, Search, Trash2, X } from "lucide-react";
 import {
   newId,
   resolveCustomGroups,
@@ -12,6 +12,7 @@ import {
 import { saveSettings, updateTransactionsBatch, upsertPortfolio } from "../data/db";
 import { AccountPickerSheet } from "./AccountPickerSheet";
 import { CategoryPickerSheet } from "./CategoryPickerSheet";
+import { PortfolioManagerSheet } from "./PortfolioManagerSheet";
 import { TransactionSheet } from "./TransactionSheet";
 import { usd } from "../utils/format";
 import { useBackHandler } from "../utils/backStack";
@@ -43,7 +44,7 @@ export function GroupManagerSheet({ db, onClose, onToast }: GroupManagerSheetPro
   const [defaultGroupName, setDefaultGroupName] = useState(currentDefaultName);
 
   // Sub-pickers matching TransactionSheet UI (multi-select)
-  const [picker, setPicker] = useState<"accounts" | "categories" | "portfolios" | "txs" | null>(null);
+  const [picker, setPicker] = useState<"accounts" | "categories" | "portfolios" | "managePortfolios" | "txs" | null>(null);
   const [catPickerKind, setCatPickerKind] = useState<CategoryKind>("expense");
   const [txQuery, setTxQuery] = useState("");
   const [txTab, setTxTab] = useState<"all" | "selected">("all");
@@ -642,6 +643,14 @@ export function GroupManagerSheet({ db, onClose, onToast }: GroupManagerSheetPro
             <div className="split-picker-bar">
               <strong>Snapshot Portfolios</strong>
               <div className="modal-header-actions">
+                <button
+                  type="button"
+                  className="icon-btn"
+                  title="Manage portfolios"
+                  onClick={() => setPicker("managePortfolios")}
+                >
+                  <Pencil size={17} />
+                </button>
                 <button type="button" className="btn btn-sm btn-primary" onClick={() => setPicker(null)}>
                   Done ({portfolioIds.length})
                 </button>
@@ -660,9 +669,6 @@ export function GroupManagerSheet({ db, onClose, onToast }: GroupManagerSheetPro
                     >
                       <span className="picker-row-main">
                         <span className="picker-row-label">{pf.name}</span>
-                        {pf.ownership !== 100 && (
-                          <span className="picker-row-sub">{pf.ownership}% ownership</span>
-                        )}
                       </span>
                       {isSel && <Check size={16} className="picker-check" />}
                     </button>
@@ -691,6 +697,10 @@ export function GroupManagerSheet({ db, onClose, onToast }: GroupManagerSheetPro
             </div>
           </div>
         </div>
+      )}
+
+      {picker === "managePortfolios" && (
+        <PortfolioManagerSheet db={db} onClose={() => setPicker("portfolios")} />
       )}
 
       {/* Searchable Multi-select Transaction Overrides Picker */}

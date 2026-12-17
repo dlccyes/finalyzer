@@ -6,7 +6,6 @@ import {
   todayIso,
   type Account,
   type FinDb,
-  type Portfolio,
   type TrackedAsset,
   type TrackedAssetKind,
   type Transaction,
@@ -14,14 +13,12 @@ import {
 import {
   deleteAccount,
   deleteCurrency,
-  deletePortfolio,
   deleteTrackedAsset,
   reorderAccounts,
   reorderAssetGroups,
   reorderTrackedAssets,
   upsertAccount,
   upsertCurrency,
-  upsertPortfolio,
   upsertTrackedAsset,
   upsertTransaction,
   upsertValuationsBatch,
@@ -30,6 +27,7 @@ import { usd } from "../utils/format";
 import { PickerField, PickerSheet, PillSelector } from "../components/PickerSheet";
 import { AccountPickerSheet, ASSET_GROUP_TYPES, groupTypeIcon } from "../components/AccountPickerSheet";
 import { AccountGroupManagerSheet } from "../components/AccountGroupManagerSheet";
+import { PortfolioManagerSheet } from "../components/PortfolioManagerSheet";
 import { BrokerageDetailSheet } from "../components/BrokerageDetailSheet";
 import { CategoryManagerPanel } from "../components/CategoryManagerSheet";
 import { TransactionSheet } from "../components/TransactionSheet";
@@ -94,10 +92,6 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
   const [newCurRate, setNewCurRate] = useState("1");
 
   // Brokerage Snapshots (Portfolio + Accounts)
-  const [newPfName, setNewPfName] = useState("");
-  const [newPfOwn, setNewPfOwn] = useState("100");
-  const [editingPf, setEditingPf] = useState<Portfolio | null>(null);
-
   const [pfFilter, setPfFilter] = useState<string>("all");
   const [selectedAssetId, setSelectedAssetId] = useState<string | null>(null);
   const [editingAsset, setEditingAsset] = useState<TrackedAsset | "new" | null>(null);
@@ -684,7 +678,7 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
               onChange={setPfFilter}
               options={[
                 { value: "all", label: "All" },
-                ...livePortfolios.map((p) => ({ value: p.id, label: `${p.name} (${p.ownership}%)` })),
+                ...livePortfolios.map((p) => ({ value: p.id, label: p.name })),
               ]}
             />
             <div className="row-actions">
@@ -1156,98 +1150,9 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
         </div>
       )}
 
-      {/* TrackMyStats Portfolios Manager Modal */}
+      {/* Manage Portfolios Modal (aligned with Manage Accounts UI) */}
       {managePortfoliosOpen && (
-        <div
-          className="modal-backdrop picker-backdrop"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setManagePortfoliosOpen(false);
-          }}
-        >
-          <div className="modal-sheet">
-            <div className="sheet-handle-wrap"><span className="sheet-handle" /></div>
-            <div className="modal-header">
-              <h3>Portfolios</h3>
-              <button type="button" className="icon-btn" onClick={() => setManagePortfoliosOpen(false)}>
-                <X size={20} />
-              </button>
-            </div>
-            <div className="modal-body">
-              <div className="cat-mgr-list">
-                {livePortfolios.map((p) => (
-                  <div key={p.id} className="cat-mgr-card">
-                    <div className="cat-mgr-row">
-                      <div className="cat-mgr-title">
-                        <strong>{p.name}</strong>
-                        <span className="muted-sm">{p.ownership}% ownership</span>
-                      </div>
-                      <div className="mgr-actions">
-                        <button
-                          type="button"
-                          className="icon-btn"
-                          onClick={() => {
-                            setEditingPf(p);
-                            setNewPfName(p.name);
-                            setNewPfOwn(String(p.ownership));
-                          }}
-                        >
-                          <Edit2 size={15} />
-                        </button>
-                        {livePortfolios.length > 1 && (
-                          <button
-                            type="button"
-                            className="icon-btn danger"
-                            onClick={() => {
-                              if (confirm(`Delete portfolio "${p.name}"?`)) void deletePortfolio(p.id);
-                            }}
-                          >
-                            <Trash2 size={15} />
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-                ))}
-              </div>
-              <div className="inline-form" style={{ marginTop: 8 }}>
-                <input
-                  type="text"
-                  placeholder="Portfolio name (e.g. joint)"
-                  value={newPfName}
-                  onChange={(e) => setNewPfName(e.target.value)}
-                />
-                <input
-                  type="number"
-                  min={1}
-                  max={100}
-                  placeholder="Ownership %"
-                  value={newPfOwn}
-                  onChange={(e) => setNewPfOwn(e.target.value)}
-                  style={{ maxWidth: 100 }}
-                />
-                <button
-                  type="button"
-                  className="btn btn-sm btn-primary"
-                  onClick={async () => {
-                    if (!newPfName.trim()) return;
-                    const own = Math.max(1, Math.min(100, Number(newPfOwn) || 100));
-                    await upsertPortfolio({
-                      id: editingPf?.id,
-                      name: newPfName.trim(),
-                      ownership: own,
-                      order: editingPf?.order ?? livePortfolios.length,
-                    });
-                    setEditingPf(null);
-                    setNewPfName("");
-                    setNewPfOwn("100");
-                  }}
-                >
-                  {editingPf ? "Update" : "Add"}
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
+        <PortfolioManagerSheet db={db} onClose={() => setManagePortfoliosOpen(false)} />
       )}
 
       {/* Brokerage Account Editor Modal */}
@@ -1301,7 +1206,7 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
                   onChange={setTaPfId}
                   options={livePortfolios.map((p) => ({
                     value: p.id,
-                    label: `${p.name} (${p.ownership}%)`,
+                    label: p.name,
                   }))}
                 />
               </div>
