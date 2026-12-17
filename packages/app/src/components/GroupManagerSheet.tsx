@@ -1,13 +1,19 @@
 import { useMemo, useState } from "react";
-import { ArrowDown, ArrowUp, Check, ChevronRight, Plus, Trash2, X } from "lucide-react";
+import { ArrowDown, ArrowUp, Check, ChevronRight, Plus, Search, Trash2, X } from "lucide-react";
 import {
   newId,
   resolveCustomGroups,
   resolveDefaultGroupName,
+  type CategoryKind,
   type CustomGroup,
   type FinDb,
+  type Transaction,
 } from "@finalyzer/core";
 import { saveSettings, updateTransactionsBatch, upsertPortfolio } from "../data/db";
+import { AccountPickerSheet } from "./AccountPickerSheet";
+import { CategoryPickerSheet } from "./CategoryPickerSheet";
+import { TransactionSheet } from "./TransactionSheet";
+import { usd } from "../utils/format";
 import { useBackHandler } from "../utils/backStack";
 
 interface GroupManagerSheetProps {
@@ -36,92 +42,137 @@ export function GroupManagerSheet({ db, onClose, onToast }: GroupManagerSheetPro
   const [removedTxGroupIds, setRemovedTxGroupIds] = useState<string[]>([]);
   const [defaultGroupName, setDefaultGroupName] = useState(currentDefaultName);
 
-  // Inline portfolio creator inside group editor
+  // Sub-pickers matching TransactionSheet UI (multi-select)
+  const [picker, setPicker] = useState<"accounts" | "categories" | "portfolios" | "txs" | null>(null);
+  const [catPickerKind, setCatPickerKind] = useState<CategoryKind>("expense");
+  const [txQuery, setTxQuery] = useState("");
+  const [txTab, setTxTab] = useState<"all" | "selected">("all");
+  const [editingOverrideTx, setEditingOverrideTx] = useState<Transaction | null>(null);
+
+  // Inline portfolio creator inside Portfolios picker
   const [newPfName, setNewPfName] = useState("");
-  const [newPfOwn, setNewPfOwn] = useState("100");
 
   useBackHandler(onClose);
   useBackHandler(() => setEditing(null), Boolean(editing));
+  useBackHandler(() => setPicker(null), Boolean(picker));
+  useBackHandler(() => setEditingOverrideTx(null), Boolean(editingOverrideTx));
 
-  const liveAssetGroups = useMemo(
-    () => db.assetGroups.filter((g) => !g.deletedAt).sort((a, b) => a.order - b.order),
-    [db.assetGroups],
-  );
-  const liveAccounts = useMemo(
-    () =>
-      db.accounts
-        .filter((a) => !a.deletedAt && a.status !== "deleted")
-        .sort((a, b) => a.order - b.order),
+  const accById = useMemo(
+    () => new Map(db.accounts.filter((a) => !a.deletedAt).map((a) => [a.id, a])),
     [db.accounts],
   );
-  const liveCategories = useMemo(
-    () => db.categories.filter((c) => !c.deletedAt).sort((a, b) => a.order - b.order),
+  const catById = useMemo(
+    () => new Map(db.categories.filter((c) => !c.deletedAt).map((c) => [c.id, c])),
     [db.categories],
   );
   const livePortfolios = useMemo(
     () => db.portfolios.filter((p) => !p.deletedAt).sort((a, b) => a.order - b.order),
     [db.portfolios],
   );
-  const txById = useMemo(
-    () => new Map(db.transactions.filter((t) => !t.deletedAt).map((t) => [t.id, t])),
+  const pfById = useMemo(
+    () => new Map(livePortfolios.map((p) => [p.id, p])),
+    [livePortfolios],
+  );
+  const liveTxs = useMemo(
+    () =>
+      db.transactions
+        .filter((t) => !t.deletedAt)
+        .sort((a, b) =>
+          a.date !== b.date
+            ? a.date > b.date
+              ? -1
+              : 1
+            : b.timestamp - a.timestamp || b.id.localeCompare(a.id),
+        ),
     [db.transactions],
   );
+  const txById = useMemo(() => new Map(liveTxs.map((t) => [t.id, t])), [liveTxs]);
 
-  const groupedAccounts = useMemo(() => {
-    const selectedSet = new Set(accountIds);
-    const byGrp = new Map<string, typeof liveAccounts>();
-    for (const a of liveAccounts) {
-      if (a.status === "hidden" && !selectedSet.has(a.id)) continue;
-      const arr = byGrp.get(a.groupId) ?? [];
-      arr.push(a);
-      byGrp.set(a.groupId, arr);
-    }
-    return liveAssetGroups
-      .map((g) => ({ group: g, accounts: byGrp.get(g.id) ?? [] }))
-      .filter((x) => x.accounts.length > 0);
-  }, [liveAssetGroups, liveAccounts, accountIds]);
-
-  const categorySections = useMemo(() => {
-    const build = (kind: "expense" | "income") => {
-      const ofKind = liveCategories.filter((c) => c.type === kind);
-      const parents = ofKind.filter((c) => !c.parentId);
-      const subsByParent = new Map<string, typeof ofKind>();
-      for (const c of ofKind) {
-        if (!c.parentId) continue;
-        const arr = subsByParent.get(c.parentId) ?? [];
-        arr.push(c);
-        subsByParent.set(c.parentId, arr);
-      }
-      return parents.map((p) => ({ parent: p, subs: subsByParent.get(p.id) ?? [] }));
-    };
-    return [
-      { label: "Expense Categories", items: build("expense") },
-      { label: "Income Categories", items: build("income") },
-    ];
-  }, [liveCategories]);
-
-  const txOverridesForGroup = (groupId: string, listTxIds: string[]) => {
+  const txOverridesForGroup = (groupId: string | null, listTxIds: string[]) => {
     const seen = new Set<string>();
-    const out: Array<{ id: string; source: "rule" | "tx"; date?: string; note?: string; amount?: number }> = [];
+    const out: Array<{ id: string; source: "rule" | "tx"; tx?: Transaction }> = [];
     for (const tid of listTxIds) {
       if (seen.has(tid)) continue;
       seen.add(tid);
-      const tx = txById.get(tid);
-      out.push({ id: tid, source: "rule", date: tx?.date, note: tx?.note, amount: tx?.amountMain });
+      out.push({ id: tid, source: "rule", tx: txById.get(tid) });
     }
-    for (const tx of txById.values()) {
-      if (tx.groupId === groupId && !seen.has(tx.id) && !removedTxGroupIds.includes(tx.id)) {
-        seen.add(tx.id);
-        out.push({ id: tx.id, source: "tx", date: tx.date, note: tx.note, amount: tx.amountMain });
+    if (groupId) {
+      for (const tx of liveTxs) {
+        if (tx.groupId === groupId && !seen.has(tx.id) && !removedTxGroupIds.includes(tx.id)) {
+          seen.add(tx.id);
+          out.push({ id: tx.id, source: "tx", tx });
+        }
       }
     }
     return out;
   };
 
+  const editingId = editing && editing !== "new" ? editing.id : null;
+  const activeOverrides = useMemo(
+    () => txOverridesForGroup(editingId, txIds),
+    [editingId, txIds, liveTxs, removedTxGroupIds, txById],
+  );
+  const activeOverrideIdSet = useMemo(
+    () => new Set(activeOverrides.map((o) => o.id)),
+    [activeOverrides],
+  );
+
+  const toggleTxOverride = (txId: string) => {
+    const tx = txById.get(txId);
+    const isFromTxField = Boolean(editingId && tx?.groupId === editingId);
+    if (activeOverrideIdSet.has(txId)) {
+      setTxIds((cur) => cur.filter((x) => x !== txId));
+      if (isFromTxField) {
+        setRemovedTxGroupIds((cur) => (cur.includes(txId) ? cur : [...cur, txId]));
+      }
+    } else {
+      setRemovedTxGroupIds((cur) => cur.filter((x) => x !== txId));
+      if (!isFromTxField) {
+        setTxIds((cur) => (cur.includes(txId) ? cur : [...cur, txId]));
+      }
+    }
+  };
+
+  const filteredPickerTxs = useMemo(() => {
+    if (picker !== "txs") return [];
+    const base =
+      txTab === "selected"
+        ? liveTxs.filter((t) => activeOverrideIdSet.has(t.id))
+        : liveTxs;
+    const q = txQuery.trim().toLowerCase();
+    if (!q) return base.slice(0, 120);
+    const out: Transaction[] = [];
+    for (const t of base) {
+      const accName = accById.get(t.accountId)?.name ?? "";
+      const cat = t.categoryId ? catById.get(t.categoryId) : undefined;
+      const parent = cat?.parentId ? catById.get(cat.parentId) : undefined;
+      const hay = [
+        t.date,
+        t.note,
+        t.memo,
+        String(t.amountMain),
+        String(t.amount),
+        accName,
+        parent?.name,
+        cat?.name,
+      ]
+        .filter(Boolean)
+        .join(" ")
+        .toLowerCase();
+      if (hay.includes(q)) {
+        out.push(t);
+        if (out.length >= 120) break;
+      }
+    }
+    return out;
+  }, [picker, txTab, liveTxs, activeOverrideIdSet, txQuery, accById, catById]);
+
   const openEditor = (grp: CustomGroup | "new") => {
     setRemovedTxGroupIds([]);
+    setPicker(null);
     setNewPfName("");
-    setNewPfOwn("100");
+    setTxQuery("");
+    setTxTab("all");
     if (grp === "new") {
       setEditing("new");
       setName("");
@@ -140,7 +191,6 @@ export function GroupManagerSheet({ db, onClose, onToast }: GroupManagerSheetPro
   };
 
   const persistGroups = async (nextGroups: CustomGroup[], nextDefaultName = defaultGroupName) => {
-    // Strip optional legacy `terms` only when explicitly saved as clean customGroups
     const cleanGroups: CustomGroup[] = nextGroups.map((g) => ({
       id: g.id,
       name: g.name,
@@ -196,6 +246,17 @@ export function GroupManagerSheet({ db, onClose, onToast }: GroupManagerSheetPro
         return false;
       });
     }
+    // If any tx added to this group's txIds had a different tx.groupId override, clear it so the rule takes effect
+    const conflictingTxIds = txIds.filter((tid) => {
+      const tx = txById.get(tid);
+      return tx?.groupId && tx.groupId !== id;
+    });
+    if (conflictingTxIds.length > 0) {
+      await updateTransactionsBatch(conflictingTxIds, (tx) => {
+        tx.groupId = null;
+        return true;
+      });
+    }
     await persistGroups(nextGroups);
     setEditing(null);
     onToast?.(editing === "new" ? `Added group "${trimmed}"` : `Updated group "${trimmed}"`);
@@ -227,25 +288,49 @@ export function GroupManagerSheet({ db, onClose, onToast }: GroupManagerSheetPro
   const handleAddPortfolio = async () => {
     const trimmed = newPfName.trim();
     if (!trimmed) return;
-    const own = Math.max(1, Math.min(100, Number(newPfOwn) || 100));
     const saved = await upsertPortfolio({
       name: trimmed,
-      ownership: own,
+      ownership: 100,
       order: livePortfolios.length,
     });
     setPortfolioIds((cur) => (cur.includes(saved.id) ? cur : [...cur, saved.id]));
     setNewPfName("");
-    setNewPfOwn("100");
     onToast?.(`Created portfolio "${trimmed}"`);
   };
 
-  const editingId = editing && editing !== "new" ? editing.id : null;
-  const activeOverrides = editingId
-    ? txOverridesForGroup(editingId, txIds)
-    : txIds.map((id) => {
-        const tx = txById.get(id);
-        return { id, source: "rule" as const, date: tx?.date, note: tx?.note, amount: tx?.amountMain };
-      });
+  const accountsSummary = useMemo(() => {
+    if (accountIds.length === 0) return "";
+    const names = accountIds.map((id) => accById.get(id)?.name).filter(Boolean) as string[];
+    if (names.length <= 2) return names.join(", ");
+    return `${names.slice(0, 2).join(", ")} +${names.length - 2}`;
+  }, [accountIds, accById]);
+
+  const categoriesSummary = useMemo(() => {
+    if (categoryIds.length === 0) return "";
+    const names = categoryIds
+      .map((id) => {
+        const c = catById.get(id);
+        if (!c) return null;
+        const p = c.parentId ? catById.get(c.parentId) : undefined;
+        return p ? `${p.name} › ${c.name}` : c.name;
+      })
+      .filter(Boolean) as string[];
+    if (names.length <= 2) return names.join(", ");
+    return `${names.slice(0, 2).join(", ")} +${names.length - 2}`;
+  }, [categoryIds, catById]);
+
+  const portfoliosSummary = useMemo(() => {
+    if (portfolioIds.length === 0) return "";
+    const names = portfolioIds.map((id) => pfById.get(id)?.name).filter(Boolean) as string[];
+    return names.join(", ");
+  }, [portfolioIds, pfById]);
+
+  const catLabelOf = (tx: Transaction): string => {
+    if (tx.type === "transfer") return "Transfer";
+    const c = tx.categoryId ? catById.get(tx.categoryId) : undefined;
+    const p = c?.parentId ? catById.get(c.parentId) : undefined;
+    return c ? (p ? `${p.name} › ${c.name}` : c.name) : tx.type;
+  };
 
   return (
     <div
@@ -263,7 +348,7 @@ export function GroupManagerSheet({ db, onClose, onToast }: GroupManagerSheetPro
             <h3>{editing ? (editing === "new" ? "New Group" : `Edit ${editing.name}`) : "Transaction Groups"}</h3>
             <p className="muted-sm">
               {editing
-                ? "Select accounts, categories, and snapshot portfolios matching this group."
+                ? "Tap any row to multi-select accounts, categories, portfolios, or tx overrides."
                 : "Ordered first-match rules: per-tx override, then groups #1..N, then fallback else."}
             </p>
           </div>
@@ -379,176 +464,122 @@ export function GroupManagerSheet({ db, onClose, onToast }: GroupManagerSheetPro
               </div>
             </>
           ) : (
-            <>
-              <div className="field-row">
-                <label>Group Name</label>
-                <input
-                  type="text"
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  placeholder="e.g. Dad, Personal Investing, Business"
-                  autoFocus
-                />
-              </div>
-
-              <div className="field-row">
-                <label>Accounts ({accountIds.length} selected)</label>
-                <div className="grp-picker-box">
-                  {groupedAccounts.map(({ group, accounts }) => (
-                    <div key={group.id} className="grp-picker-section">
-                      <div className="grp-picker-heading">{group.name}</div>
-                      <div className="grp-chip-wrap">
-                        {accounts.map((a) => {
-                          const on = accountIds.includes(a.id);
-                          return (
-                            <button
-                              key={a.id}
-                              type="button"
-                              className={`grp-chip ${on ? "active" : ""}`}
-                              onClick={() => setAccountIds((cur) => toggleInList(cur, a.id))}
-                            >
-                              {on && <Check size={12} />}
-                              <span>{a.name}</span>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-
-              <div className="field-row">
-                <label>Categories ({categoryIds.length} selected; parent includes subcategories)</label>
-                <div className="grp-picker-box">
-                  {categorySections.map((sec) => (
-                    <div key={sec.label} className="grp-picker-section">
-                      <div className="grp-picker-heading">{sec.label}</div>
-                      <div className="grp-chip-wrap">
-                        {sec.items.map(({ parent, subs }) => {
-                          const pOn = categoryIds.includes(parent.id);
-                          return (
-                            <div key={parent.id} className="grp-cat-cluster">
-                              <button
-                                type="button"
-                                className={`grp-chip ${pOn ? "active" : ""}`}
-                                onClick={() => setCategoryIds((cur) => toggleInList(cur, parent.id))}
-                              >
-                                {pOn && <Check size={12} />}
-                                <span>{parent.name}</span>
-                              </button>
-                              {subs.map((sub) => {
-                                const sOn = categoryIds.includes(sub.id);
-                                return (
-                                  <button
-                                    key={sub.id}
-                                    type="button"
-                                    className={`grp-chip sub ${sOn || pOn ? "active" : ""}`}
-                                    disabled={pOn}
-                                    onClick={() => setCategoryIds((cur) => toggleInList(cur, sub.id))}
-                                  >
-                                    {(sOn || pOn) && <Check size={11} />}
-                                    <span>{parent.name} › {sub.name}</span>
-                                  </button>
-                                );
-                              })}
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-
-              <div className="field-row">
-                <label>Snapshot Portfolios ({portfolioIds.length} selected)</label>
-                <div className="grp-chip-wrap">
-                  {livePortfolios.map((pf) => {
-                    const on = portfolioIds.includes(pf.id);
-                    return (
-                      <button
-                        key={pf.id}
-                        type="button"
-                        className={`grp-chip ${on ? "active" : ""}`}
-                        onClick={() => setPortfolioIds((cur) => toggleInList(cur, pf.id))}
-                      >
-                        {on && <Check size={12} />}
-                        <span>{pf.name} ({pf.ownership}%)</span>
-                      </button>
-                    );
-                  })}
-                </div>
-                <div className="inline-form" style={{ marginTop: 6 }}>
+            <div className="mm-entry-body" style={{ padding: 0 }}>
+              {/* Name */}
+              <div className="mm-form-row">
+                <span className="mm-form-label">Name</span>
+                <div className="mm-form-field">
                   <input
                     type="text"
-                    value={newPfName}
-                    onChange={(e) => setNewPfName(e.target.value)}
-                    placeholder="New portfolio name (e.g. joint)"
+                    className="mm-plain-input"
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    placeholder="e.g. Dad, Personal Investing"
+                    autoFocus
                   />
-                  <input
-                    type="number"
-                    min={1}
-                    max={100}
-                    value={newPfOwn}
-                    onChange={(e) => setNewPfOwn(e.target.value)}
-                    style={{ maxWidth: 68 }}
-                    title="Ownership %"
-                  />
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    disabled={!newPfName.trim()}
-                    onClick={() => void handleAddPortfolio()}
-                  >
-                    <Plus size={13} /> Add
-                  </button>
                 </div>
               </div>
 
-              <div className="field-row">
-                <label>Per-Transaction Overrides ({activeOverrides.length})</label>
-                {activeOverrides.length === 0 ? (
-                  <p className="muted-sm">
-                    None. You can assign any individual transaction to a group from its transaction editor.
-                  </p>
-                ) : (
-                  <div className="grp-override-list">
-                    {activeOverrides.map((ov) => (
-                      <div key={ov.id} className="grp-override-row">
-                        <span className="muted-sm" style={{ flex: 1, minWidth: 0 }}>
-                          {ov.date ? (
+              {/* Accounts (multi-select AccountPickerSheet) */}
+              <div
+                className={`mm-form-row clickable ${picker === "accounts" ? "focused" : ""}`}
+                onClick={() => setPicker("accounts")}
+              >
+                <span className="mm-form-label">Accounts</span>
+                <div className="mm-form-field mm-acc-line">
+                  <span className={accountsSummary ? "mm-field-text" : "mm-field-placeholder"}>
+                    {accountsSummary || "Select accounts"}
+                  </span>
+                  {accountIds.length > 0 && <span className="badge">{accountIds.length}</span>}
+                </div>
+              </div>
+
+              {/* Categories (multi-select CategoryPickerSheet with Expense/Income switcher) */}
+              <div
+                className={`mm-form-row clickable ${picker === "categories" ? "focused" : ""}`}
+                onClick={() => setPicker("categories")}
+              >
+                <span className="mm-form-label">Categories</span>
+                <div className="mm-form-field mm-acc-line">
+                  <span className={categoriesSummary ? "mm-field-text" : "mm-field-placeholder"}>
+                    {categoriesSummary || "Select categories"}
+                  </span>
+                  {categoryIds.length > 0 && <span className="badge">{categoryIds.length}</span>}
+                </div>
+              </div>
+
+              {/* Portfolios (multi-select Portfolio picker) */}
+              <div
+                className={`mm-form-row clickable ${picker === "portfolios" ? "focused" : ""}`}
+                onClick={() => setPicker("portfolios")}
+              >
+                <span className="mm-form-label">Portfolios</span>
+                <div className="mm-form-field mm-acc-line">
+                  <span className={portfoliosSummary ? "mm-field-text" : "mm-field-placeholder"}>
+                    {portfoliosSummary || "Select portfolios"}
+                  </span>
+                  {portfolioIds.length > 0 && <span className="badge">{portfolioIds.length}</span>}
+                </div>
+              </div>
+
+              {/* Transaction Overrides (searchable multi-select picker + editable list) */}
+              <div
+                className={`mm-form-row clickable ${picker === "txs" ? "focused" : ""}`}
+                onClick={() => {
+                  setTxQuery("");
+                  setTxTab("all");
+                  setPicker("txs");
+                }}
+              >
+                <span className="mm-form-label">Overrides</span>
+                <div className="mm-form-field mm-acc-line">
+                  <span className={activeOverrides.length > 0 ? "mm-field-text" : "mm-field-placeholder"}>
+                    {activeOverrides.length > 0
+                      ? `${activeOverrides.length} transaction${activeOverrides.length === 1 ? "" : "s"} (tap to add/edit)`
+                      : "Select transactions"}
+                  </span>
+                  {activeOverrides.length > 0 && <span className="badge">{activeOverrides.length}</span>}
+                </div>
+              </div>
+
+              {activeOverrides.length > 0 && (
+                <div className="grp-override-list" style={{ marginTop: 10 }}>
+                  {activeOverrides.map((ov) => (
+                    <div key={ov.id} className="grp-override-row">
+                      <button
+                        type="button"
+                        className="btn-link"
+                        style={{ flex: 1, minWidth: 0, textAlign: "left", justifyContent: "flex-start" }}
+                        disabled={!ov.tx}
+                        onClick={() => {
+                          if (ov.tx) setEditingOverrideTx(ov.tx);
+                        }}
+                      >
+                        <span className="muted-sm" style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                          {ov.tx ? (
                             <>
-                              <span className="mono">{ov.date}</span> · {ov.note || "(no note)"}
-                              {ov.amount !== undefined && (
-                                <> · <span className="mono">${ov.amount.toFixed(2)}</span></>
-                              )}
+                              <span className="mono">{ov.tx.date}</span> · {ov.tx.note || catLabelOf(ov.tx)} ·{" "}
+                              <span className="mono">{usd(ov.tx.amountMain)}</span>
                             </>
                           ) : (
                             <span className="mono">{ov.id}</span>
                           )}
                         </span>
-                        <button
-                          type="button"
-                          className="icon-btn"
-                          title="Remove override"
-                          onClick={() => {
-                            if (ov.source === "rule") {
-                              setTxIds((cur) => cur.filter((x) => x !== ov.id));
-                            } else {
-                              setRemovedTxGroupIds((cur) => [...cur, ov.id]);
-                            }
-                          }}
-                        >
-                          <X size={14} />
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
+                      </button>
+                      <button
+                        type="button"
+                        className="icon-btn"
+                        title="Remove override"
+                        onClick={() => toggleTxOverride(ov.id)}
+                      >
+                        <X size={14} />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
 
-              <div className="btn-row" style={{ marginTop: 6 }}>
+              <div className="btn-row" style={{ marginTop: 16 }}>
                 <button
                   type="button"
                   className="btn btn-primary"
@@ -571,10 +602,177 @@ export function GroupManagerSheet({ db, onClose, onToast }: GroupManagerSheetPro
                   </button>
                 )}
               </div>
-            </>
+            </div>
           )}
         </div>
       </div>
+
+      {/* Multi-select Accounts Picker (exact TransactionSheet split-pane UI) */}
+      {picker === "accounts" && (
+        <AccountPickerSheet
+          db={db}
+          title="Select Accounts"
+          selectedIds={accountIds}
+          onToggle={(id) => setAccountIds((cur) => toggleInList(cur, id))}
+          onClose={() => setPicker(null)}
+        />
+      )}
+
+      {/* Multi-select Categories Picker (exact TransactionSheet split-pane UI + Expense/Income toggle) */}
+      {picker === "categories" && (
+        <CategoryPickerSheet
+          db={db}
+          kind={catPickerKind}
+          selectedIds={categoryIds}
+          onToggle={(id) => setCategoryIds((cur) => toggleInList(cur, id))}
+          onSwitchKind={() => setCatPickerKind((k) => (k === "expense" ? "income" : "expense"))}
+          onClose={() => setPicker(null)}
+        />
+      )}
+
+      {/* Multi-select Portfolios Picker */}
+      {picker === "portfolios" && (
+        <div
+          className="modal-backdrop picker-backdrop"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setPicker(null);
+          }}
+        >
+          <div className="modal-sheet split-picker-sheet" role="dialog" aria-modal="true" aria-label="Select Portfolios">
+            <div className="split-picker-bar">
+              <strong>Snapshot Portfolios</strong>
+              <div className="modal-header-actions">
+                <button type="button" className="btn btn-sm btn-primary" onClick={() => setPicker(null)}>
+                  Done ({portfolioIds.length})
+                </button>
+              </div>
+            </div>
+            <div className="modal-body picker-body stack-form">
+              <div className="picker-list">
+                {livePortfolios.map((pf) => {
+                  const isSel = portfolioIds.includes(pf.id);
+                  return (
+                    <button
+                      key={pf.id}
+                      type="button"
+                      className={`picker-row ${isSel ? "selected" : ""}`}
+                      onClick={() => setPortfolioIds((cur) => toggleInList(cur, pf.id))}
+                    >
+                      <span className="picker-row-main">
+                        <span className="picker-row-label">{pf.name}</span>
+                        {pf.ownership !== 100 && (
+                          <span className="picker-row-sub">{pf.ownership}% ownership</span>
+                        )}
+                      </span>
+                      {isSel && <Check size={16} className="picker-check" />}
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="inline-form" style={{ paddingTop: 6, borderTop: "1px solid var(--rule)" }}>
+                <input
+                  type="text"
+                  value={newPfName}
+                  onChange={(e) => setNewPfName(e.target.value)}
+                  placeholder="New portfolio name (e.g. joint)"
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") void handleAddPortfolio();
+                  }}
+                />
+                <button
+                  type="button"
+                  className="btn btn-sm btn-primary"
+                  disabled={!newPfName.trim()}
+                  onClick={() => void handleAddPortfolio()}
+                >
+                  <Plus size={13} /> Add
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Searchable Multi-select Transaction Overrides Picker */}
+      {picker === "txs" && (
+        <div
+          className="modal-backdrop picker-backdrop"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setPicker(null);
+          }}
+        >
+          <div className="modal-sheet tall wide split-picker-sheet" role="dialog" aria-modal="true" aria-label="Select Transactions">
+            <div className="split-picker-bar">
+              <strong>Transaction Overrides</strong>
+              <div className="modal-header-actions">
+                <button
+                  type="button"
+                  className="btn btn-sm btn-ghost"
+                  onClick={() => setTxTab((t) => (t === "all" ? "selected" : "all"))}
+                >
+                  {txTab === "all" ? `Selected (${activeOverrides.length})` : "All"}
+                </button>
+                <button type="button" className="btn btn-sm btn-primary" onClick={() => setPicker(null)}>
+                  Done ({activeOverrides.length})
+                </button>
+              </div>
+            </div>
+            <div className="picker-search-wrap" style={{ paddingBottom: 8 }}>
+              <div className="search-box">
+                <Search size={14} />
+                <input
+                  type="search"
+                  placeholder="Search note, date, amount, account…"
+                  value={txQuery}
+                  onChange={(e) => setTxQuery(e.target.value)}
+                  autoFocus
+                />
+              </div>
+            </div>
+            <div className="modal-body picker-body">
+              <div className="picker-list">
+                {filteredPickerTxs.length === 0 ? (
+                  <p className="muted-sm" style={{ textAlign: "center", padding: 16 }}>
+                    {txTab === "selected" ? "No overrides selected yet." : "No matching transactions."}
+                  </p>
+                ) : (
+                  filteredPickerTxs.map((tx) => {
+                    const isSel = activeOverrideIdSet.has(tx.id);
+                    const accName = accById.get(tx.accountId)?.name ?? "";
+                    return (
+                      <button
+                        key={tx.id}
+                        type="button"
+                        className={`picker-row ${isSel ? "selected" : ""}`}
+                        onClick={() => toggleTxOverride(tx.id)}
+                      >
+                        <span className="picker-row-main">
+                          <span className="picker-row-label">{tx.note || catLabelOf(tx)}</span>
+                          <span className="picker-row-sub">
+                            {tx.date} · {catLabelOf(tx)}{accName ? ` · ${accName}` : ""}
+                          </span>
+                        </span>
+                        <span className={`picker-row-right mono ${tx.type === "income" ? "amt-inc" : tx.type === "expense" ? "amt-exp" : "muted-sm"}`}>
+                          {usd(tx.amountMain)}
+                        </span>
+                        {isSel && <Check size={16} className="picker-check" />}
+                      </button>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {editingOverrideTx && (
+        <TransactionSheet
+          db={db}
+          initial={editingOverrideTx}
+          onClose={() => setEditingOverrideTx(null)}
+        />
+      )}
     </div>
   );
 }

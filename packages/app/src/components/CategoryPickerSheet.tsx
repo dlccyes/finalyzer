@@ -7,8 +7,10 @@ import { useBackHandler } from "../utils/backStack";
 interface CategoryPickerSheetProps {
   db: FinDb;
   kind: CategoryKind;
-  value: string;
-  onSelect: (categoryId: string) => void;
+  value?: string;
+  selectedIds?: string[];
+  onSelect?: (categoryId: string) => void;
+  onToggle?: (categoryId: string) => void;
   onClose: () => void;
   onManage?: () => void;
   allowClear?: { label: string };
@@ -27,8 +29,10 @@ export function splitLeadingEmoji(name: string): { emoji: string | null; text: s
 export function CategoryPickerSheet({
   db,
   kind,
-  value,
+  value = "",
+  selectedIds,
   onSelect,
+  onToggle,
   onClose,
   onManage,
   allowClear,
@@ -36,6 +40,12 @@ export function CategoryPickerSheet({
   filterMode = false,
 }: CategoryPickerSheetProps) {
   useBackHandler(onClose);
+
+  const isMulti = Boolean(selectedIds && onToggle);
+  const selectedSet = useMemo(
+    () => new Set(isMulti ? selectedIds : value ? [value] : []),
+    [isMulti, selectedIds, value],
+  );
 
   const liveCats = useMemo(
     () =>
@@ -103,6 +113,15 @@ export function CategoryPickerSheet({
     return rows.filter((x) => x.fullLabel.toLowerCase().includes(q));
   }, [query, liveCats, parents, subsByParent, filterMode]);
 
+  const handlePick = (id: string) => {
+    if (isMulti) {
+      onToggle?.(id);
+    } else {
+      onSelect?.(id);
+      onClose();
+    }
+  };
+
   const handleQuickAdd = async () => {
     const name = quickName.trim();
     if (!name) return;
@@ -115,8 +134,7 @@ export function CategoryPickerSheet({
     });
     setQuickName("");
     setQuickAdd(null);
-    onSelect(created.id);
-    onClose();
+    handlePick(created.id);
   };
 
   return (
@@ -128,19 +146,24 @@ export function CategoryPickerSheet({
     >
       <div className="modal-sheet split-picker-sheet" role="dialog" aria-modal="true" aria-label="Category">
         <div className="split-picker-bar">
-          <strong>{kind === "income" ? "Income Category" : "Category"}</strong>
+          <strong>{kind === "income" ? "Income Category" : "Expense Category"}</strong>
           <div className="modal-header-actions">
             {onSwitchKind && (
               <button type="button" className="btn btn-sm btn-ghost" onClick={onSwitchKind}>
                 {kind === "expense" ? "Income" : "Expense"}
               </button>
             )}
-            {allowClear && (
+            {isMulti && (
+              <button type="button" className="btn btn-sm btn-primary" onClick={onClose}>
+                Done ({selectedSet.size})
+              </button>
+            )}
+            {allowClear && !isMulti && (
               <button
                 type="button"
                 className="btn btn-sm btn-ghost"
                 onClick={() => {
-                  onSelect("");
+                  onSelect?.("");
                   onClose();
                 }}
               >
@@ -152,9 +175,11 @@ export function CategoryPickerSheet({
                 <Pencil size={17} />
               </button>
             )}
-            <button type="button" className="icon-btn" onClick={onClose} aria-label="Close">
-              <X size={20} />
-            </button>
+            {!isMulti && (
+              <button type="button" className="icon-btn" onClick={onClose} aria-label="Close">
+                <X size={20} />
+              </button>
+            )}
           </div>
         </div>
 
@@ -178,22 +203,22 @@ export function CategoryPickerSheet({
                   No matching categories.
                 </p>
               ) : (
-                searchMatches.map(({ key, valueId, fullLabel }) => (
-                  <button
-                    key={key}
-                    type="button"
-                    className={`picker-row ${valueId === value ? "selected" : ""}`}
-                    onClick={() => {
-                      onSelect(valueId);
-                      onClose();
-                    }}
-                  >
-                    <span className="picker-row-main">
-                      <span className="picker-row-label">{fullLabel}</span>
-                    </span>
-                    {valueId === value && <Check size={16} className="picker-check" />}
-                  </button>
-                ))
+                searchMatches.map(({ key, valueId, fullLabel }) => {
+                  const isSel = selectedSet.has(valueId);
+                  return (
+                    <button
+                      key={key}
+                      type="button"
+                      className={`picker-row ${isSel ? "selected" : ""}`}
+                      onClick={() => handlePick(valueId)}
+                    >
+                      <span className="picker-row-main">
+                        <span className="picker-row-label">{fullLabel}</span>
+                      </span>
+                      {isSel && <Check size={16} className="picker-check" />}
+                    </button>
+                  );
+                })
               )}
             </div>
           </div>
@@ -204,8 +229,9 @@ export function CategoryPickerSheet({
               {parents.map((p) => {
                 const subs = subsByParent.get(p.id) ?? [];
                 const isActive = activeParent?.id === p.id;
-                const isSelected =
-                  value === p.id || value === `nosub:${p.id}` || subs.some((s) => s.id === value);
+                const parentSel = selectedSet.has(p.id) || selectedSet.has(`nosub:${p.id}`);
+                const subSelCount = subs.filter((s) => selectedSet.has(s.id)).length;
+                const isSelected = parentSel || subSelCount > 0;
                 return (
                   <button
                     key={p.id}
@@ -213,8 +239,7 @@ export function CategoryPickerSheet({
                     className={`split-item ${isActive ? "active" : ""} ${isSelected ? "has-sel" : ""}`}
                     onClick={() => {
                       if (subs.length === 0) {
-                        onSelect(p.id);
-                        onClose();
+                        handlePick(p.id);
                       } else {
                         setActiveParentId(p.id);
                         setQuickAdd(null);
@@ -222,6 +247,12 @@ export function CategoryPickerSheet({
                     }}
                   >
                     <span className="split-item-label">{p.name}</span>
+                    {isMulti && subs.length === 0 && parentSel && (
+                      <Check size={15} className="picker-check" />
+                    )}
+                    {isMulti && subs.length > 0 && isSelected && (
+                      <span className="split-sel-count">{parentSel ? "All" : subSelCount}</span>
+                    )}
                     {subs.length > 0 && <ChevronRight size={15} className="split-chev" />}
                   </button>
                 );
@@ -240,47 +271,43 @@ export function CategoryPickerSheet({
                 <>
                   <button
                     type="button"
-                    className={`split-item ${value === activeParent.id ? "selected" : ""}`}
-                    onClick={() => {
-                      onSelect(activeParent.id);
-                      onClose();
-                    }}
+                    className={`split-item ${selectedSet.has(activeParent.id) ? "selected" : ""}`}
+                    onClick={() => handlePick(activeParent.id)}
                   >
                     <span className="split-item-label">
                       {activeParent.name}{" "}
-                      <span className="muted-sm">{filterMode ? "(All)" : "(General)"}</span>
+                      <span className="muted-sm">{filterMode || isMulti ? "(All)" : "(General)"}</span>
                     </span>
-                    {value === activeParent.id && <Check size={15} className="picker-check" />}
+                    {selectedSet.has(activeParent.id) && <Check size={15} className="picker-check" />}
                   </button>
-                  {filterMode && activeSubs.length > 0 && (
+                  {filterMode && !isMulti && activeSubs.length > 0 && (
                     <button
                       type="button"
-                      className={`split-item ${value === `nosub:${activeParent.id}` ? "selected" : ""}`}
-                      onClick={() => {
-                        onSelect(`nosub:${activeParent.id}`);
-                        onClose();
-                      }}
+                      className={`split-item ${selectedSet.has(`nosub:${activeParent.id}`) ? "selected" : ""}`}
+                      onClick={() => handlePick(`nosub:${activeParent.id}`)}
                     >
                       <span className="split-item-label">
                         {activeParent.name} <span className="muted-sm">(No subcategory)</span>
                       </span>
-                      {value === `nosub:${activeParent.id}` && <Check size={15} className="picker-check" />}
+                      {selectedSet.has(`nosub:${activeParent.id}`) && <Check size={15} className="picker-check" />}
                     </button>
                   )}
-                  {activeSubs.map((s) => (
-                    <button
-                      key={s.id}
-                      type="button"
-                      className={`split-item ${value === s.id ? "selected" : ""}`}
-                      onClick={() => {
-                        onSelect(s.id);
-                        onClose();
-                      }}
-                    >
-                      <span className="split-item-label">{s.name}</span>
-                      {value === s.id && <Check size={15} className="picker-check" />}
-                    </button>
-                  ))}
+                  {activeSubs.map((s) => {
+                    const parentCovered = isMulti && selectedSet.has(activeParent.id);
+                    const isSel = selectedSet.has(s.id) || parentCovered;
+                    return (
+                      <button
+                        key={s.id}
+                        type="button"
+                        className={`split-item ${isSel ? "selected" : ""}`}
+                        disabled={parentCovered}
+                        onClick={() => handlePick(s.id)}
+                      >
+                        <span className="split-item-label">{s.name}</span>
+                        {isSel && <Check size={15} className="picker-check" />}
+                      </button>
+                    );
+                  })}
                   <button
                     type="button"
                     className="split-item split-add"

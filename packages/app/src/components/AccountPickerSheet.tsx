@@ -49,11 +49,13 @@ export const ASSET_GROUP_TYPES: Array<{ value: AssetGroupType; label: string; de
 interface AccountPickerSheetProps {
   db: FinDb;
   title?: string;
-  value: string;
+  value?: string;
+  selectedIds?: string[];
   excludeId?: string;
   includeHidden?: boolean;
   allowClear?: { label: string };
-  onSelect: (accountId: string) => void;
+  onSelect?: (accountId: string) => void;
+  onToggle?: (accountId: string) => void;
   onClose: () => void;
   onManage?: () => void;
 }
@@ -61,25 +63,42 @@ interface AccountPickerSheetProps {
 export function AccountPickerSheet({
   db,
   title = "Accounts",
-  value,
+  value = "",
+  selectedIds,
   excludeId,
   includeHidden = false,
   allowClear,
   onSelect,
+  onToggle,
   onClose,
   onManage,
 }: AccountPickerSheetProps) {
   useBackHandler(onClose);
 
-  const balances = useMemo(() => computeBalances(db, includeHidden), [db, includeHidden]);
+  const isMulti = Boolean(selectedIds && onToggle);
+  const selectedSet = useMemo(
+    () => new Set(isMulti ? selectedIds : value ? [value] : []),
+    [isMulti, selectedIds, value],
+  );
+
+  const balances = useMemo(
+    () => computeBalances(db, includeHidden || isMulti),
+    [db, includeHidden, isMulti],
+  );
   const groups = useMemo(
     () => db.assetGroups.filter((g) => !g.deletedAt).sort((a, b) => a.order - b.order),
     [db.assetGroups],
   );
 
   const items = useMemo(
-    () => balances.items.filter((i) => i.account.status !== "deleted" && i.account.id !== excludeId),
-    [balances, excludeId],
+    () =>
+      balances.items.filter(
+        (i) =>
+          i.account.status !== "deleted" &&
+          i.account.id !== excludeId &&
+          (includeHidden || i.account.status === "active" || selectedSet.has(i.account.id)),
+      ),
+    [balances, excludeId, includeHidden, selectedSet],
   );
 
   const groupsWithItems = useMemo(() => {
@@ -96,11 +115,20 @@ export function AccountPickerSheet({
   }, [groups, items]);
 
   const [activeGroupId, setActiveGroupId] = useState<string>(() => {
-    const cur = items.find((i) => i.account.id === value);
+    const cur = items.find((i) => selectedSet.has(i.account.id));
     if (cur) return cur.account.groupId;
     return groupsWithItems[0]?.group.id ?? "";
   });
   const [query, setQuery] = useState("");
+
+  const handlePick = (id: string) => {
+    if (isMulti) {
+      onToggle?.(id);
+    } else {
+      onSelect?.(id);
+      onClose();
+    }
+  };
 
   const activeEntry =
     groupsWithItems.find((g) => g.group.id === activeGroupId) ?? groupsWithItems[0] ?? null;
@@ -124,12 +152,17 @@ export function AccountPickerSheet({
         <div className="split-picker-bar">
           <strong>{title}</strong>
           <div className="modal-header-actions">
-            {allowClear && (
+            {isMulti && (
+              <button type="button" className="btn btn-sm btn-primary" onClick={onClose}>
+                Done ({selectedSet.size})
+              </button>
+            )}
+            {allowClear && !isMulti && (
               <button
                 type="button"
                 className="btn btn-sm btn-ghost"
                 onClick={() => {
-                  onSelect("");
+                  onSelect?.("");
                   onClose();
                 }}
               >
@@ -141,9 +174,11 @@ export function AccountPickerSheet({
                 <Pencil size={17} />
               </button>
             )}
-            <button type="button" className="icon-btn" onClick={onClose} aria-label="Close">
-              <X size={20} />
-            </button>
+            {!isMulti && (
+              <button type="button" className="icon-btn" onClick={onClose} aria-label="Close">
+                <X size={20} />
+              </button>
+            )}
           </div>
         </div>
 
@@ -162,29 +197,29 @@ export function AccountPickerSheet({
         {searchMatches ? (
           <div className="modal-body picker-body">
             <div className="picker-list">
-              {searchMatches.map((it) => (
-                <button
-                  key={it.account.id}
-                  type="button"
-                  className={`picker-row ${it.account.id === value ? "selected" : ""}`}
-                  onClick={() => {
-                    onSelect(it.account.id);
-                    onClose();
-                  }}
-                >
-                  <span className="picker-row-icon">{groupTypeIcon(it.group?.type)}</span>
-                  <span className="picker-row-main">
-                    <span className="picker-row-label">{it.account.name}</span>
-                    <span className="picker-row-sub">{it.group?.name}</span>
-                  </span>
-                  {!it.isDebitRolled && (
-                    <span className={`picker-row-right mono ${it.balanceMain < 0 ? "amt-exp" : "muted-sm"}`}>
-                      {usd(it.balanceMain)}
+              {searchMatches.map((it) => {
+                const isSel = selectedSet.has(it.account.id);
+                return (
+                  <button
+                    key={it.account.id}
+                    type="button"
+                    className={`picker-row ${isSel ? "selected" : ""}`}
+                    onClick={() => handlePick(it.account.id)}
+                  >
+                    <span className="picker-row-icon">{groupTypeIcon(it.group?.type)}</span>
+                    <span className="picker-row-main">
+                      <span className="picker-row-label">{it.account.name}</span>
+                      <span className="picker-row-sub">{it.group?.name}</span>
                     </span>
-                  )}
-                  {it.account.id === value && <Check size={16} className="picker-check" />}
-                </button>
-              ))}
+                    {!it.isDebitRolled && (
+                      <span className={`picker-row-right mono ${it.balanceMain < 0 ? "amt-exp" : "muted-sm"}`}>
+                        {usd(it.balanceMain)}
+                      </span>
+                    )}
+                    {isSel && <Check size={16} className="picker-check" />}
+                  </button>
+                );
+              })}
             </div>
           </div>
         ) : (
@@ -193,15 +228,16 @@ export function AccountPickerSheet({
             <div className="split-col split-left">
               {groupsWithItems.map(({ group, accounts }) => {
                 const isActive = activeEntry?.group.id === group.id;
-                const hasSelected = accounts.some((a) => a.account.id === value);
+                const selCount = accounts.filter((a) => selectedSet.has(a.account.id)).length;
                 return (
                   <button
                     key={group.id}
                     type="button"
-                    className={`split-item ${isActive ? "active" : ""} ${hasSelected ? "has-sel" : ""}`}
+                    className={`split-item ${isActive ? "active" : ""} ${selCount > 0 ? "has-sel" : ""}`}
                     onClick={() => setActiveGroupId(group.id)}
                   >
                     <span className="split-item-label">{group.name}</span>
+                    {isMulti && selCount > 0 && <span className="split-sel-count">{selCount}</span>}
                     <ChevronRight size={15} className="split-chev" />
                   </button>
                 );
@@ -211,15 +247,13 @@ export function AccountPickerSheet({
             <div className="split-col split-right">
               {activeEntry?.accounts.map((it) => {
                 const curIso = it.currency?.iso ?? db.settings.mainCurrencyIso;
+                const isSel = selectedSet.has(it.account.id);
                 return (
                   <button
                     key={it.account.id}
                     type="button"
-                    className={`split-item split-acc-item ${it.account.id === value ? "selected" : ""}`}
-                    onClick={() => {
-                      onSelect(it.account.id);
-                      onClose();
-                    }}
+                    className={`split-item split-acc-item ${isSel ? "selected" : ""}`}
+                    onClick={() => handlePick(it.account.id)}
                   >
                     <span className="split-acc-main">
                       <span className="split-item-label">{it.account.name}</span>
@@ -231,7 +265,7 @@ export function AccountPickerSheet({
                             : usd(it.balanceMain, 0)}
                       </span>
                     </span>
-                    {it.account.id === value && <Check size={15} className="picker-check" />}
+                    {isSel && <Check size={15} className="picker-check" />}
                   </button>
                 );
               })}
