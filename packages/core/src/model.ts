@@ -67,6 +67,8 @@ export interface Transaction extends SyncEntity {
   accountId: string;
   toAccountId?: string | null;
   categoryId?: string | null;
+  /** Optional explicit per-transaction group override (null/undefined = auto from GroupRules) */
+  groupId?: string | null;
   note: string;
   memo: string;
 }
@@ -108,13 +110,27 @@ export interface Valuation extends SyncEntity {
   note?: string;
 }
 
-export type TxGroup = "personal" | "personal_investing" | "dad";
+export type TxGroup = string;
+
+export interface CustomGroup {
+  id: string;
+  name: string;
+  accountIds: string[];
+  categoryIds: string[];
+  portfolioIds: string[];
+  txIds: string[];
+  /** Optional case-insensitive keywords matched against category or account names */
+  terms?: string[];
+}
 
 export interface GroupRules {
-  dadTerms: string[];
-  dadAccountIds: string[];
-  dadTxIds: string[];
+  /** User-configured custom groups evaluated in order; unmatched transactions fall back to personal_investing / personal */
+  customGroups?: CustomGroup[];
   investingCategoryTerm: string;
+  /** Legacy fields kept optional for automatic migration from older backups */
+  dadTerms?: string[];
+  dadAccountIds?: string[];
+  dadTxIds?: string[];
 }
 
 export interface SmoothingRule {

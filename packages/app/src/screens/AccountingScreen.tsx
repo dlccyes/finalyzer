@@ -1150,7 +1150,7 @@ export function AccountingScreen({ db }: AccountingScreenProps) {
         </section>
       )}
 
-      {/* Groups Summary (Personal, Personal Investing, Dad) */}
+      {/* Groups Summary (Personal, Personal Investing, and configured Custom Groups) */}
       <section className="card section-card">
         <h3>Groups Summary (All Time)</h3>
         <div className="groups-grid">
@@ -1165,11 +1165,13 @@ export function AccountingScreen({ db }: AccountingScreenProps) {
             <div className="mini-sub-row"><span>Bought</span><span className="mono">{usd(ds.groups.personal_investing.expense)}</span></div>
             <div className="mini-sub-row"><span>Proceeds / Div</span><span className="mono">{usd(ds.groups.personal_investing.income)}</span></div>
           </div>
-          <div className="group-box">
-            <strong>Dad</strong>
-            <div className="mini-sub-row"><span>Spent / Invested</span><span className="mono">{usd(ds.groups.dad.expense)}</span></div>
-            <div className="mini-sub-row"><span>Money In</span><span className="mono">{usd(ds.groups.dad.income)}</span></div>
-          </div>
+          {ds.customGroups.map((cg) => (
+            <div key={cg.id} className="group-box">
+              <strong>{cg.name}</strong>
+              <div className="mini-sub-row"><span>Spent / Invested</span><span className="mono">{usd(cg.expense)}</span></div>
+              <div className="mini-sub-row"><span>Money In</span><span className="mono">{usd(cg.income)}</span></div>
+            </div>
+          ))}
         </div>
       </section>
 

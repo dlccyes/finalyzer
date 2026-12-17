@@ -67,6 +67,18 @@ export function useDb(): FinDb | null {
 function normalizeDb(raw: Partial<FinDb> | null | undefined): FinDb {
   const empty = createEmptyDb();
   if (!raw || typeof raw !== "object") return empty;
+  const rawRules = raw.settings?.groupRules;
+  const normalizedGroupRules = rawRules
+    ? Array.isArray(rawRules.customGroups)
+      ? {
+          customGroups: rawRules.customGroups,
+          investingCategoryTerm: rawRules.investingCategoryTerm ?? DEFAULT_GROUP_RULES.investingCategoryTerm,
+        }
+      : {
+          ...rawRules,
+          investingCategoryTerm: rawRules.investingCategoryTerm ?? DEFAULT_GROUP_RULES.investingCategoryTerm,
+        }
+    : { customGroups: [], investingCategoryTerm: DEFAULT_GROUP_RULES.investingCategoryTerm };
   return {
     version: 1,
     currencies: Array.isArray(raw.currencies) && raw.currencies.length ? raw.currencies : empty.currencies,
@@ -80,10 +92,7 @@ function normalizeDb(raw: Partial<FinDb> | null | undefined): FinDb {
     settings: {
       theme: raw.settings?.theme ?? "system",
       mainCurrencyIso: raw.settings?.mainCurrencyIso ?? "USD",
-      groupRules: {
-        ...DEFAULT_GROUP_RULES,
-        ...(raw.settings?.groupRules ?? {}),
-      },
+      groupRules: normalizedGroupRules,
       smoothingRules: Array.isArray(raw.settings?.smoothingRules) ? raw.settings.smoothingRules : [],
       simulatorProfile: {
         ...DEFAULT_SIMULATOR_PROFILE,

@@ -1,6 +1,7 @@
 import type {
   Account,
   Category,
+  CustomGroup,
   FinDb,
   GroupRules,
   Portfolio,
@@ -83,6 +84,17 @@ export interface GroupTotal {
   expense: number;
 }
 
+export interface CustomGroupSummary {
+  id: string;
+  name: string;
+  income: number;
+  expense: number;
+  rows: LedgerRow[];
+  deposits: DepositRow[];
+  spend: CategoryTreeNode[];
+  incomeTree: CategoryTreeNode[];
+}
+
 export interface AccountingDataset {
   scopeStart: string;
   scopeEnd: string;
@@ -90,15 +102,12 @@ export interface AccountingDataset {
   years: YearSpan[];
   months: MonthSpan[];
   personalRows: LedgerRow[];
-  dadRows: LedgerRow[];
   investingRows: LedgerRow[];
   allRows: LedgerRow[];
   deposits: DepositRow[];
-  dadDeposits: DepositRow[];
   openings: Array<{ acc: string; d: string; a: number }>;
   groups: Record<TxGroup, GroupTotal>;
-  dadSpend: CategoryTreeNode[];
-  dadIncome: CategoryTreeNode[];
+  customGroups: CustomGroupSummary[];
   tmsThrough: string;
   appliedSmoothing: Array<{
     rule: SmoothingRule;
@@ -283,15 +292,99 @@ export function clipAccountingTimeline(
 const RETIREMENT_RE = /\b(IRA|401k|HSA)\b/i;
 const STOCK_RE = /\bstock$/i;
 
+/**
+ * Resolve effective custom groups from GroupRules.
+ * If `customGroups` is present (even empty), uses it directly.
+ * Otherwise migrates legacy `dadTerms` / `dadAccountIds` / `dadTxIds` from older backups.
+ */
+export function resolveCustomGroups(source: {
+  settings?: { groupRules?: GroupRules };
+  accounts?: Account[];
+  categories?: Category[];
+  portfolios?: Portfolio[];
+}): CustomGroup[] {
+  const rules = source.settings?.groupRules;
+  if (rules && Array.isArray(rules.customGroups)) {
+    return rules.customGroups
+      .filter((g) => g && typeof g.id === "string" && g.id.trim() !== "")
+      .map((g) => ({
+        id: g.id,
+        name: (g.name || g.id).trim(),
+        accountIds: Array.isArray(g.accountIds) ? g.accountIds : [],
+        categoryIds: Array.isArray(g.categoryIds) ? g.categoryIds : [],
+        portfolioIds: Array.isArray(g.portfolioIds) ? g.portfolioIds : [],
+        txIds: Array.isArray(g.txIds) ? g.txIds : [],
+        ...(Array.isArray(g.terms) && g.terms.length > 0 ? { terms: g.terms } : {}),
+      }));
+  }
+
+  // Automatic backwards-compatible synthesis for older backups without `customGroups`
+  const legacyTerms = Array.isArray(rules?.dadTerms) ? rules.dadTerms.filter(Boolean) : [];
+  const legacyAccIds = Array.isArray(rules?.dadAccountIds) ? rules.dadAccountIds.filter(Boolean) : [];
+  const legacyTxIds = Array.isArray(rules?.dadTxIds) ? rules.dadTxIds.filter(Boolean) : [];
+  const lowerTerms = legacyTerms.map((t) => t.toLowerCase());
+
+  const accSet = new Set<string>(legacyAccIds);
+  for (const a of source.accounts ?? []) {
+    if (a.deletedAt) continue;
+    const low = a.name.toLowerCase();
+    if (lowerTerms.some((t) => low.includes(t))) accSet.add(a.id);
+  }
+
+  const catSet = new Set<string>();
+  for (const c of source.categories ?? []) {
+    if (c.deletedAt) continue;
+    const low = c.name.toLowerCase();
+    if (lowerTerms.some((t) => low.includes(t))) catSet.add(c.id);
+  }
+
+  const pfSet = new Set<string>();
+  for (const p of source.portfolios ?? []) {
+    if (p.deletedAt) continue;
+    const low = p.name.toLowerCase();
+    if (lowerTerms.some((t) => low === t || low.includes(t))) pfSet.add(p.id);
+  }
+
+  if (
+    accSet.size === 0 &&
+    catSet.size === 0 &&
+    pfSet.size === 0 &&
+    legacyTxIds.length === 0 &&
+    legacyTerms.length === 0
+  ) {
+    return [];
+  }
+
+  return [
+    {
+      id: "dad",
+      name: "Dad",
+      accountIds: [...accSet],
+      categoryIds: [...catSet],
+      portfolioIds: [...pfSet],
+      txIds: [...legacyTxIds],
+      ...(legacyTerms.length > 0 ? { terms: [...legacyTerms] } : {}),
+    },
+  ];
+}
+
 export function classifyTransaction(
   tx: Transaction,
   accMap: Map<string, Account>,
   catMap: Map<string, Category>,
   rules: GroupRules,
+  customGroups?: CustomGroup[],
 ): TxGroup {
-  if (rules.dadTxIds.includes(tx.id)) return "dad";
-  if (rules.dadAccountIds.includes(tx.accountId)) return "dad";
-  if (tx.toAccountId && rules.dadAccountIds.includes(tx.toAccountId)) return "dad";
+  const groups = customGroups ?? resolveCustomGroups({ settings: { groupRules: rules } });
+
+  if (tx.groupId) {
+    if (tx.groupId === "personal" || tx.groupId === "personal_investing") {
+      return tx.groupId;
+    }
+    if (groups.some((g) => g.id === tx.groupId)) {
+      return tx.groupId;
+    }
+  }
 
   const cat = tx.categoryId ? catMap.get(tx.categoryId) : undefined;
   const parent = cat?.parentId ? catMap.get(cat.parentId) : undefined;
@@ -302,9 +395,18 @@ export function classifyTransaction(
     .filter((s): s is string => Boolean(s))
     .map((s) => s.toLowerCase());
 
-  for (const term of rules.dadTerms) {
-    const needle = term.toLowerCase();
-    if (needle && texts.some((t) => t.includes(needle))) return "dad";
+  for (const g of groups) {
+    if (g.txIds.includes(tx.id)) return g.id;
+    if (g.accountIds.includes(tx.accountId)) return g.id;
+    if (tx.toAccountId && g.accountIds.includes(tx.toAccountId)) return g.id;
+    if (tx.categoryId && g.categoryIds.includes(tx.categoryId)) return g.id;
+    if (parent && g.categoryIds.includes(parent.id)) return g.id;
+    if (g.terms && g.terms.length > 0) {
+      for (const term of g.terms) {
+        const needle = term.toLowerCase();
+        if (needle && texts.some((t) => t.includes(needle))) return g.id;
+      }
+    }
   }
 
   const invTerm = (rules.investingCategoryTerm || "investing").toLowerCase();
@@ -317,12 +419,19 @@ export function classifyTransaction(
 }
 
 export function classifyTrackedAsset(
-  portfolioName: string,
+  portfolio: Portfolio,
   asset: TrackedAsset,
+  customGroups: CustomGroup[] = [],
 ): { group: TxGroup; category: string } | null {
   if (asset.isCash || asset.kind === "cash") return null;
-  const pf = portfolioName.toLowerCase();
-  if (pf === "dad") return { group: "dad", category: "📈 Investment gains" };
+  for (const g of customGroups) {
+    if (
+      g.portfolioIds.includes(portfolio.id) ||
+      (asset.mmAccountId != null && g.accountIds.includes(asset.mmAccountId))
+    ) {
+      return { group: g.id, category: "📈 Investment gains" };
+    }
+  }
   if (asset.kind === "retirement" || RETIREMENT_RE.test(asset.name)) {
     return { group: "personal", category: "🏦 Retirement" };
   }
@@ -343,13 +452,21 @@ export function netWorthGroup(portfolioName: string, asset: TrackedAsset): strin
   return asset.kind === "retirement" || RETIREMENT_RE.test(asset.name) ? "Retirement" : "Brokerage";
 }
 
-function isDadLedgerAccount(acc: Account, rules: GroupRules): boolean {
-  if (rules.dadAccountIds.includes(acc.id)) return true;
+function findLedgerAccountCustomGroup(acc: Account, customGroups: CustomGroup[]): CustomGroup | null {
   const lower = acc.name.toLowerCase();
-  return rules.dadTerms.some((term) => {
-    const needle = term.toLowerCase();
-    return Boolean(needle) && lower.includes(needle);
-  });
+  for (const g of customGroups) {
+    if (g.accountIds.includes(acc.id)) return g;
+    if (
+      g.terms &&
+      g.terms.some((term) => {
+        const needle = term.toLowerCase();
+        return Boolean(needle) && lower.includes(needle);
+      })
+    ) {
+      return g;
+    }
+  }
+  return null;
 }
 
 /* ---------- Tree & Period Aggregation ---------- */
@@ -421,12 +538,13 @@ export function buildAccountingDataset(
   const pfMap = new Map<string, Portfolio>(
     db.portfolios.filter((p) => !p.deletedAt).map((p) => [p.id, p]),
   );
+  const customGroupDefs = resolveCustomGroups(db);
 
   // Build TrackMyStats derived rows & replaced Money Manager account IDs
   const replacedAccIds = new Set<string>();
   const tmsRows: LedgerRow[] = [];
   const deposits: DepositRow[] = [];
-  const dadDeposits: DepositRow[] = [];
+  const customDepositsByGroup = new Map<string, DepositRow[]>();
   const openings: Array<{ acc: string; d: string; a: number }> = [];
   let tmsThrough = "";
 
@@ -439,7 +557,7 @@ export function buildAccountingDataset(
     for (const asset of liveAssets) {
       const pf = pfMap.get(asset.portfolioId);
       if (!pf) continue;
-      const role = classifyTrackedAsset(pf.name, asset);
+      const role = classifyTrackedAsset(pf, asset, customGroupDefs);
       if (!role) continue;
       if (asset.mmAccountId) replacedAccIds.add(asset.mmAccountId);
 
@@ -478,8 +596,13 @@ export function buildAccountingDataset(
             note: m.note,
             group: role.group,
           };
-          if (role.group === "dad") dadDeposits.push(dep);
-          else deposits.push(dep);
+          if (role.group === "personal") {
+            deposits.push(dep);
+          } else {
+            const arr = customDepositsByGroup.get(role.group) ?? [];
+            arr.push(dep);
+            customDepositsByGroup.set(role.group, arr);
+          }
         }
       }
 
@@ -532,7 +655,9 @@ export function buildAccountingDataset(
   }
 
   deposits.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
-  dadDeposits.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+  for (const arr of customDepositsByGroup.values()) {
+    arr.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+  }
 
   // Build Money Manager income/expense rows (skipping accounts replaced by TrackMyStats)
   const mmRows: LedgerRow[] = [];
@@ -545,7 +670,7 @@ export function buildAccountingDataset(
     if (replacedAccIds.has(tx.accountId)) continue;
     if (!minDate || tx.date < minDate) minDate = tx.date;
 
-    const group = classifyTransaction(tx, accMap, catMap, db.settings.groupRules);
+    const group = classifyTransaction(tx, accMap, catMap, db.settings.groupRules, customGroupDefs);
     const cat = tx.categoryId ? catMap.get(tx.categoryId) : undefined;
     const parent = cat?.parentId ? catMap.get(cat.parentId) : undefined;
     const category = parent?.name ?? cat?.name ?? "(none)";
@@ -670,7 +795,6 @@ export function buildAccountingDataset(
   }
 
   const personalRows = allRows.filter((r) => r.group === "personal");
-  const dadRows = allRows.filter((r) => r.group === "dad");
   const investingRows = allRows.filter((r) => r.group === "personal_investing");
 
   const sumKind = (arr: LedgerRow[], k: "i" | "e") =>
@@ -679,8 +803,24 @@ export function buildAccountingDataset(
   const groups: Record<TxGroup, GroupTotal> = {
     personal: { income: sumKind(personalRows, "i"), expense: sumKind(personalRows, "e") },
     personal_investing: { income: sumKind(investingRows, "i"), expense: sumKind(investingRows, "e") },
-    dad: { income: sumKind(dadRows, "i"), expense: sumKind(dadRows, "e") },
   };
+
+  const customGroups: CustomGroupSummary[] = customGroupDefs.map((g) => {
+    const rows = allRows.filter((r) => r.group === g.id);
+    const income = sumKind(rows, "i");
+    const expense = sumKind(rows, "e");
+    groups[g.id] = { income, expense };
+    return {
+      id: g.id,
+      name: g.name,
+      income,
+      expense,
+      rows,
+      deposits: customDepositsByGroup.get(g.id) ?? [],
+      spend: treeFromRows(rows.filter((r) => r.kind === "e")),
+      incomeTree: treeFromRows(rows.filter((r) => r.kind === "i")),
+    };
+  });
 
   return {
     scopeStart,
@@ -689,15 +829,12 @@ export function buildAccountingDataset(
     years: yearsIn(scopeStart, scopeEnd),
     months: monthsIn(scopeStart, scopeEnd),
     personalRows,
-    dadRows,
     investingRows,
     allRows,
     deposits,
-    dadDeposits,
     openings,
     groups,
-    dadSpend: treeFromRows(dadRows.filter((r) => r.kind === "e")),
-    dadIncome: treeFromRows(dadRows.filter((r) => r.kind === "i")),
+    customGroups,
     tmsThrough,
     appliedSmoothing,
   };
@@ -935,13 +1072,18 @@ export function buildNetWorthSeries(db: FinDb): NetWorthSeries | null {
       }
     }
 
+    const customGroupDefs = resolveCustomGroups(db);
     for (const a of includedLedgerAccs) {
       const vals = valuesByAcc.get(a.id)!;
       const hasAnyValue = vals.some((v) => Math.abs(v) >= 0.01);
       if (!hasAnyValue) continue;
-      const dad = isDadLedgerAccount(a, db.settings.groupRules);
-      const portfolio = dad ? "dad" : "me";
-      const group = dad ? "Dad Cash" : "Cash";
+      const customGrp = findLedgerAccountCustomGroup(a, customGroupDefs);
+      const linkedPf = customGrp?.portfolioIds.map((pid) => pfMap.get(pid)).find(Boolean);
+      const portfolio = customGrp
+        ? (linkedPf?.name ?? customGrp.name.toLowerCase())
+        : "me";
+      const capPortfolio = portfolio.charAt(0).toUpperCase() + portfolio.slice(1);
+      const group = customGrp ? `${capPortfolio} Cash` : "Cash";
       const curIso = (curById.get(a.currencyId)?.iso || mainIso).toUpperCase();
       accounts.push({
         id: `ledger_${a.id}`,

@@ -17,6 +17,7 @@ import {
 import {
   classifyTransaction,
   computeBoxPlotStats,
+  resolveCustomGroups,
   shiftMonths,
   todayIso,
   type BoxPlotStats,
@@ -252,12 +253,23 @@ export function LedgerScreen({
   const liveTxs = useMemo(() => db.transactions.filter((t) => !t.deletedAt), [db.transactions]);
   const liveTxById = useMemo(() => new Map(liveTxs.map((t) => [t.id, t])), [liveTxs]);
 
+  const customGroups = useMemo(() => resolveCustomGroups(db), [db]);
+  const groupFilterOptions = useMemo(
+    () => [
+      { value: "all" as const, label: "All" },
+      { value: "personal" as const, label: "Personal" },
+      { value: "personal_investing" as const, label: "Investing" },
+      ...customGroups.map((g) => ({ value: g.id as TxGroup, label: g.name })),
+    ],
+    [customGroups],
+  );
+
   const scopedTxs = useMemo(() => {
     if (groupFilter === "all") return liveTxs;
     return liveTxs.filter(
-      (t) => classifyTransaction(t, accMap, catMap, db.settings.groupRules) === groupFilter,
+      (t) => classifyTransaction(t, accMap, catMap, db.settings.groupRules, customGroups) === groupFilter,
     );
-  }, [liveTxs, groupFilter, accMap, catMap, db.settings.groupRules]);
+  }, [liveTxs, groupFilter, accMap, catMap, db.settings.groupRules, customGroups]);
 
   const monthTxs = useMemo(
     () => scopedTxs.filter((t) => t.date.startsWith(ym)).sort(sortTxsNewest),
@@ -368,7 +380,7 @@ export function LedgerScreen({
       if (searchDateBounds && (t.date < searchDateBounds[0] || t.date > searchDateBounds[1])) return false;
       if (searchType !== "all" && t.type !== searchType) return false;
       if (searchGroup !== "all") {
-        if (classifyTransaction(t, accMap, catMap, db.settings.groupRules) !== searchGroup) return false;
+        if (classifyTransaction(t, accMap, catMap, db.settings.groupRules, customGroups) !== searchGroup) return false;
       }
       if (searchCategoryId && (!t.categoryId || !matchCatIds.has(t.categoryId))) return false;
       if (searchAccountId && t.accountId !== searchAccountId && t.toAccountId !== searchAccountId) return false;
@@ -418,6 +430,7 @@ export function LedgerScreen({
     catMap,
     db.categories,
     db.settings.groupRules,
+    customGroups,
   ]);
 
   const matchesDrillCat = (t: Transaction, drill: { primary: string; sub?: string }): boolean => {
@@ -1463,12 +1476,7 @@ export function LedgerScreen({
         <PillSelector
           value={groupFilter}
           onChange={setGroupFilter}
-          options={[
-            { value: "all", label: "All" },
-            { value: "personal", label: "Personal" },
-            { value: "personal_investing", label: "Investing" },
-            { value: "dad", label: "Dad" },
-          ]}
+          options={groupFilterOptions}
         />
       )}
 
@@ -1651,12 +1659,7 @@ export function LedgerScreen({
                   <PillSelector
                     value={searchGroup}
                     onChange={setSearchGroup}
-                    options={[
-                      { value: "all", label: "All" },
-                      { value: "personal", label: "Personal" },
-                      { value: "personal_investing", label: "Investing" },
-                      { value: "dad", label: "Dad" },
-                    ]}
+                    options={groupFilterOptions}
                   />
                 </div>
 

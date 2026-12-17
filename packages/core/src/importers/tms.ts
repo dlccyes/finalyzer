@@ -1,4 +1,5 @@
 import { deterministicId } from "../id";
+import { resolveCustomGroups } from "../analytics";
 import type { FinDb, Portfolio, TrackedAsset, TrackedAssetKind, Valuation } from "../model";
 
 interface RawTmsValuation {
@@ -39,10 +40,11 @@ function inferKind(name: string): { kind: TrackedAssetKind; isCash: boolean } {
 }
 
 /**
- * Match a TrackMyStats brokerage asset to an existing Money Manager account if possible,
- * e.g. "Robinhood Individual" (me) -> "🪶 Robinhood", "Fidelity Individual" (dad) -> "Fidelity dad 482".
+ * Match a TrackMyStats brokerage asset to an existing ledger account if possible,
+ * using portfolio name and configured custom groups to disambiguate accounts across portfolios.
  */
 function autoMatchMmAccount(
+  portfolioId: string,
   portfolioName: string,
   assetName: string,
   db: FinDb,
@@ -53,10 +55,11 @@ function autoMatchMmAccount(
     return null;
   }
   const activeAccounts = db.accounts.filter((a) => !a.deletedAt && a.status !== "deleted");
-  const isDadAccount = (name: string) => {
-    const l = name.toLowerCase();
-    return l.includes("dad") || l.includes("爸") || l.includes("父親");
-  };
+  const customGroups = resolveCustomGroups(db);
+  const groupForPf = customGroups.find(
+    (g) => g.portfolioIds.includes(portfolioId) || g.name.toLowerCase() === pf,
+  );
+  const customAccountIds = new Set(customGroups.flatMap((g) => g.accountIds));
 
   const firstWord = nm.split(/\s+/)[0];
   if (!firstWord || firstWord.length < 3) return null;
@@ -64,7 +67,13 @@ function autoMatchMmAccount(
   const candidates = activeAccounts.filter((a) => {
     const l = a.name.toLowerCase();
     if (!l.includes(firstWord)) return false;
-    return pf === "dad" ? isDadAccount(a.name) : !isDadAccount(a.name);
+    if (pf === "me") {
+      return !customAccountIds.has(a.id);
+    }
+    if (groupForPf) {
+      return groupForPf.accountIds.includes(a.id) || l.includes(pf);
+    }
+    return l.includes(pf);
   });
 
   if (candidates.length === 1) return candidates[0].id;
@@ -93,16 +102,19 @@ export function parseTrackMyStatsJson(
   const valuations: Valuation[] = [];
 
   const existingById = new Map((existingDb?.trackedAssets ?? []).map((a) => [a.id, a]));
+  const existingPfByLowerName = new Map(
+    (existingDb?.portfolios ?? [])
+      .filter((p) => !p.deletedAt)
+      .map((p) => [p.name.trim().toLowerCase(), p.id]),
+  );
 
   raw.portfolios.forEach((p, pi) => {
     if (p.IsDeleted || !p.Name) return;
     const pfName = p.Name.trim();
+    const pfLower = pfName.toLowerCase();
     const pfId =
-      pfName.toLowerCase() === "me"
-        ? "pf_me"
-        : pfName.toLowerCase() === "dad"
-          ? "pf_dad"
-          : deterministicId("pf", pfName);
+      existingPfByLowerName.get(pfLower) ??
+      (pfLower === "me" ? "pf_me" : deterministicId("pf", pfName));
 
     portfolios.push({
       id: pfId,
@@ -122,7 +134,7 @@ export function parseTrackMyStatsJson(
         prev?.mmAccountId !== undefined
           ? prev.mmAccountId
           : existingDb
-            ? autoMatchMmAccount(pfName, assetName, existingDb)
+            ? autoMatchMmAccount(pfId, pfName, assetName, existingDb)
             : null;
 
       trackedAssets.push({

@@ -4,6 +4,7 @@ import {
   aggregateRows,
   buildAccountingDataset,
   buildNetWorthSeries,
+  classifyTransaction,
   computeAccountRunningBalances,
   computeBalances,
   computeBoxPlotStats,
@@ -14,6 +15,7 @@ import {
   parseTrackMyStatsJson,
   projectFire,
   resolveAccountingWindow,
+  resolveCustomGroups,
   type FinDb,
   type SqlDatabaseLike,
 } from "../src/index";
@@ -539,5 +541,149 @@ describe("account running balances", () => {
     assert.equal(rows[2].tx.id, "t1");
     assert.equal(rows[2].delta, 500);
     assert.equal(rows[2].balanceAfter, 600);
+  });
+});
+
+describe("generalized custom transaction groups", () => {
+  it("starts with no hardcoded custom groups and classifies by account, category, portfolio, and tx override", () => {
+    const db = createEmptyDb(1000);
+    assert.deepEqual(resolveCustomGroups(db), []);
+    assert.equal(db.portfolios.length, 1);
+    assert.equal(db.portfolios[0].id, "pf_me");
+
+    db.portfolios.push({ id: "pf_biz", name: "Business", ownership: 100, order: 1, updatedAt: 1000 });
+    db.accounts.push({
+      id: "acc_biz",
+      groupId: "grp_bank",
+      name: "Biz Checking",
+      currencyId: "cur_usd",
+      openingBalance: 1000,
+      status: "active",
+      order: 10,
+      updatedAt: 1000,
+    });
+    db.categories.push({
+      id: "cat_client",
+      type: "expense",
+      name: "Client Ops",
+      order: 20,
+      updatedAt: 1000,
+    });
+    db.categories.push({
+      id: "cat_client_sub",
+      type: "expense",
+      parentId: "cat_client",
+      name: "Software",
+      order: 0,
+      updatedAt: 1000,
+    });
+
+    db.settings.groupRules = {
+      customGroups: [
+        {
+          id: "grp_biz",
+          name: "Business",
+          accountIds: ["acc_biz"],
+          categoryIds: ["cat_client"],
+          portfolioIds: ["pf_biz"],
+          txIds: ["tx_by_rule"],
+        },
+      ],
+      investingCategoryTerm: "investing",
+    };
+
+    db.trackedAssets.push({
+      id: "ta_biz",
+      portfolioId: "pf_biz",
+      name: "Biz Brokerage",
+      kind: "brokerage",
+      isCash: false,
+      order: 0,
+      updatedAt: 1000,
+    });
+    db.valuations.push({
+      id: "v_biz",
+      assetId: "ta_biz",
+      date: "2026-01-31",
+      quantity: 5000,
+      debt: 0,
+      updatedAt: 1000,
+    });
+
+    const mkTx = (id: string, accountId: string, categoryId: string, amount: number, groupId?: string | null) => ({
+      id,
+      date: "2026-01-15",
+      timestamp: 1000,
+      type: "expense" as const,
+      amount,
+      amountMain: amount,
+      currencyIso: "USD",
+      accountId,
+      categoryId,
+      groupId,
+      note: id,
+      memo: "",
+      updatedAt: 1000,
+      deletedAt: null,
+    });
+
+    db.transactions.push(
+      mkTx("tx_acc", "acc_biz", "cat_food", 100),
+      mkTx("tx_subcat", "acc_checking", "cat_client_sub", 50),
+      mkTx("tx_by_rule", "acc_checking", "cat_food", 25),
+      mkTx("tx_by_field", "acc_checking", "cat_food", 30, "grp_biz"),
+      mkTx("tx_force_personal", "acc_biz", "cat_food", 40, "personal"),
+    );
+
+    const accMap = new Map(db.accounts.map((a) => [a.id, a]));
+    const catMap = new Map(db.categories.map((c) => [c.id, c]));
+    const customGroups = resolveCustomGroups(db);
+
+    assert.equal(classifyTransaction(db.transactions[0], accMap, catMap, db.settings.groupRules, customGroups), "grp_biz");
+    assert.equal(classifyTransaction(db.transactions[1], accMap, catMap, db.settings.groupRules, customGroups), "grp_biz");
+    assert.equal(classifyTransaction(db.transactions[2], accMap, catMap, db.settings.groupRules, customGroups), "grp_biz");
+    assert.equal(classifyTransaction(db.transactions[3], accMap, catMap, db.settings.groupRules, customGroups), "grp_biz");
+    assert.equal(classifyTransaction(db.transactions[4], accMap, catMap, db.settings.groupRules, customGroups), "personal");
+
+    const ds = buildAccountingDataset(db);
+    assert.equal(ds.customGroups.length, 1);
+    assert.equal(ds.customGroups[0].id, "grp_biz");
+    assert.equal(ds.customGroups[0].expense, 205); // 100 + 50 + 25 + 30
+    assert.equal(ds.customGroups[0].income, 5000); // portfolio snapshot gain
+    assert.equal(ds.groups.personal.expense, 40);
+
+    const nw = buildNetWorthSeries(db);
+    assert.ok(nw);
+    const bizCash = nw.accounts.find((a) => a.id === "ledger_acc_biz");
+    assert.ok(bizCash);
+    assert.equal(bizCash.portfolio, "Business");
+    assert.equal(bizCash.group, "Business Cash");
+  });
+
+  it("auto-migrates legacy dadTerms / dadAccountIds / dadTxIds backups seamlessly", () => {
+    const db = createEmptyDb(1000);
+    db.accounts.push({
+      id: "acc_legacy_1",
+      groupId: "grp_bank",
+      name: "Shared Dad Account",
+      currencyId: "cur_usd",
+      openingBalance: 0,
+      status: "active",
+      order: 10,
+      updatedAt: 1000,
+    });
+    db.settings.groupRules = {
+      dadTerms: ["dad"],
+      dadAccountIds: ["acc_legacy_explicit"],
+      dadTxIds: ["tx_legacy_1"],
+      investingCategoryTerm: "investing",
+    };
+
+    const resolved = resolveCustomGroups(db);
+    assert.equal(resolved.length, 1);
+    assert.equal(resolved[0].id, "dad");
+    assert.ok(resolved[0].accountIds.includes("acc_legacy_1"));
+    assert.ok(resolved[0].accountIds.includes("acc_legacy_explicit"));
+    assert.ok(resolved[0].txIds.includes("tx_legacy_1"));
   });
 });

@@ -1,9 +1,10 @@
-import { useEffect, useState, useSyncExternalStore } from "react";
-import { RefreshCw, Upload, Download, Github, Layers, Tags, ChevronRight, SlidersHorizontal } from "lucide-react";
-import { type CategoryKind, type FinDb, type ThemeMode } from "@finalyzer/core";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { RefreshCw, Upload, Download, Github, Layers, Tags, ChevronRight, SlidersHorizontal, Users } from "lucide-react";
+import { resolveCustomGroups, type CategoryKind, type FinDb, type ThemeMode } from "@finalyzer/core";
 import { clearAllLocalData, saveSettings } from "../data/db";
 import { AccountGroupManagerSheet } from "../components/AccountGroupManagerSheet";
 import { CategoryManagerPanel } from "../components/CategoryManagerSheet";
+import { GroupManagerSheet } from "../components/GroupManagerSheet";
 import { SmoothingRulesSheet } from "../components/SmoothingRulesSheet";
 import {
   backupToGitHub,
@@ -56,11 +57,12 @@ export function SettingsScreen({ db, onToast, onOfferUpdate }: SettingsScreenPro
   const [ghBranch, setGhBranch] = useState(db.settings.github?.branch ?? DEFAULT_GITHUB_BRANCH);
   const [ghToken, setGhToken] = useState("");
   const [manageGroupsOpen, setManageGroupsOpen] = useState(false);
+  const [manageTxGroupsOpen, setManageTxGroupsOpen] = useState(false);
   const [manageCatsKind, setManageCatsKind] = useState<CategoryKind | null>(null);
   const [manageSmoothingOpen, setManageSmoothingOpen] = useState(false);
 
-  // Group rules & profile
-  const [dadTerms, setDadTerms] = useState(db.settings.groupRules.dadTerms.join(", "));
+  // Profile & custom groups
+  const customGroups = useMemo(() => resolveCustomGroups(db), [db]);
   const [birthday, setBirthday] = useState(db.settings.simulatorProfile.birthday);
 
   const run = async (fn: () => Promise<string | void>) => {
@@ -411,28 +413,20 @@ export function SettingsScreen({ db, onToast, onOfferUpdate }: SettingsScreenPro
 
       {/* Group Classification */}
       <section className="card section-card">
-        <h3>Group Rules</h3>
-        <div className="field-row">
-          <label>Dad-group keywords (comma-separated, matched in category or account name)</label>
-          <div className="inline-form">
-            <input type="text" value={dadTerms} onChange={(e) => setDadTerms(e.target.value)} />
-            <button
-              type="button"
-              className="btn btn-sm"
-              onClick={() =>
-                run(async () => {
-                  const terms = dadTerms.split(",").map((s) => s.trim()).filter(Boolean);
-                  await saveSettings(
-                    { groupRules: { ...db.settings.groupRules, dadTerms: terms } },
-                    { markDirty: true, touchSettings: true },
-                  );
-                  return "Saved group rules";
-                })
-              }
-            >
-              Save
-            </button>
-          </div>
+        <h3>Transaction Groups</h3>
+        <div className="settings-nav-list">
+          <button type="button" className="settings-nav-row" onClick={() => setManageTxGroupsOpen(true)}>
+            <span className="settings-nav-icon"><Users size={18} /></span>
+            <span className="settings-nav-text">
+              <strong>Custom Groups</strong>
+              <span className="muted-sm">
+                {customGroups.length > 0
+                  ? customGroups.map((g) => g.name).join(", ")
+                  : "None configured (Personal & Investing only)"}
+              </span>
+            </span>
+            <ChevronRight size={17} className="muted-icon" />
+          </button>
         </div>
       </section>
 
@@ -524,6 +518,14 @@ export function SettingsScreen({ db, onToast, onOfferUpdate }: SettingsScreenPro
           initialKind={manageCatsKind}
           asModal
           onClose={() => setManageCatsKind(null)}
+        />
+      )}
+
+      {manageTxGroupsOpen && (
+        <GroupManagerSheet
+          db={db}
+          onToast={onToast}
+          onClose={() => setManageTxGroupsOpen(false)}
         />
       )}
 

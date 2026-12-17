@@ -1,9 +1,7 @@
 import type { FinDb, GroupRules, SimulatorProfile } from "./model";
 
 export const DEFAULT_GROUP_RULES: GroupRules = {
-  dadTerms: ["dad", "爸", "父親"],
-  dadAccountIds: [],
-  dadTxIds: [],
+  customGroups: [],
   investingCategoryTerm: "investing",
 };
 
@@ -70,14 +68,13 @@ export function createEmptyDb(now = Date.now()): FinDb {
     transactions: [],
     portfolios: [
       { id: "pf_me", name: "me", ownership: 100, order: 0, updatedAt: now },
-      { id: "pf_dad", name: "dad", ownership: 100, order: 1, updatedAt: now },
     ],
     trackedAssets: [],
     valuations: [],
     settings: {
       theme: "system",
       mainCurrencyIso: "USD",
-      groupRules: { ...DEFAULT_GROUP_RULES, dadTerms: [...DEFAULT_GROUP_RULES.dadTerms], dadAccountIds: [], dadTxIds: [] },
+      groupRules: { customGroups: [], investingCategoryTerm: DEFAULT_GROUP_RULES.investingCategoryTerm },
       smoothingRules: [],
       simulatorProfile: { ...DEFAULT_SIMULATOR_PROFILE },
       lastModifiedAt: 0,
