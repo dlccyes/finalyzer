@@ -476,7 +476,7 @@ export function GroupManagerSheet({ db, onClose, onToast }: GroupManagerSheetPro
                     value={name}
                     onChange={(e) => setName(e.target.value)}
                     placeholder="e.g. Dad, Personal Investing"
-                    autoFocus
+                    autoFocus={editing === "new"}
                   />
                 </div>
               </div>
@@ -658,7 +658,7 @@ export function GroupManagerSheet({ db, onClose, onToast }: GroupManagerSheetPro
             </div>
             <div className="modal-body picker-body stack-form">
               <div className="picker-list">
-                {livePortfolios.map((pf) => {
+                {livePortfolios.map((pf, idx) => {
                   const isSel = portfolioIds.includes(pf.id);
                   return (
                     <button
@@ -669,6 +669,7 @@ export function GroupManagerSheet({ db, onClose, onToast }: GroupManagerSheetPro
                     >
                       <span className="picker-row-main">
                         <span className="picker-row-label">{pf.name}</span>
+                        {idx === 0 && <span className="picker-row-sub">Fallback default owner</span>}
                       </span>
                       {isSel && <Check size={16} className="picker-check" />}
                     </button>

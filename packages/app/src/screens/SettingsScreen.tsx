@@ -110,7 +110,9 @@ export function SettingsScreen({ db, onToast, onOfferUpdate }: SettingsScreenPro
             <span className="settings-nav-text">
               <strong>Owners</strong>
               <span className="muted-sm">
-                {owners.length} owner{owners.length === 1 ? "" : "s"} ({owners.map((o) => o.name).join(", ")}) · partitions Net Worth
+                {owners.length > 1
+                  ? `${owners.slice(1).map((o, i) => `${i + 1}. ${o.name}`).join(" → ")} → else ${owners[0].name}`
+                  : `All accounts & snapshots → ${owners[0].name}`}
               </span>
             </span>
             <ChevronRight size={17} className="picker-trigger-chev" />

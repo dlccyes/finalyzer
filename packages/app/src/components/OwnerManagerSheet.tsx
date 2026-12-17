@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { ArrowUpDown, Check, ChevronRight, Edit2, GripVertical, Plus, Trash2, User, X } from "lucide-react";
 import { resolveAccountOwner, resolveAssetOwner, resolveOwners, type FinDb, type Owner } from "@finalyzer/core";
 import { assignOwnerItems, deletePortfolio, reorderPortfolios, upsertPortfolio } from "../data/db";
@@ -12,28 +12,37 @@ interface OwnerManagerSheetProps {
 }
 
 export function OwnerManagerSheet({ db, onClose }: OwnerManagerSheetProps) {
+  const owners = useMemo(() => resolveOwners(db), [db]);
+  const fallbackOwner = owners[0];
+  const conditionedOwners = useMemo(() => owners.slice(1), [owners]);
+
   const [editingOwner, setEditingOwner] = useState<Owner | "new" | null>(null);
   const [ownerName, setOwnerName] = useState("");
   const [selectedAccIds, setSelectedAccIds] = useState<string[]>([]);
   const [selectedAssetIds, setSelectedAssetIds] = useState<string[]>([]);
+  const [fallbackName, setFallbackName] = useState(fallbackOwner.name);
   const [picker, setPicker] = useState<"accounts" | "snapshots" | null>(null);
   const [reorderMode, setReorderMode] = useState(false);
   const dnd = useDragReorder();
+
+  useEffect(() => {
+    setFallbackName(fallbackOwner.name);
+  }, [fallbackOwner.id, fallbackOwner.name]);
 
   useBackHandler(onClose);
   useBackHandler(() => setReorderMode(false), reorderMode);
   useBackHandler(() => setEditingOwner(null), Boolean(editingOwner) && !picker);
   useBackHandler(() => setPicker(null), Boolean(picker));
 
-  const owners = useMemo(() => resolveOwners(db), [db]);
-  const primaryOwner = owners[0];
-
   const liveAccounts = useMemo(
     () => db.accounts.filter((a) => !a.deletedAt && a.status !== "deleted").sort((a, b) => a.order - b.order),
     [db.accounts],
   );
   const liveAssets = useMemo(
-    () => db.trackedAssets.filter((a) => !a.deletedAt && !a.isCash && a.kind !== "cash").sort((a, b) => a.order - b.order),
+    () =>
+      db.trackedAssets
+        .filter((a) => !a.deletedAt && !a.isCash && a.kind !== "cash")
+        .sort((a, b) => a.order - b.order),
     [db.trackedAssets],
   );
 
@@ -85,7 +94,7 @@ export function OwnerManagerSheet({ db, onClose }: OwnerManagerSheetProps) {
       id: editingOwner === "new" ? undefined : editingOwner?.id,
       name: trimmed,
       ownership: 100,
-      order: editingOwner === "new" ? owners.length : (editingOwner?.order ?? 0),
+      order: editingOwner === "new" ? owners.length : (editingOwner?.order ?? owners.length),
     });
     await assignOwnerItems(saved.id, selectedAccIds, selectedAssetIds);
     setEditingOwner(null);
@@ -94,18 +103,24 @@ export function OwnerManagerSheet({ db, onClose }: OwnerManagerSheetProps) {
     setSelectedAssetIds([]);
   };
 
+  const saveFallbackName = async () => {
+    const trimmed = fallbackName.trim();
+    if (!trimmed || trimmed === fallbackOwner.name) return;
+    await upsertPortfolio({
+      id: fallbackOwner.id,
+      name: trimmed,
+      ownership: 100,
+      order: fallbackOwner.order,
+    });
+  };
+
   const handleDelete = async (o: Owner) => {
-    if (owners.length <= 1) {
-      alert("You must keep at least one owner.");
-      return;
-    }
     const accCount = countsByOwner.accCounts.get(o.id) ?? 0;
     const assetCount = countsByOwner.assetCounts.get(o.id) ?? 0;
-    const fallback = owners.find((x) => x.id !== o.id);
     const total = accCount + assetCount;
     const msg =
-      total > 0 && fallback
-        ? `Delete owner "${o.name}"? Its ${accCount} account${accCount === 1 ? "" : "s"} and ${assetCount} snapshot${assetCount === 1 ? "" : "s"} will be reassigned to "${fallback.name}".`
+      total > 0
+        ? `Delete owner "${o.name}"? Its ${accCount} account${accCount === 1 ? "" : "s"} and ${assetCount} snapshot${assetCount === 1 ? "" : "s"} will return to "${fallbackOwner.name}".`
         : `Delete owner "${o.name}"?`;
     if (!confirm(msg)) return;
     await deletePortfolio(o.id);
@@ -128,8 +143,8 @@ export function OwnerManagerSheet({ db, onClose }: OwnerManagerSheetProps) {
     return `${names.slice(0, 2).join(", ")} +${names.length - 2}`;
   }, [selectedAssetIds, assetById]);
 
-  const editingIsPrimaryMulti =
-    editingOwner !== null && editingOwner !== "new" && editingOwner.id === primaryOwner.id && owners.length > 2;
+  const fallbackAccCount = countsByOwner.accCounts.get(fallbackOwner.id) ?? 0;
+  const fallbackAssetCount = countsByOwner.assetCounts.get(fallbackOwner.id) ?? 0;
 
   return (
     <div
@@ -145,7 +160,7 @@ export function OwnerManagerSheet({ db, onClose }: OwnerManagerSheetProps) {
         <div className="modal-header">
           <h3>Manage Owners</h3>
           <div className="modal-header-actions">
-            {owners.length > 1 && (
+            {conditionedOwners.length > 1 && (
               <button
                 type="button"
                 className={`btn btn-sm ${reorderMode ? "btn-primary" : ""}`}
@@ -177,9 +192,11 @@ export function OwnerManagerSheet({ db, onClose }: OwnerManagerSheetProps) {
         </div>
 
         <div className="modal-body stack-form">
-          <p className="muted-sm" style={{ margin: "0 2px" }}>
-            Owners partition <strong>Net Worth</strong> across both ledger accounts and snapshots. Unassigned accounts default to the primary (#1) owner.
-          </p>
+          <div className="grp-algo-note">
+            <strong>Net Worth ownership:</strong> accounts and snapshots assigned to conditioned owners{" "}
+            <strong>#1 (if)</strong>, <strong>#2 (else if)</strong>, … belong to them; everything else lands in the{" "}
+            <strong>fallback (else)</strong> owner below.
+          </div>
 
           {editingOwner && (
             <div className="inline-editor-card">
@@ -194,8 +211,8 @@ export function OwnerManagerSheet({ db, onClose }: OwnerManagerSheetProps) {
                   <label>Owner Name</label>
                   <input
                     type="text"
-                    autoFocus
-                    placeholder="e.g. Personal, Dad, Joint"
+                    autoFocus={editingOwner === "new"}
+                    placeholder="e.g. Dad, Joint, Business"
                     value={ownerName}
                     onChange={(e) => setOwnerName(e.target.value)}
                     onKeyDown={(e) => {
@@ -242,12 +259,6 @@ export function OwnerManagerSheet({ db, onClose }: OwnerManagerSheetProps) {
                   </div>
                 </div>
 
-                {editingIsPrimaryMulti && (
-                  <span className="muted-sm">
-                    To move an item from the primary owner to a specific owner, assign it inside that owner.
-                  </span>
-                )}
-
                 <div className="btn-row" style={{ justifyContent: "flex-end", marginTop: 4 }}>
                   <button type="button" className="btn btn-sm btn-ghost" onClick={() => setEditingOwner(null)}>
                     Cancel
@@ -265,60 +276,64 @@ export function OwnerManagerSheet({ db, onClose }: OwnerManagerSheetProps) {
             </div>
           )}
 
-          <div className="cat-mgr-list">
-            {dnd.getOrdered("mgr-owners", owners, (o) => o.id).map((o, idx) => {
-              const accCount = countsByOwner.accCounts.get(o.id) ?? 0;
-              const assetCount = countsByOwner.assetCounts.get(o.id) ?? 0;
-              return (
-                <div
-                  key={o.id}
-                  ref={dnd.itemRef("mgr-owners", o.id)}
-                  className={`cat-mgr-card ${dnd.isDragging("mgr-owners", o.id) ? "is-dragging" : ""}`}
-                  style={dnd.itemStyle("mgr-owners", o.id)}
-                >
+          {conditionedOwners.length === 0 ? (
+            <p className="muted-sm" style={{ padding: "8px 4px", textAlign: "center" }}>
+              No conditioned owners yet. All accounts and snapshots belong to <strong>{fallbackOwner.name}</strong>.
+            </p>
+          ) : (
+            <div className="cat-mgr-list">
+              {dnd.getOrdered("mgr-owners", conditionedOwners, (o) => o.id).map((o, idx) => {
+                const accCount = countsByOwner.accCounts.get(o.id) ?? 0;
+                const assetCount = countsByOwner.assetCounts.get(o.id) ?? 0;
+                return (
                   <div
-                    className={`cat-mgr-row ${reorderMode ? "" : "clickable"}`}
-                    onClick={() => {
-                      if (!reorderMode) openEditor(o);
-                    }}
+                    key={o.id}
+                    ref={dnd.itemRef("mgr-owners", o.id)}
+                    className={`cat-mgr-card ${dnd.isDragging("mgr-owners", o.id) ? "is-dragging" : ""}`}
+                    style={dnd.itemStyle("mgr-owners", o.id)}
                   >
-                    {reorderMode && owners.length > 1 && (
-                      <button
-                        type="button"
-                        className="drag-handle"
-                        aria-label={`Drag to reorder ${o.name}`}
-                        onClick={(e) => e.stopPropagation()}
-                        onPointerDown={(e) =>
-                          dnd.startDrag(
-                            "mgr-owners",
-                            o.id,
-                            owners.map((x) => x.id),
-                            (ids) => void reorderPortfolios(ids),
-                            e,
-                          )
-                        }
-                      >
-                        <GripVertical size={16} />
-                      </button>
-                    )}
-                    <div className="picker-row-icon">
-                      <User size={15} />
-                    </div>
-                    <div className="cat-mgr-title" style={{ flex: 1 }}>
-                      <span className="sub-name">
-                        <strong>{o.name}</strong>
-                        {idx === 0 && <span className="badge">Primary</span>}
-                      </span>
-                      <span className="muted-sm">
-                        {accCount} account{accCount === 1 ? "" : "s"} · {assetCount} snapshot{assetCount === 1 ? "" : "s"}
-                      </span>
-                    </div>
-                    {!reorderMode && (
-                      <div className="mgr-actions" onClick={(e) => e.stopPropagation()}>
-                        <button type="button" className="icon-btn" onClick={() => openEditor(o)} title="Edit">
-                          <Edit2 size={15} />
+                    <div
+                      className={`cat-mgr-row ${reorderMode ? "" : "clickable"}`}
+                      onClick={() => {
+                        if (!reorderMode) openEditor(o);
+                      }}
+                    >
+                      {reorderMode && conditionedOwners.length > 1 && (
+                        <button
+                          type="button"
+                          className="drag-handle"
+                          aria-label={`Drag to reorder ${o.name}`}
+                          onClick={(e) => e.stopPropagation()}
+                          onPointerDown={(e) =>
+                            dnd.startDrag(
+                              "mgr-owners",
+                              o.id,
+                              conditionedOwners.map((x) => x.id),
+                              (ids) => void reorderPortfolios([fallbackOwner.id, ...ids]),
+                              e,
+                            )
+                          }
+                        >
+                          <GripVertical size={16} />
                         </button>
-                        {owners.length > 1 && (
+                      )}
+                      <span className="grp-cond-badge">
+                        {idx === 0 ? "#1 if" : `#${idx + 1} else if`}
+                      </span>
+                      <div className="picker-row-icon">
+                        <User size={15} />
+                      </div>
+                      <div className="cat-mgr-title" style={{ flex: 1 }}>
+                        <strong>{o.name}</strong>
+                        <span className="muted-sm">
+                          {accCount} account{accCount === 1 ? "" : "s"} · {assetCount} snapshot{assetCount === 1 ? "" : "s"}
+                        </span>
+                      </div>
+                      {!reorderMode && (
+                        <div className="mgr-actions" onClick={(e) => e.stopPropagation()}>
+                          <button type="button" className="icon-btn" onClick={() => openEditor(o)} title="Edit">
+                            <Edit2 size={15} />
+                          </button>
                           <button
                             type="button"
                             className="icon-btn danger"
@@ -327,13 +342,44 @@ export function OwnerManagerSheet({ db, onClose }: OwnerManagerSheetProps) {
                           >
                             <Trash2 size={15} />
                           </button>
-                        )}
-                      </div>
-                    )}
+                        </div>
+                      )}
+                    </div>
                   </div>
-                </div>
-              );
-            })}
+                );
+              })}
+            </div>
+          )}
+
+          <div className="grp-fallback-card">
+            <div className="grp-fallback-head">
+              <span className="grp-cond-badge">else</span>
+              <strong>Fallback Default Owner</strong>
+            </div>
+            <p className="muted-sm">
+              Every account and snapshot not assigned to owners #1..{conditionedOwners.length || "N"} lands here (
+              {fallbackAccCount} account{fallbackAccCount === 1 ? "" : "s"} · {fallbackAssetCount} snapshot
+              {fallbackAssetCount === 1 ? "" : "s"}).
+            </p>
+            <div className="inline-form">
+              <input
+                type="text"
+                value={fallbackName}
+                onChange={(e) => setFallbackName(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") void saveFallbackName();
+                }}
+                placeholder="Personal"
+              />
+              <button
+                type="button"
+                className="btn btn-sm"
+                disabled={!fallbackName.trim() || fallbackName.trim() === fallbackOwner.name}
+                onClick={() => void saveFallbackName()}
+              >
+                Save
+              </button>
+            </div>
           </div>
         </div>
       </div>

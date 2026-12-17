@@ -531,7 +531,7 @@ export function AccountGroupManagerSheet({
           options={owners.map((o, idx) => ({
             value: o.id,
             label: o.name,
-            subtitle: idx === 0 ? "Primary owner" : undefined,
+            subtitle: idx === 0 ? "Fallback default owner" : undefined,
             icon: <User size={15} />,
           }))}
           headerAction={{
