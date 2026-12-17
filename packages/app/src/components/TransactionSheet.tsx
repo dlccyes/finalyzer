@@ -1,21 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, Trash2, Calculator, ArrowRightLeft, Delete, X } from "lucide-react";
 import {
-  DEFAULT_GROUP_ID,
   evaluateAmountExpression,
-  resolveCustomGroups,
-  resolveDefaultGroupName,
   todayIso,
   type FinDb,
   type Transaction,
   type TxType,
 } from "@finalyzer/core";
-import { deleteTransaction, saveSettings, upsertTransaction } from "../data/db";
+import { deleteTransaction, upsertTransaction } from "../data/db";
 import { AccountPickerSheet } from "./AccountPickerSheet";
 import { CategoryPickerSheet } from "./CategoryPickerSheet";
 import { CategoryManagerPanel } from "./CategoryManagerSheet";
 import { AccountGroupManagerSheet } from "./AccountGroupManagerSheet";
-import { PickerSheet } from "./PickerSheet";
 import { useBackHandler } from "../utils/backStack";
 
 interface TransactionSheetProps {
@@ -105,18 +101,6 @@ export function TransactionSheet({
   const [note, setNote] = useState(initial?.note ?? "");
   const [noteSuggestOpen, setNoteSuggestOpen] = useState(false);
   const [memo, setMemo] = useState(initial?.memo ?? "");
-  const customGroups = useMemo(() => resolveCustomGroups(db), [db]);
-  const defaultGroupName = useMemo(
-    () => resolveDefaultGroupName(db.settings.groupRules),
-    [db.settings.groupRules],
-  );
-  const initialRuleGroupId = useMemo(() => {
-    if (!initial || initial.groupId) return "";
-    return customGroups.find((g) => g.txIds.includes(initial.id))?.id ?? "";
-  }, [initial, customGroups]);
-  const [groupOverride, setGroupOverride] = useState<string>(
-    () => initial?.groupId ?? initialRuleGroupId ?? "",
-  );
   const noteInputRef = useRef<HTMLTextAreaElement>(null);
   const noteRowRef = useRef<HTMLDivElement>(null);
   const noteBlurTimerRef = useRef<number | null>(null);
@@ -199,7 +183,7 @@ export function TransactionSheet({
   const [saving, setSaving] = useState(false);
 
   const [picker, setPicker] = useState<
-    "account" | "toAccount" | "category" | "group" | "manageCats" | "manageAccounts" | null
+    "account" | "toAccount" | "category" | "manageCats" | "manageAccounts" | null
   >(null);
 
   const selectedAccount = activeAccounts.find((a) => a.id === accountId);
@@ -305,24 +289,10 @@ export function TransactionSheet({
         accountId,
         toAccountId: type === "transfer" ? toAccountId : null,
         categoryId: type === "transfer" ? null : categoryId || null,
-        groupId: groupOverride || null,
+        groupId: initial?.groupId ?? null,
         note: note.trim(),
         memo: memo.trim(),
       });
-      if (editingId && initialRuleGroupId && groupOverride !== initialRuleGroupId) {
-        const cleanedGroups = customGroups.map((g) =>
-          g.txIds.includes(editingId) ? { ...g, txIds: g.txIds.filter((id) => id !== editingId) } : g,
-        );
-        await saveSettings(
-          {
-            groupRules: {
-              defaultGroupName,
-              customGroups: cleanedGroups,
-            },
-          },
-          { markDirty: true, touchSettings: true },
-        );
-      }
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to save transaction");
@@ -638,29 +608,6 @@ export function TransactionSheet({
             </div>
           </div>
 
-          {/* Optional per-transaction Group override (shown when custom groups exist or override is set) */}
-          {(customGroups.length > 0 || Boolean(groupOverride)) && (
-            <div
-              className={`mm-form-row clickable ${picker === "group" ? "focused" : ""}`}
-              style={{ marginTop: 6 }}
-              onClick={() => {
-                setActiveField(null);
-                setPicker("group");
-              }}
-            >
-              <span className="mm-form-label">Group</span>
-              <div className="mm-form-field">
-                <span className={groupOverride ? "mm-field-text" : "mm-field-placeholder"}>
-                  {!groupOverride
-                    ? "Auto (from rules)"
-                    : groupOverride === DEFAULT_GROUP_ID
-                      ? defaultGroupName
-                      : (customGroups.find((g) => g.id === groupOverride)?.name ?? groupOverride)}
-                </span>
-              </div>
-            </div>
-          )}
-
           {/* Save button */}
           <div className="mm-entry-actions">
             <button
@@ -778,20 +725,6 @@ export function TransactionSheet({
 
       {picker === "manageAccounts" && (
         <AccountGroupManagerSheet db={db} initialTab="accounts" onClose={() => setPicker("account")} />
-      )}
-
-      {picker === "group" && (
-        <PickerSheet
-          title="Transaction Group"
-          value={groupOverride}
-          onSelect={setGroupOverride}
-          onClose={() => setPicker(null)}
-          options={[
-            { value: "", label: "Auto (from rules)", subtitle: "Follow ordered group rules" },
-            ...customGroups.map((g) => ({ value: g.id, label: g.name })),
-            { value: DEFAULT_GROUP_ID, label: `${defaultGroupName} (fallback)` },
-          ]}
-        />
       )}
     </div>
   );
