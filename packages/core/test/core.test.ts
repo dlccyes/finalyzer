@@ -16,6 +16,7 @@ import {
   projectFire,
   resolveAccountingWindow,
   resolveCustomGroups,
+  resolveDefaultGroupName,
   type FinDb,
   type SqlDatabaseLike,
 } from "../src/index";
@@ -579,6 +580,7 @@ describe("generalized custom transaction groups", () => {
     });
 
     db.settings.groupRules = {
+      defaultGroupName: "Personal",
       customGroups: [
         {
           id: "grp_biz",
@@ -589,7 +591,6 @@ describe("generalized custom transaction groups", () => {
           txIds: ["tx_by_rule"],
         },
       ],
-      investingCategoryTerm: "investing",
     };
 
     db.trackedAssets.push({
@@ -680,10 +681,69 @@ describe("generalized custom transaction groups", () => {
     };
 
     const resolved = resolveCustomGroups(db);
-    assert.equal(resolved.length, 1);
+    assert.equal(resolved.length, 2);
     assert.equal(resolved[0].id, "dad");
     assert.ok(resolved[0].accountIds.includes("acc_legacy_1"));
     assert.ok(resolved[0].accountIds.includes("acc_legacy_explicit"));
     assert.ok(resolved[0].txIds.includes("tx_legacy_1"));
+    assert.equal(resolved[1].id, "personal_investing");
+    assert.ok(resolved[1].categoryIds.includes("cat_investing"));
+  });
+
+  it("evaluates ordered groups as if / else if and supports configurable fallback name", () => {
+    const db = createEmptyDb(1000);
+    db.settings.groupRules = {
+      defaultGroupName: "Household",
+      customGroups: [
+        {
+          id: "g_first",
+          name: "First",
+          accountIds: ["acc_checking"],
+          categoryIds: [],
+          portfolioIds: [],
+          txIds: [],
+        },
+        {
+          id: "g_second",
+          name: "Second",
+          accountIds: [],
+          categoryIds: ["cat_investing"],
+          portfolioIds: [],
+          txIds: [],
+        },
+      ],
+    };
+    assert.equal(resolveDefaultGroupName(db.settings.groupRules), "Household");
+    const accMap = new Map(db.accounts.map((a) => [a.id, a]));
+    const catMap = new Map(db.categories.map((c) => [c.id, c]));
+    const groups = resolveCustomGroups(db);
+
+    // Matches both #1 (acc_checking) and #2 (cat_investing) -> #1 wins!
+    const bothTx = {
+      id: "t_both",
+      date: "2026-01-10",
+      timestamp: 1000,
+      type: "expense" as const,
+      amount: 100,
+      amountMain: 100,
+      currencyIso: "USD",
+      accountId: "acc_checking",
+      categoryId: "cat_investing",
+      note: "",
+      memo: "",
+      updatedAt: 1000,
+      deletedAt: null,
+    };
+    assert.equal(classifyTransaction(bothTx, accMap, catMap, db.settings.groupRules, groups), "g_first");
+
+    // Does not match #1 (acc_cash), matches #2 (cat_investing) -> #2 wins!
+    const secondTx = { ...bothTx, id: "t_sec", accountId: "acc_cash" };
+    assert.equal(classifyTransaction(secondTx, accMap, catMap, db.settings.groupRules, groups), "g_second");
+
+    // Matches neither -> fallback "personal" (displayed as "Household")
+    const fallbackTx = { ...bothTx, id: "t_fb", accountId: "acc_cash", categoryId: "cat_food" };
+    assert.equal(classifyTransaction(fallbackTx, accMap, catMap, db.settings.groupRules, groups), "personal");
+    const ds = buildAccountingDataset(db);
+    assert.equal(ds.defaultGroupName, "Household");
   });
 });

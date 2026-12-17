@@ -71,14 +71,15 @@ function normalizeDb(raw: Partial<FinDb> | null | undefined): FinDb {
   const normalizedGroupRules = rawRules
     ? Array.isArray(rawRules.customGroups)
       ? {
+          defaultGroupName: rawRules.defaultGroupName ?? DEFAULT_GROUP_RULES.defaultGroupName,
           customGroups: rawRules.customGroups,
-          investingCategoryTerm: rawRules.investingCategoryTerm ?? DEFAULT_GROUP_RULES.investingCategoryTerm,
+          ...(rawRules.investingCategoryTerm ? { investingCategoryTerm: rawRules.investingCategoryTerm } : {}),
         }
       : {
           ...rawRules,
-          investingCategoryTerm: rawRules.investingCategoryTerm ?? DEFAULT_GROUP_RULES.investingCategoryTerm,
+          defaultGroupName: rawRules.defaultGroupName ?? DEFAULT_GROUP_RULES.defaultGroupName,
         }
-    : { customGroups: [], investingCategoryTerm: DEFAULT_GROUP_RULES.investingCategoryTerm };
+    : { defaultGroupName: DEFAULT_GROUP_RULES.defaultGroupName, customGroups: [] };
   return {
     version: 1,
     currencies: Array.isArray(raw.currencies) && raw.currencies.length ? raw.currencies : empty.currencies,

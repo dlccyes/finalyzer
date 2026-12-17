@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, Trash2, Calculator, ArrowRightLeft, Delete, X } from "lucide-react";
 import {
+  DEFAULT_GROUP_ID,
   evaluateAmountExpression,
   resolveCustomGroups,
+  resolveDefaultGroupName,
   todayIso,
   type FinDb,
   type Transaction,
@@ -104,6 +106,10 @@ export function TransactionSheet({
   const [noteSuggestOpen, setNoteSuggestOpen] = useState(false);
   const [memo, setMemo] = useState(initial?.memo ?? "");
   const customGroups = useMemo(() => resolveCustomGroups(db), [db]);
+  const defaultGroupName = useMemo(
+    () => resolveDefaultGroupName(db.settings.groupRules),
+    [db.settings.groupRules],
+  );
   const initialRuleGroupId = useMemo(() => {
     if (!initial || initial.groupId) return "";
     return customGroups.find((g) => g.txIds.includes(initial.id))?.id ?? "";
@@ -310,8 +316,8 @@ export function TransactionSheet({
         await saveSettings(
           {
             groupRules: {
+              defaultGroupName,
               customGroups: cleanedGroups,
-              investingCategoryTerm: db.settings.groupRules.investingCategoryTerm || "investing",
             },
           },
           { markDirty: true, touchSettings: true },
@@ -647,11 +653,9 @@ export function TransactionSheet({
                 <span className={groupOverride ? "mm-field-text" : "mm-field-placeholder"}>
                   {!groupOverride
                     ? "Auto (from rules)"
-                    : groupOverride === "personal"
-                      ? "Personal"
-                      : groupOverride === "personal_investing"
-                        ? "Personal Investing"
-                        : (customGroups.find((g) => g.id === groupOverride)?.name ?? groupOverride)}
+                    : groupOverride === DEFAULT_GROUP_ID
+                      ? defaultGroupName
+                      : (customGroups.find((g) => g.id === groupOverride)?.name ?? groupOverride)}
                 </span>
               </div>
             </div>
@@ -783,10 +787,9 @@ export function TransactionSheet({
           onSelect={setGroupOverride}
           onClose={() => setPicker(null)}
           options={[
-            { value: "", label: "Auto (from rules)", subtitle: "Use account, category, and portfolio rules" },
-            { value: "personal", label: "Personal" },
-            { value: "personal_investing", label: "Personal Investing" },
+            { value: "", label: "Auto (from rules)", subtitle: "Follow ordered group rules" },
             ...customGroups.map((g) => ({ value: g.id, label: g.name })),
+            { value: DEFAULT_GROUP_ID, label: `${defaultGroupName} (fallback)` },
           ]}
         />
       )}

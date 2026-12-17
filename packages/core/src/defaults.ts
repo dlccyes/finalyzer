@@ -1,8 +1,8 @@
 import type { FinDb, GroupRules, SimulatorProfile } from "./model";
 
 export const DEFAULT_GROUP_RULES: GroupRules = {
+  defaultGroupName: "Personal",
   customGroups: [],
-  investingCategoryTerm: "investing",
 };
 
 export const DEFAULT_SIMULATOR_PROFILE: SimulatorProfile = {
@@ -74,7 +74,10 @@ export function createEmptyDb(now = Date.now()): FinDb {
     settings: {
       theme: "system",
       mainCurrencyIso: "USD",
-      groupRules: { customGroups: [], investingCategoryTerm: DEFAULT_GROUP_RULES.investingCategoryTerm },
+      groupRules: {
+        defaultGroupName: DEFAULT_GROUP_RULES.defaultGroupName,
+        customGroups: [],
+      },
       smoothingRules: [],
       simulatorProfile: { ...DEFAULT_SIMULATOR_PROFILE },
       lastModifiedAt: 0,

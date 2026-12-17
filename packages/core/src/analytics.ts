@@ -99,12 +99,13 @@ export interface AccountingDataset {
   scopeStart: string;
   scopeEnd: string;
   dataThrough: string;
+  defaultGroupName: string;
   years: YearSpan[];
   months: MonthSpan[];
   personalRows: LedgerRow[];
-  investingRows: LedgerRow[];
   allRows: LedgerRow[];
   deposits: DepositRow[];
+  allDeposits: DepositRow[];
   openings: Array<{ acc: string; d: string; a: number }>;
   groups: Record<TxGroup, GroupTotal>;
   customGroups: CustomGroupSummary[];
@@ -292,10 +293,39 @@ export function clipAccountingTimeline(
 const RETIREMENT_RE = /\b(IRA|401k|HSA)\b/i;
 const STOCK_RE = /\bstock$/i;
 
+export const DEFAULT_GROUP_ID: TxGroup = "personal";
+
+export function resolveDefaultGroupName(rules?: GroupRules): string {
+  const raw = rules?.defaultGroupName;
+  return typeof raw === "string" && raw.trim() ? raw.trim() : "Personal";
+}
+
+function buildLegacyInvestingGroup(invTerm: string, categories?: Category[]): CustomGroup {
+  const needle = invTerm.trim().toLowerCase();
+  const catIds: string[] = [];
+  for (const c of categories ?? []) {
+    if (c.deletedAt) continue;
+    if (c.name.toLowerCase().includes(needle)) catIds.push(c.id);
+  }
+  return {
+    id: "personal_investing",
+    name: "Personal Investing",
+    accountIds: [],
+    categoryIds: catIds,
+    portfolioIds: [],
+    txIds: [],
+    // Only retain keyword fallback when categories were not provided to resolve IDs
+    ...(catIds.length === 0 && !(categories && categories.length > 0) ? { terms: [invTerm.trim()] } : {}),
+  };
+}
+
 /**
- * Resolve effective custom groups from GroupRules.
- * If `customGroups` is present (even empty), uses it directly.
- * Otherwise migrates legacy `dadTerms` / `dadAccountIds` / `dadTxIds` from older backups.
+ * Resolve effective ordered custom groups from GroupRules.
+ * Groups are evaluated top-to-bottom as an if / else if chain; anything unmatched
+ * falls into the configurable fallback ("else") group (`DEFAULT_GROUP_ID`).
+ *
+ * Automatically migrates legacy `dadTerms` / `dadAccountIds` / `dadTxIds` and
+ * legacy `investingCategoryTerm` from older backups.
  */
 export function resolveCustomGroups(source: {
   settings?: { groupRules?: GroupRules };
@@ -304,8 +334,11 @@ export function resolveCustomGroups(source: {
   portfolios?: Portfolio[];
 }): CustomGroup[] {
   const rules = source.settings?.groupRules;
+  const legacyInvTerm =
+    typeof rules?.investingCategoryTerm === "string" ? rules.investingCategoryTerm.trim() : "";
+
   if (rules && Array.isArray(rules.customGroups)) {
-    return rules.customGroups
+    const out: CustomGroup[] = rules.customGroups
       .filter((g) => g && typeof g.id === "string" && g.id.trim() !== "")
       .map((g) => ({
         id: g.id,
@@ -316,6 +349,10 @@ export function resolveCustomGroups(source: {
         txIds: Array.isArray(g.txIds) ? g.txIds : [],
         ...(Array.isArray(g.terms) && g.terms.length > 0 ? { terms: g.terms } : {}),
       }));
+    if (legacyInvTerm && !out.some((g) => g.id === "personal_investing")) {
+      out.push(buildLegacyInvestingGroup(legacyInvTerm, source.categories));
+    }
+    return out;
   }
 
   // Automatic backwards-compatible synthesis for older backups without `customGroups`
@@ -345,18 +382,15 @@ export function resolveCustomGroups(source: {
     if (lowerTerms.some((t) => low === t || low.includes(t))) pfSet.add(p.id);
   }
 
+  const synthesized: CustomGroup[] = [];
   if (
-    accSet.size === 0 &&
-    catSet.size === 0 &&
-    pfSet.size === 0 &&
-    legacyTxIds.length === 0 &&
-    legacyTerms.length === 0
+    accSet.size > 0 ||
+    catSet.size > 0 ||
+    pfSet.size > 0 ||
+    legacyTxIds.length > 0 ||
+    legacyTerms.length > 0
   ) {
-    return [];
-  }
-
-  return [
-    {
+    synthesized.push({
       id: "dad",
       name: "Dad",
       accountIds: [...accSet],
@@ -364,10 +398,20 @@ export function resolveCustomGroups(source: {
       portfolioIds: [...pfSet],
       txIds: [...legacyTxIds],
       ...(legacyTerms.length > 0 ? { terms: [...legacyTerms] } : {}),
-    },
-  ];
+    });
+  }
+  if (legacyInvTerm) {
+    synthesized.push(buildLegacyInvestingGroup(legacyInvTerm, source.categories));
+  }
+  return synthesized;
 }
 
+/**
+ * Classify a transaction using the explicit ordered protocol:
+ *   0. Per-transaction override (`tx.groupId`), if valid -> that group (including fallback default).
+ *   1..N. Ordered custom groups (first match wins: Group 1 `if`, Group 2 `else if`, ..., Group N `else if`).
+ *   Fallback (`else`): `DEFAULT_GROUP_ID` ("personal").
+ */
 export function classifyTransaction(
   tx: Transaction,
   accMap: Map<string, Account>,
@@ -378,10 +422,7 @@ export function classifyTransaction(
   const groups = customGroups ?? resolveCustomGroups({ settings: { groupRules: rules } });
 
   if (tx.groupId) {
-    if (tx.groupId === "personal" || tx.groupId === "personal_investing") {
-      return tx.groupId;
-    }
-    if (groups.some((g) => g.id === tx.groupId)) {
+    if (tx.groupId === DEFAULT_GROUP_ID || groups.some((g) => g.id === tx.groupId)) {
       return tx.groupId;
     }
   }
@@ -409,13 +450,7 @@ export function classifyTransaction(
     }
   }
 
-  const invTerm = (rules.investingCategoryTerm || "investing").toLowerCase();
-  const catTexts = [cat?.name, parent?.name]
-    .filter((s): s is string => Boolean(s))
-    .map((s) => s.toLowerCase());
-  if (invTerm && catTexts.some((t) => t.includes(invTerm))) return "personal_investing";
-
-  return "personal";
+  return DEFAULT_GROUP_ID;
 }
 
 export function classifyTrackedAsset(
@@ -794,15 +829,14 @@ export function buildAccountingDataset(
     }
   }
 
-  const personalRows = allRows.filter((r) => r.group === "personal");
-  const investingRows = allRows.filter((r) => r.group === "personal_investing");
+  const defaultGroupName = resolveDefaultGroupName(db.settings.groupRules);
+  const personalRows = allRows.filter((r) => r.group === DEFAULT_GROUP_ID);
 
   const sumKind = (arr: LedgerRow[], k: "i" | "e") =>
     r2(arr.filter((r) => r.kind === k).reduce((s, r) => s + r.amount, 0));
 
   const groups: Record<TxGroup, GroupTotal> = {
-    personal: { income: sumKind(personalRows, "i"), expense: sumKind(personalRows, "e") },
-    personal_investing: { income: sumKind(investingRows, "i"), expense: sumKind(investingRows, "e") },
+    [DEFAULT_GROUP_ID]: { income: sumKind(personalRows, "i"), expense: sumKind(personalRows, "e") },
   };
 
   const customGroups: CustomGroupSummary[] = customGroupDefs.map((g) => {
@@ -822,16 +856,22 @@ export function buildAccountingDataset(
     };
   });
 
+  const allDeposits = [
+    ...deposits,
+    ...customGroups.flatMap((cg) => cg.deposits),
+  ].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+
   return {
     scopeStart,
     scopeEnd,
     dataThrough,
+    defaultGroupName,
     years: yearsIn(scopeStart, scopeEnd),
     months: monthsIn(scopeStart, scopeEnd),
     personalRows,
-    investingRows,
     allRows,
     deposits,
+    allDeposits,
     openings,
     groups,
     customGroups,

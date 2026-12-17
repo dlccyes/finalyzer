@@ -1,12 +1,13 @@
 import { useMemo, useState } from "react";
-import { Check, ChevronRight, Plus, Trash2, X } from "lucide-react";
+import { ArrowDown, ArrowUp, Check, ChevronRight, Plus, Trash2, X } from "lucide-react";
 import {
   newId,
   resolveCustomGroups,
+  resolveDefaultGroupName,
   type CustomGroup,
   type FinDb,
 } from "@finalyzer/core";
-import { saveSettings, updateTransactionsBatch } from "../data/db";
+import { saveSettings, updateTransactionsBatch, upsertPortfolio } from "../data/db";
 import { useBackHandler } from "../utils/backStack";
 
 interface GroupManagerSheetProps {
@@ -21,6 +22,10 @@ function toggleInList(list: string[], id: string): string[] {
 
 export function GroupManagerSheet({ db, onClose, onToast }: GroupManagerSheetProps) {
   const customGroups = useMemo(() => resolveCustomGroups(db), [db]);
+  const currentDefaultName = useMemo(
+    () => resolveDefaultGroupName(db.settings.groupRules),
+    [db.settings.groupRules],
+  );
 
   const [editing, setEditing] = useState<CustomGroup | "new" | null>(null);
   const [name, setName] = useState("");
@@ -29,9 +34,11 @@ export function GroupManagerSheet({ db, onClose, onToast }: GroupManagerSheetPro
   const [portfolioIds, setPortfolioIds] = useState<string[]>([]);
   const [txIds, setTxIds] = useState<string[]>([]);
   const [removedTxGroupIds, setRemovedTxGroupIds] = useState<string[]>([]);
-  const [investingTerm, setInvestingTerm] = useState(
-    db.settings.groupRules.investingCategoryTerm || "investing",
-  );
+  const [defaultGroupName, setDefaultGroupName] = useState(currentDefaultName);
+
+  // Inline portfolio creator inside group editor
+  const [newPfName, setNewPfName] = useState("");
+  const [newPfOwn, setNewPfOwn] = useState("100");
 
   useBackHandler(onClose);
   useBackHandler(() => setEditing(null), Boolean(editing));
@@ -113,6 +120,8 @@ export function GroupManagerSheet({ db, onClose, onToast }: GroupManagerSheetPro
 
   const openEditor = (grp: CustomGroup | "new") => {
     setRemovedTxGroupIds([]);
+    setNewPfName("");
+    setNewPfOwn("100");
     if (grp === "new") {
       setEditing("new");
       setName("");
@@ -130,25 +139,41 @@ export function GroupManagerSheet({ db, onClose, onToast }: GroupManagerSheetPro
     }
   };
 
-  const persistGroups = async (nextGroups: CustomGroup[], invTerm = investingTerm) => {
+  const persistGroups = async (nextGroups: CustomGroup[], nextDefaultName = defaultGroupName) => {
+    // Strip optional legacy `terms` only when explicitly saved as clean customGroups
+    const cleanGroups: CustomGroup[] = nextGroups.map((g) => ({
+      id: g.id,
+      name: g.name,
+      accountIds: g.accountIds,
+      categoryIds: g.categoryIds,
+      portfolioIds: g.portfolioIds,
+      txIds: g.txIds,
+      ...(g.terms && g.terms.length > 0 ? { terms: g.terms } : {}),
+    }));
     await saveSettings(
       {
         groupRules: {
-          customGroups: nextGroups,
-          investingCategoryTerm: invTerm.trim() || "investing",
+          defaultGroupName: nextDefaultName.trim() || "Personal",
+          customGroups: cleanGroups,
         },
       },
       { markDirty: true, touchSettings: true },
     );
   };
 
+  const moveGroup = async (idx: number, delta: -1 | 1) => {
+    const target = idx + delta;
+    if (target < 0 || target >= customGroups.length) return;
+    const next = [...customGroups];
+    const [moved] = next.splice(idx, 1);
+    next.splice(target, 0, moved);
+    await persistGroups(next);
+  };
+
   const saveGroup = async () => {
     const trimmed = name.trim();
     if (!trimmed) return;
-    const id =
-      editing === "new" || !editing
-        ? newId("grp")
-        : editing.id;
+    const id = editing === "new" || !editing ? newId("grp") : editing.id;
     const nextGroup: CustomGroup = {
       id,
       name: trimmed,
@@ -177,7 +202,11 @@ export function GroupManagerSheet({ db, onClose, onToast }: GroupManagerSheetPro
   };
 
   const deleteGroup = async (grp: CustomGroup) => {
-    if (!confirm(`Delete group "${grp.name}"? Its accounts and transactions will fall back to Personal.`)) {
+    if (
+      !confirm(
+        `Delete group "${grp.name}"? Its accounts and transactions will fall through to later groups or ${currentDefaultName}.`,
+      )
+    ) {
       return;
     }
     const assignedTxIds = db.transactions
@@ -193,6 +222,21 @@ export function GroupManagerSheet({ db, onClose, onToast }: GroupManagerSheetPro
     await persistGroups(nextGroups);
     setEditing(null);
     onToast?.(`Deleted group "${grp.name}"`);
+  };
+
+  const handleAddPortfolio = async () => {
+    const trimmed = newPfName.trim();
+    if (!trimmed) return;
+    const own = Math.max(1, Math.min(100, Number(newPfOwn) || 100));
+    const saved = await upsertPortfolio({
+      name: trimmed,
+      ownership: own,
+      order: livePortfolios.length,
+    });
+    setPortfolioIds((cur) => (cur.includes(saved.id) ? cur : [...cur, saved.id]));
+    setNewPfName("");
+    setNewPfOwn("100");
+    onToast?.(`Created portfolio "${trimmed}"`);
   };
 
   const editingId = editing && editing !== "new" ? editing.id : null;
@@ -219,8 +263,8 @@ export function GroupManagerSheet({ db, onClose, onToast }: GroupManagerSheetPro
             <h3>{editing ? (editing === "new" ? "New Group" : `Edit ${editing.name}`) : "Transaction Groups"}</h3>
             <p className="muted-sm">
               {editing
-                ? "Select accounts, categories, and portfolios belonging to this group."
-                : "Separate another person's, business, or shared finances from Personal."}
+                ? "Select accounts, categories, and snapshot portfolios matching this group."
+                : "Ordered first-match rules: per-tx override, then groups #1..N, then fallback else."}
             </p>
           </div>
           <button
@@ -236,13 +280,19 @@ export function GroupManagerSheet({ db, onClose, onToast }: GroupManagerSheetPro
         <div className="modal-body stack-form">
           {!editing ? (
             <>
+              <div className="grp-algo-note">
+                <strong>Matching order:</strong> (0) explicit per-transaction Group override wins first; otherwise
+                entries are tested top-to-bottom: <strong>#1 (if)</strong>, <strong>#2 (else if)</strong>, …, and
+                anything unmatched falls into the <strong>fallback (else)</strong> group below.
+              </div>
+
               {customGroups.length === 0 ? (
-                <p className="muted-sm" style={{ padding: "12px 4px", textAlign: "center" }}>
-                  No custom groups yet. Everything unmatched defaults to Personal (or Investing).
+                <p className="muted-sm" style={{ padding: "8px 4px", textAlign: "center" }}>
+                  No ordered groups yet. All entries fall into <strong>{currentDefaultName}</strong>.
                 </p>
               ) : (
                 <div className="settings-nav-list">
-                  {customGroups.map((g) => {
+                  {customGroups.map((g, idx) => {
                     const txCount = txOverridesForGroup(g.id, g.txIds).length;
                     const parts = [
                       g.accountIds.length ? `${g.accountIds.length} account${g.accountIds.length === 1 ? "" : "s"}` : "",
@@ -251,20 +301,45 @@ export function GroupManagerSheet({ db, onClose, onToast }: GroupManagerSheetPro
                       txCount ? `${txCount} tx override${txCount === 1 ? "" : "s"}` : "",
                     ].filter(Boolean);
                     return (
-                      <button
-                        key={g.id}
-                        type="button"
-                        className="settings-nav-row"
-                        onClick={() => openEditor(g)}
-                      >
-                        <span className="settings-nav-text">
-                          <strong>{g.name}</strong>
-                          <span className="muted-sm">
-                            {parts.length > 0 ? parts.join(" · ") : "No accounts, categories, or portfolios selected"}
+                      <div key={g.id} className="grp-order-row">
+                        <div className="grp-order-btns">
+                          <button
+                            type="button"
+                            className="icon-btn grp-move-btn"
+                            disabled={idx === 0}
+                            title="Move up (higher priority)"
+                            onClick={() => void moveGroup(idx, -1)}
+                          >
+                            <ArrowUp size={13} />
+                          </button>
+                          <button
+                            type="button"
+                            className="icon-btn grp-move-btn"
+                            disabled={idx === customGroups.length - 1}
+                            title="Move down (lower priority)"
+                            onClick={() => void moveGroup(idx, 1)}
+                          >
+                            <ArrowDown size={13} />
+                          </button>
+                        </div>
+                        <button
+                          type="button"
+                          className="settings-nav-row"
+                          style={{ flex: 1, minWidth: 0 }}
+                          onClick={() => openEditor(g)}
+                        >
+                          <span className="grp-cond-badge">
+                            {idx === 0 ? "#1 if" : `#${idx + 1} else if`}
                           </span>
-                        </span>
-                        <ChevronRight size={17} className="muted-icon" />
-                      </button>
+                          <span className="settings-nav-text">
+                            <strong>{g.name}</strong>
+                            <span className="muted-sm">
+                              {parts.length > 0 ? parts.join(" · ") : "No accounts, categories, or portfolios selected"}
+                            </span>
+                          </span>
+                          <ChevronRight size={17} className="muted-icon" />
+                        </button>
+                      </div>
                     );
                   })}
                 </div>
@@ -274,21 +349,28 @@ export function GroupManagerSheet({ db, onClose, onToast }: GroupManagerSheetPro
                 <Plus size={15} /> Add Group
               </button>
 
-              <div className="field-row" style={{ marginTop: 10, paddingTop: 10, borderTop: "1px solid var(--rule)" }}>
-                <label>Investing category keyword (separates Personal Investing from Personal)</label>
+              <div className="grp-fallback-card">
+                <div className="grp-fallback-head">
+                  <span className="grp-cond-badge">else</span>
+                  <strong>Fallback Default Group</strong>
+                </div>
+                <p className="muted-sm">
+                  Everything that does not match groups #1..{customGroups.length || "N"} lands here.
+                </p>
                 <div className="inline-form">
                   <input
                     type="text"
-                    value={investingTerm}
-                    onChange={(e) => setInvestingTerm(e.target.value)}
-                    placeholder="investing"
+                    value={defaultGroupName}
+                    onChange={(e) => setDefaultGroupName(e.target.value)}
+                    placeholder="Personal"
                   />
                   <button
                     type="button"
                     className="btn btn-sm"
+                    disabled={!defaultGroupName.trim()}
                     onClick={async () => {
-                      await persistGroups(customGroups, investingTerm);
-                      onToast?.("Saved investing keyword");
+                      await persistGroups(customGroups, defaultGroupName);
+                      onToast?.(`Default group renamed to "${defaultGroupName.trim()}"`);
                     }}
                   >
                     Save
@@ -304,7 +386,7 @@ export function GroupManagerSheet({ db, onClose, onToast }: GroupManagerSheetPro
                   type="text"
                   value={name}
                   onChange={(e) => setName(e.target.value)}
-                  placeholder="e.g. Dad, Business, Shared"
+                  placeholder="e.g. Dad, Personal Investing, Business"
                   autoFocus
                 />
               </div>
@@ -379,27 +461,50 @@ export function GroupManagerSheet({ db, onClose, onToast }: GroupManagerSheetPro
                 </div>
               </div>
 
-              {livePortfolios.length > 0 && (
-                <div className="field-row">
-                  <label>Snapshot Portfolios ({portfolioIds.length} selected)</label>
-                  <div className="grp-chip-wrap">
-                    {livePortfolios.map((pf) => {
-                      const on = portfolioIds.includes(pf.id);
-                      return (
-                        <button
-                          key={pf.id}
-                          type="button"
-                          className={`grp-chip ${on ? "active" : ""}`}
-                          onClick={() => setPortfolioIds((cur) => toggleInList(cur, pf.id))}
-                        >
-                          {on && <Check size={12} />}
-                          <span>{pf.name}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
+              <div className="field-row">
+                <label>Snapshot Portfolios ({portfolioIds.length} selected)</label>
+                <div className="grp-chip-wrap">
+                  {livePortfolios.map((pf) => {
+                    const on = portfolioIds.includes(pf.id);
+                    return (
+                      <button
+                        key={pf.id}
+                        type="button"
+                        className={`grp-chip ${on ? "active" : ""}`}
+                        onClick={() => setPortfolioIds((cur) => toggleInList(cur, pf.id))}
+                      >
+                        {on && <Check size={12} />}
+                        <span>{pf.name} ({pf.ownership}%)</span>
+                      </button>
+                    );
+                  })}
                 </div>
-              )}
+                <div className="inline-form" style={{ marginTop: 6 }}>
+                  <input
+                    type="text"
+                    value={newPfName}
+                    onChange={(e) => setNewPfName(e.target.value)}
+                    placeholder="New portfolio name (e.g. joint)"
+                  />
+                  <input
+                    type="number"
+                    min={1}
+                    max={100}
+                    value={newPfOwn}
+                    onChange={(e) => setNewPfOwn(e.target.value)}
+                    style={{ maxWidth: 68 }}
+                    title="Ownership %"
+                  />
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    disabled={!newPfName.trim()}
+                    onClick={() => void handleAddPortfolio()}
+                  >
+                    <Plus size={13} /> Add
+                  </button>
+                </div>
+              </div>
 
               <div className="field-row">
                 <label>Per-Transaction Overrides ({activeOverrides.length})</label>

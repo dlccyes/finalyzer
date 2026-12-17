@@ -17,7 +17,9 @@ import {
 import {
   classifyTransaction,
   computeBoxPlotStats,
+  DEFAULT_GROUP_ID,
   resolveCustomGroups,
+  resolveDefaultGroupName,
   shiftMonths,
   todayIso,
   type BoxPlotStats,
@@ -254,14 +256,17 @@ export function LedgerScreen({
   const liveTxById = useMemo(() => new Map(liveTxs.map((t) => [t.id, t])), [liveTxs]);
 
   const customGroups = useMemo(() => resolveCustomGroups(db), [db]);
+  const defaultGroupName = useMemo(
+    () => resolveDefaultGroupName(db.settings.groupRules),
+    [db.settings.groupRules],
+  );
   const groupFilterOptions = useMemo(
     () => [
       { value: "all" as const, label: "All" },
-      { value: "personal" as const, label: "Personal" },
-      { value: "personal_investing" as const, label: "Investing" },
+      { value: DEFAULT_GROUP_ID as TxGroup, label: defaultGroupName },
       ...customGroups.map((g) => ({ value: g.id as TxGroup, label: g.name })),
     ],
-    [customGroups],
+    [defaultGroupName, customGroups],
   );
 
   const scopedTxs = useMemo(() => {

@@ -4251,3 +4251,74 @@ input.no-native-clear::-webkit-search-decoration {
   align-items: center;
   gap: 6px;
 }
+
+.grp-algo-note {
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--muted);
+  background: var(--surface-2);
+  border: 1px solid var(--rule);
+  border-radius: 10px;
+  padding: 8px 10px;
+}
+
+.grp-order-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.grp-order-btns {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 0 0 auto;
+}
+
+.icon-btn.grp-move-btn {
+  width: 22px;
+  height: 20px;
+  border-radius: 6px;
+}
+
+.grp-cond-badge {
+  flex: 0 0 auto;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  white-space: nowrap;
+}
+
+.grp-fallback-card {
+  margin-top: 6px;
+  padding: 10px;
+  border: 1px dashed var(--rule);
+  border-radius: 10px;
+  background: var(--surface-2);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.grp-fallback-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.group-box.clickable {
+  text-align: left;
+  cursor: pointer;
+  width: 100%;
+  font: inherit;
+  color: inherit;
+}
+
+.group-box.clickable.active {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}

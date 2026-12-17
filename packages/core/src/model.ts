@@ -124,10 +124,12 @@ export interface CustomGroup {
 }
 
 export interface GroupRules {
-  /** User-configured custom groups evaluated in order; unmatched transactions fall back to personal_investing / personal */
+  /** Configurable name for the fallback ("else") group when no ordered group matches (default: "Personal") */
+  defaultGroupName?: string;
+  /** Ordered groups evaluated top-to-bottom (if / else if); unmatched entries fall back to "personal" */
   customGroups?: CustomGroup[];
-  investingCategoryTerm: string;
   /** Legacy fields kept optional for automatic migration from older backups */
+  investingCategoryTerm?: string;
   dadTerms?: string[];
   dadAccountIds?: string[];
   dadTxIds?: string[];

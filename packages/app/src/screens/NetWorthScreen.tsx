@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import type { EChartsCoreOption } from "echarts";
-import { buildNetWorthSeries, type FinDb, type PeriodPreset } from "@finalyzer/core";
+import { buildNetWorthSeries, resolveDefaultGroupName, type FinDb, type PeriodPreset } from "@finalyzer/core";
 import { EChart, cssVar } from "../components/EChart";
 import { fmtDay, fmtMonth, fmtShortMonth, formatDelta, pct, shortMoney, usd } from "../utils/format";
 
@@ -15,6 +15,12 @@ const PALETTE = ["#5c7cfa", "#20c997", "#fcc419", "#ff6b6b", "#cc5de8", "#22b8cf
 
 export function NetWorthScreen({ db }: NetWorthScreenProps) {
   const nw = useMemo(() => buildNetWorthSeries(db), [db]);
+  const defaultGroupName = useMemo(
+    () => resolveDefaultGroupName(db.settings.groupRules),
+    [db.settings.groupRules],
+  );
+  const displayPortfolioName = (p: string) =>
+    p.toLowerCase() === "me" ? defaultGroupName : p.charAt(0).toUpperCase() + p.slice(1);
 
   const [pf, setPf] = useState<string>("me");
   const [curFilter, setCurFilter] = useState<CurrencyFilter>("USD");
@@ -120,7 +126,7 @@ export function NetWorthScreen({ db }: NetWorthScreenProps) {
                 setSelMonthIdx(null);
               }}
             >
-              {p.charAt(0).toUpperCase() + p.slice(1)}
+              {displayPortfolioName(p)}
             </button>
           ))}
           {portfolios.length > 1 && (

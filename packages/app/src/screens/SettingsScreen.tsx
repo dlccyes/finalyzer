@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { RefreshCw, Upload, Download, Github, Layers, Tags, ChevronRight, SlidersHorizontal, Users } from "lucide-react";
-import { resolveCustomGroups, type CategoryKind, type FinDb, type ThemeMode } from "@finalyzer/core";
+import { resolveCustomGroups, resolveDefaultGroupName, type CategoryKind, type FinDb, type ThemeMode } from "@finalyzer/core";
 import { clearAllLocalData, saveSettings } from "../data/db";
 import { AccountGroupManagerSheet } from "../components/AccountGroupManagerSheet";
 import { CategoryManagerPanel } from "../components/CategoryManagerSheet";
@@ -63,6 +63,10 @@ export function SettingsScreen({ db, onToast, onOfferUpdate }: SettingsScreenPro
 
   // Profile & custom groups
   const customGroups = useMemo(() => resolveCustomGroups(db), [db]);
+  const defaultGroupName = useMemo(
+    () => resolveDefaultGroupName(db.settings.groupRules),
+    [db.settings.groupRules],
+  );
   const [birthday, setBirthday] = useState(db.settings.simulatorProfile.birthday);
 
   const run = async (fn: () => Promise<string | void>) => {
@@ -418,11 +422,11 @@ export function SettingsScreen({ db, onToast, onOfferUpdate }: SettingsScreenPro
           <button type="button" className="settings-nav-row" onClick={() => setManageTxGroupsOpen(true)}>
             <span className="settings-nav-icon"><Users size={18} /></span>
             <span className="settings-nav-text">
-              <strong>Custom Groups</strong>
+              <strong>Ordered Groups &amp; Fallback</strong>
               <span className="muted-sm">
                 {customGroups.length > 0
-                  ? customGroups.map((g) => g.name).join(", ")
-                  : "None configured (Personal & Investing only)"}
+                  ? `${customGroups.map((g, i) => `${i + 1}. ${g.name}`).join(" → ")} → else ${defaultGroupName}`
+                  : `All entries → ${defaultGroupName}`}
               </span>
             </span>
             <ChevronRight size={17} className="muted-icon" />

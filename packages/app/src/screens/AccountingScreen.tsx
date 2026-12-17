@@ -5,6 +5,7 @@ import {
   aggregateRows,
   buildAccountingDataset,
   clipAccountingTimeline,
+  DEFAULT_GROUP_ID,
   resolveAccountingWindow,
   type CategoryTreeNode,
   type DateRange,
@@ -13,9 +14,11 @@ import {
   type MonthSpan,
   type PeriodPreset,
   type Transaction,
+  type TxGroup,
   type YearSpan,
 } from "@finalyzer/core";
 import { EChart, cssVar } from "../components/EChart";
+import { PillSelector } from "../components/PickerSheet";
 import { TxPopupModal } from "../components/TxPopupModal";
 import { TransactionSheet } from "../components/TransactionSheet";
 import { fmtDay, fmtFullDay, fmtMonth, fmtWeek, pct, shortMoney, usd } from "../utils/format";
@@ -420,6 +423,7 @@ function ExplorerPanel({
 }
 
 export function AccountingScreen({ db }: AccountingScreenProps) {
+  const [groupFilter, setGroupFilter] = useState<"all" | TxGroup>(DEFAULT_GROUP_ID);
   const [preset, setPreset] = useState<PeriodPreset>("ALL");
   const [cfrom, setCfrom] = useState("");
   const [cto, setCto] = useState("");
@@ -445,6 +449,32 @@ export function AccountingScreen({ db }: AccountingScreenProps) {
     () => buildAccountingDataset(db, { applySmoothing: smoothOn, includeTms: true }),
     [db, smoothOn],
   );
+
+  const effectiveGroup: "all" | TxGroup = useMemo(() => {
+    if (groupFilter === "all" || groupFilter === DEFAULT_GROUP_ID) return groupFilter;
+    return ds.customGroups.some((g) => g.id === groupFilter) ? groupFilter : DEFAULT_GROUP_ID;
+  }, [groupFilter, ds.customGroups]);
+
+  const groupOptions = useMemo(
+    () => [
+      { value: DEFAULT_GROUP_ID as "all" | TxGroup, label: ds.defaultGroupName },
+      ...ds.customGroups.map((g) => ({ value: g.id as "all" | TxGroup, label: g.name })),
+      { value: "all" as const, label: "All" },
+    ],
+    [ds.defaultGroupName, ds.customGroups],
+  );
+
+  const activeRows = useMemo(() => {
+    if (effectiveGroup === "all") return ds.allRows;
+    if (effectiveGroup === DEFAULT_GROUP_ID) return ds.personalRows;
+    return ds.customGroups.find((g) => g.id === effectiveGroup)?.rows ?? [];
+  }, [effectiveGroup, ds.allRows, ds.personalRows, ds.customGroups]);
+
+  const activeDeposits = useMemo(() => {
+    if (effectiveGroup === "all") return ds.allDeposits;
+    if (effectiveGroup === DEFAULT_GROUP_ID) return ds.deposits;
+    return ds.customGroups.find((g) => g.id === effectiveGroup)?.deposits ?? [];
+  }, [effectiveGroup, ds.allDeposits, ds.deposits, ds.customGroups]);
 
   const baseRange = useMemo(
     () =>
@@ -480,7 +510,7 @@ export function AccountingScreen({ db }: AccountingScreenProps) {
     return `${baseRange[0]} → ${baseRange[1]}`;
   }, [selDay, selWeek, selMonth, selYear, baseRange]);
 
-  const curAgg = useMemo(() => aggregateRows(ds.personalRows, activeRange), [ds.personalRows, activeRange]);
+  const curAgg = useMemo(() => aggregateRows(activeRows, activeRange), [activeRows, activeRange]);
   const kept = curAgg.income - curAgg.expense;
   const topCat = curAgg.spend.find((c) => c.total > 0);
   const hasDrill = Boolean(selYear || selMonth || selWeek || selDay || preset !== "ALL");
@@ -561,12 +591,12 @@ export function AccountingScreen({ db }: AccountingScreenProps) {
   const topChartRows = useMemo(() => {
     if (multiYear) {
       return clipped.years.map((y) => {
-        const a = aggregateRows(ds.personalRows, [y.start, y.end]);
+        const a = aggregateRows(activeRows, [y.start, y.end]);
         return { key: y.y, label: y.y, title: y.y, inc: a.income, spend: a.expense, year: y };
       });
     }
     return clipped.months.map((m) => {
-      const a = aggregateRows(ds.personalRows, [m.start, m.end]);
+      const a = aggregateRows(activeRows, [m.start, m.end]);
       return {
         key: m.m,
         label: new Date(`${m.m}-15T00:00:00Z`).toLocaleString("en-US", { timeZone: "UTC", month: "short" }),
@@ -576,14 +606,14 @@ export function AccountingScreen({ db }: AccountingScreenProps) {
         month: m,
       };
     });
-  }, [multiYear, clipped, ds.personalRows]);
+  }, [multiYear, clipped, activeRows]);
 
   const monthsInSelYear = useMemo(() => {
     if (!selYear) return [];
     return clipped.months
       .filter((m) => m.m.startsWith(selYear.y))
       .map((m) => {
-        const a = aggregateRows(ds.personalRows, [m.start, m.end]);
+        const a = aggregateRows(activeRows, [m.start, m.end]);
         return {
           key: m.m,
           label: new Date(`${m.m}-15T00:00:00Z`).toLocaleString("en-US", { timeZone: "UTC", month: "short" }),
@@ -593,27 +623,27 @@ export function AccountingScreen({ db }: AccountingScreenProps) {
           month: m,
         };
       });
-  }, [selYear, clipped.months, ds.personalRows]);
+  }, [selYear, clipped.months, activeRows]);
 
   const weeksInSelMonth = useMemo(() => {
     if (!selMonth) return [];
     return selMonth.weeks.map((w) => {
-      const a = aggregateRows(ds.personalRows, w);
+      const a = aggregateRows(activeRows, w);
       return { key: w[0], label: fmtWeek(w), title: `${fmtWeek(w)}, ${w[0].slice(0, 4)}`, inc: a.income, spend: a.expense, week: w };
     });
-  }, [selMonth, ds.personalRows]);
+  }, [selMonth, activeRows]);
 
   const daysInSelWeek = useMemo(() => {
     if (!selWeek) return [];
     const list: Array<{ key: string; label: string; title: string; inc: number; spend: number }> = [];
     for (let d = selWeek[0]; d <= selWeek[1]; d = addDaysIso(d, 1)) {
-      const a = aggregateRows(ds.personalRows, [d, d]);
+      const a = aggregateRows(activeRows, [d, d]);
       const dt = new Date(`${d}T00:00:00Z`);
       const wd = dt.toLocaleString("en-US", { timeZone: "UTC", weekday: "short" });
       list.push({ key: d, label: `${wd} ${dt.getUTCDate()}`, title: fmtFullDay(d), inc: a.income, spend: a.expense });
     }
     return list;
-  }, [selWeek, ds.personalRows]);
+  }, [selWeek, activeRows]);
 
   // Compare Years data (only shown when unfiltered and spanning multiple years)
   const cmpYears = useMemo(() => {
@@ -637,7 +667,7 @@ export function AccountingScreen({ db }: AccountingScreenProps) {
       const b = `${y.y}-${cmpTrimWindow.winEnd}`;
       return [a < y.start ? y.start : a, b > y.end ? y.end : b];
     });
-    const aggs = ranges.map((r) => aggregateRows(ds.personalRows, r));
+    const aggs = ranges.map((r) => aggregateRows(activeRows, r));
     const treeOf = (a: ReturnType<typeof aggregateRows>) => (cmpKind === "spend" ? a.spend : a.incomeTree);
     const totalOf = (a: ReturnType<typeof aggregateRows>) => (cmpKind === "spend" ? a.expense : a.income);
     const byName = aggs.map((a) => new Map(treeOf(a).map((c) => [c.name, c])));
@@ -647,7 +677,7 @@ export function AccountingScreen({ db }: AccountingScreenProps) {
         byName.reduce((s, m) => s + (m.get(a)?.total ?? 0), 0),
     );
     return { ranges, aggs, byName, names, totals: aggs.map(totalOf) };
-  }, [cmpYears, cmpTrim, cmpTrimWindow, ds.personalRows, cmpKind]);
+  }, [cmpYears, cmpTrim, cmpTrimWindow, activeRows, cmpKind]);
 
   const cmpLineOption: EChartsCoreOption | null = useMemo(() => {
     if (cmpYears.length < 2) return null;
@@ -661,7 +691,7 @@ export function AccountingScreen({ db }: AccountingScreenProps) {
     const grid = cssVar("--grid") || "rgba(128,128,128,0.15)";
 
     const series = shownYears.map((y, idx) => {
-      const yRows = ds.personalRows.filter((r) => r.kind === txKind && r.date >= y.start && r.date <= y.end);
+      const yRows = activeRows.filter((r) => r.kind === txKind && r.date >= y.start && r.date <= y.end);
       let run = 0;
       const data = months.map((mo) => {
         const endMo = `${y.y}-${mo}-31`;
@@ -707,11 +737,11 @@ export function AccountingScreen({ db }: AccountingScreenProps) {
       },
       series,
     };
-  }, [cmpYears, cmpKind, cmpMode, ds.personalRows]);
+  }, [cmpYears, cmpKind, cmpMode, activeRows]);
 
   const scopedDeposits = useMemo(
-    () => ds.deposits.filter((d) => d.date >= activeRange[0] && d.date <= activeRange[1]),
-    [ds.deposits, activeRange],
+    () => activeDeposits.filter((d) => d.date >= activeRange[0] && d.date <= activeRange[1]),
+    [activeDeposits, activeRange],
   );
   const depIn = scopedDeposits.filter((d) => d.amount > 0).reduce((s, d) => s + d.amount, 0);
   const depOut = -scopedDeposits.filter((d) => d.amount < 0).reduce((s, d) => s + d.amount, 0);
@@ -728,6 +758,18 @@ export function AccountingScreen({ db }: AccountingScreenProps) {
     <div className="page-pad">
       {/* Period preset bar */}
       <div className="card filter-card">
+        {ds.customGroups.length > 0 && (
+          <div style={{ marginBottom: 8 }}>
+            <PillSelector
+              value={effectiveGroup}
+              onChange={(val) => {
+                setGroupFilter(val);
+                setCmpOpenCats(new Set());
+              }}
+              options={groupOptions}
+            />
+          </div>
+        )}
         <div className="period-pills">
           {PRESETS.map((p) => (
             <button
@@ -911,8 +953,8 @@ export function AccountingScreen({ db }: AccountingScreenProps) {
       <ExplorerPanel
         title="Personal Spending"
         kind="spend"
-        rows={ds.personalRows}
-        allRows={ds.personalRows}
+        rows={activeRows}
+        allRows={activeRows}
         range={activeRange}
         rangeLabel={activeLabel}
         onOpenModal={setModal}
@@ -921,8 +963,8 @@ export function AccountingScreen({ db }: AccountingScreenProps) {
       <ExplorerPanel
         title="Personal Income"
         kind="income"
-        rows={ds.personalRows}
-        allRows={ds.personalRows}
+        rows={activeRows}
+        allRows={activeRows}
         range={activeRange}
         rangeLabel={activeLabel}
         onOpenModal={setModal}
@@ -974,7 +1016,7 @@ export function AccountingScreen({ db }: AccountingScreenProps) {
                         setModal({
                           title: `All ${cmpKind === "spend" ? "spending" : "income"} · ${cmpYears[yi].y}`,
                           subtitle: `${cmpTableData.ranges[yi][0]} → ${cmpTableData.ranges[yi][1]}`,
-                          rows: ds.personalRows.filter(
+                          rows: activeRows.filter(
                             (r) =>
                               r.kind === (cmpKind === "spend" ? "e" : "i") &&
                               r.date >= cmpTableData.ranges[yi][0] &&
@@ -1031,7 +1073,7 @@ export function AccountingScreen({ db }: AccountingScreenProps) {
                                 setModal({
                                   title: `${catName} · ${y.y}`,
                                   subtitle: `${cmpTableData.ranges[yi][0]} → ${cmpTableData.ranges[yi][1]}`,
-                                  rows: ds.personalRows.filter(
+                                  rows: activeRows.filter(
                                     (r) =>
                                       r.kind === (cmpKind === "spend" ? "e" : "i") &&
                                       r.category === catName &&
@@ -1068,7 +1110,7 @@ export function AccountingScreen({ db }: AccountingScreenProps) {
                                     setModal({
                                       title: `${catName} › ${subName} · ${y.y}`,
                                       subtitle: `${cmpTableData.ranges[yi][0]} → ${cmpTableData.ranges[yi][1]}`,
-                                      rows: ds.personalRows.filter(
+                                      rows: activeRows.filter(
                                         (r) =>
                                           r.kind === (cmpKind === "spend" ? "e" : "i") &&
                                           r.category === catName &&
@@ -1108,7 +1150,7 @@ export function AccountingScreen({ db }: AccountingScreenProps) {
       )}
 
       {/* Investment Deposits */}
-      {ds.deposits.length > 0 && (
+      {activeDeposits.length > 0 && (
         <section className="card section-card">
           <h3>Investment Deposits</h3>
           <div className="summary-strip" style={{ marginBottom: 10 }}>
@@ -1150,27 +1192,31 @@ export function AccountingScreen({ db }: AccountingScreenProps) {
         </section>
       )}
 
-      {/* Groups Summary (Personal, Personal Investing, and configured Custom Groups) */}
+      {/* Groups Summary (Fallback default + ordered custom groups; tap to inspect) */}
       <section className="card section-card">
         <h3>Groups Summary (All Time)</h3>
         <div className="groups-grid">
-          <div className="group-box">
-            <strong>Personal</strong>
-            <div className="mini-sub-row"><span>Income</span><span className="mono">{usd(ds.groups.personal.income)}</span></div>
-            <div className="mini-sub-row"><span>Spending</span><span className="mono">{usd(ds.groups.personal.expense)}</span></div>
-            <div className="mini-sub-row"><span>Net</span><span className="mono">{usd(ds.groups.personal.income - ds.groups.personal.expense)}</span></div>
-          </div>
-          <div className="group-box">
-            <strong>Personal Investing</strong>
-            <div className="mini-sub-row"><span>Bought</span><span className="mono">{usd(ds.groups.personal_investing.expense)}</span></div>
-            <div className="mini-sub-row"><span>Proceeds / Div</span><span className="mono">{usd(ds.groups.personal_investing.income)}</span></div>
-          </div>
+          <button
+            type="button"
+            className={`group-box clickable ${effectiveGroup === DEFAULT_GROUP_ID ? "active" : ""}`}
+            onClick={() => setGroupFilter(DEFAULT_GROUP_ID)}
+          >
+            <strong>{ds.defaultGroupName}</strong>
+            <div className="mini-sub-row"><span>Income</span><span className="mono">{usd(ds.groups[DEFAULT_GROUP_ID].income)}</span></div>
+            <div className="mini-sub-row"><span>Spending</span><span className="mono">{usd(ds.groups[DEFAULT_GROUP_ID].expense)}</span></div>
+            <div className="mini-sub-row"><span>Net</span><span className="mono">{usd(ds.groups[DEFAULT_GROUP_ID].income - ds.groups[DEFAULT_GROUP_ID].expense)}</span></div>
+          </button>
           {ds.customGroups.map((cg) => (
-            <div key={cg.id} className="group-box">
+            <button
+              key={cg.id}
+              type="button"
+              className={`group-box clickable ${effectiveGroup === cg.id ? "active" : ""}`}
+              onClick={() => setGroupFilter(cg.id)}
+            >
               <strong>{cg.name}</strong>
               <div className="mini-sub-row"><span>Spent / Invested</span><span className="mono">{usd(cg.expense)}</span></div>
               <div className="mini-sub-row"><span>Money In</span><span className="mono">{usd(cg.income)}</span></div>
-            </div>
+            </button>
           ))}
         </div>
       </section>
