@@ -2649,6 +2649,7 @@ textarea {
 .mm-entry-sheet {
   height: 100%;
   max-height: 100vh;
+  max-height: 100dvh;
   max-width: 560px;
   border-radius: 0;
   border: none;
@@ -2668,6 +2669,7 @@ textarea {
 }
 
 .mm-entry-header {
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -2682,6 +2684,7 @@ textarea {
 }
 
 .mm-type-bar {
+  flex-shrink: 0;
   display: grid;
   grid-template-columns: repeat(3, 1fr);
   gap: 8px;
@@ -2720,6 +2723,7 @@ textarea {
 
 .mm-entry-body {
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
   padding: 8px 16px 20px;
   display: flex;
@@ -2727,11 +2731,16 @@ textarea {
   gap: 2px;
 }
 
+.mm-entry-body > * {
+  flex-shrink: 0;
+}
+
 .mm-entry-body.note-suggest-open {
   padding-bottom: 290px;
 }
 
 .mm-form-row {
+  flex-shrink: 0;
   display: grid;
   grid-template-columns: 78px minmax(0, 1fr);
   align-items: center;
@@ -3020,6 +3029,7 @@ body.is-reordering {
 }
 
 .mm-entry-actions {
+  flex-shrink: 0;
   display: flex;
   gap: 10px;
   margin-top: 22px;

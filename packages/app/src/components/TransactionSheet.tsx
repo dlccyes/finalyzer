@@ -602,7 +602,12 @@ export function TransactionSheet({
                 className="mm-plain-input mm-plain-textarea"
                 placeholder=""
                 value={memo}
-                onFocus={() => setActiveField("memo")}
+                onFocus={() => {
+                  setActiveField("memo");
+                  window.requestAnimationFrame(() => {
+                    memoRef.current?.scrollIntoView({ block: "nearest" });
+                  });
+                }}
                 onChange={(e) => setMemo(e.target.value)}
               />
             </div>
