@@ -768,7 +768,7 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
                       <div className="acc-info">
                         <div className="acc-name">
                           {asset.name}
-                          <span className="badge">{pf?.name ?? "me"}</span>
+                          {pf && <span className="badge">{pf.name}</span>}
                           <span className="badge">{asset.kind}</span>
                         </div>
                         <div className="muted-sm">

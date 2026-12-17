@@ -129,7 +129,7 @@ export function PortfolioManagerSheet({ db, onClose }: PortfolioManagerSheetProp
                 <input
                   type="text"
                   autoFocus
-                  placeholder="e.g. me, dad, joint"
+                  placeholder="e.g. Personal, Dad, Joint"
                   value={pfName}
                   onChange={(e) => setPfName(e.target.value)}
                   onKeyDown={(e) => {

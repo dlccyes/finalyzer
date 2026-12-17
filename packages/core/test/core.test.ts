@@ -9,6 +9,8 @@ import {
   computeBalances,
   computeBoxPlotStats,
   createEmptyDb,
+  currentInfoFromDb,
+  DEFAULT_GROUP_ID,
   evaluateAmountExpression,
   mergeDb,
   parseMmbakDatabase,
@@ -657,8 +659,18 @@ describe("generalized custom transaction groups", () => {
     assert.ok(nw);
     const bizCash = nw.accounts.find((a) => a.id === "ledger_acc_biz");
     assert.ok(bizCash);
-    assert.equal(bizCash.portfolio, "Business");
+    assert.equal(bizCash.txGroup, "grp_biz");
+    assert.equal(bizCash.txGroupName, "Business");
     assert.equal(bizCash.group, "Business Cash");
+    const bizSnap = nw.accounts.find((a) => a.id === "ta_biz");
+    assert.ok(bizSnap);
+    assert.equal(bizSnap.txGroup, "grp_biz");
+    assert.equal(bizSnap.txGroupName, "Business");
+    assert.equal(bizSnap.group, "Business Brokerage");
+    assert.deepEqual(
+      nw.groups.map((g) => g.id),
+      [DEFAULT_GROUP_ID, "grp_biz"],
+    );
   });
 
   it("auto-migrates legacy dadTerms / dadAccountIds / dadTxIds backups seamlessly", () => {
@@ -745,5 +757,95 @@ describe("generalized custom transaction groups", () => {
     assert.equal(classifyTransaction(fallbackTx, accMap, catMap, db.settings.groupRules, groups), "personal");
     const ds = buildAccountingDataset(db);
     assert.equal(ds.defaultGroupName, "Household");
+  });
+
+  it("groups Net Worth strictly by Transaction Groups with no hardcoded portfolio name", () => {
+    const db = createEmptyDb(1000);
+    // Rename the default portfolio away from "me" to prove Net Worth never depends on "me"
+    db.portfolios[0].name = "Main Brokerage";
+    db.portfolios.push({ id: "pf_joint", name: "Joint Portfolio", ownership: 100, order: 1, updatedAt: 1000 });
+    db.accounts.push({
+      id: "acc_joint",
+      groupId: "grp_bank",
+      name: "Joint Checking",
+      currencyId: "cur_usd",
+      openingBalance: 1500,
+      status: "active",
+      order: 10,
+      updatedAt: 1000,
+    });
+    db.accounts.find((a) => a.id === "acc_checking")!.openingBalance = 2000;
+    db.trackedAssets.push(
+      {
+        id: "ta_main",
+        portfolioId: db.portfolios[0].id,
+        name: "Robinhood",
+        kind: "brokerage",
+        isCash: false,
+        mmAccountId: null,
+        order: 0,
+        updatedAt: 1000,
+      },
+      {
+        id: "ta_joint_ira",
+        portfolioId: "pf_joint",
+        name: "Joint Roth IRA",
+        kind: "retirement",
+        isCash: false,
+        mmAccountId: null,
+        order: 1,
+        updatedAt: 1000,
+      },
+    );
+    db.valuations.push(
+      { id: "v_main", assetId: "ta_main", date: "2026-01-31", quantity: 10_000, debt: 0, updatedAt: 1000 },
+      { id: "v_joint", assetId: "ta_joint_ira", date: "2026-01-31", quantity: 5_000, debt: 0, updatedAt: 1000 },
+    );
+    db.settings.groupRules = {
+      defaultGroupName: "Household",
+      customGroups: [
+        {
+          id: "grp_joint",
+          name: "Joint",
+          accountIds: ["acc_joint"],
+          categoryIds: [],
+          portfolioIds: ["pf_joint"],
+          txIds: [],
+        },
+        // Category-only custom group should NOT create an empty Net Worth tab
+        {
+          id: "grp_cat_only",
+          name: "Category Only",
+          accountIds: [],
+          categoryIds: ["cat_investing"],
+          portfolioIds: [],
+          txIds: [],
+        },
+      ],
+    };
+
+    const nw = buildNetWorthSeries(db);
+    assert.ok(nw);
+    assert.deepEqual(nw.groups, [
+      { id: DEFAULT_GROUP_ID, name: "Household" },
+      { id: "grp_joint", name: "Joint" },
+    ]);
+
+    const mainSnap = nw.accounts.find((a) => a.id === "ta_main");
+    assert.ok(mainSnap);
+    assert.equal(mainSnap.txGroup, DEFAULT_GROUP_ID);
+    assert.equal(mainSnap.txGroupName, "Household");
+    assert.equal(mainSnap.group, "Brokerage");
+    assert.equal(mainSnap.label, "Robinhood");
+
+    const jointSnap = nw.accounts.find((a) => a.id === "ta_joint_ira");
+    assert.ok(jointSnap);
+    assert.equal(jointSnap.txGroup, "grp_joint");
+    assert.equal(jointSnap.txGroupName, "Joint");
+    assert.equal(jointSnap.group, "Joint Retirement");
+    assert.equal(jointSnap.label, "Joint Roth IRA (Joint)");
+
+    const liveInfo = currentInfoFromDb(db, "USD");
+    assert.equal(liveInfo.netWorth?.value, 12_000); // 10,000 Robinhood + 2,000 Checking (Joint excluded)
   });
 });

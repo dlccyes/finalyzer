@@ -1,7 +1,7 @@
 import usTaxConfig from "./tax-rates/US.json";
 import twTaxConfig from "./tax-rates/TW.json";
 import type { FinDb } from "./model";
-import { addDaysIso, buildAccountingDataset, buildNetWorthSeries } from "./analytics";
+import { addDaysIso, buildAccountingDataset, buildNetWorthSeries, DEFAULT_GROUP_ID } from "./analytics";
 
 export const US_PRE_TAX_401K_LIMIT = 24_500;
 
@@ -324,7 +324,7 @@ export function currentInfoFromDb(db: FinDb, currencyIso: string = "USD"): LiveF
               nw.accounts
                 .filter(
                   (a) =>
-                    a.portfolio.toLowerCase() === "me" &&
+                    a.txGroup === DEFAULT_GROUP_ID &&
                     (targetCur === "ALL" || a.currencyIso === targetCur),
                 )
                 .reduce((s, a) => s + (a.values[a.values.length - 1] || 0), 0) * 100,

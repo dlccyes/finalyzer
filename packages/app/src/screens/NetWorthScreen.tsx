@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import type { EChartsCoreOption } from "echarts";
-import { buildNetWorthSeries, resolveDefaultGroupName, type FinDb, type PeriodPreset } from "@finalyzer/core";
+import { buildNetWorthSeries, DEFAULT_GROUP_ID, type FinDb, type PeriodPreset, type TxGroup } from "@finalyzer/core";
 import { EChart, cssVar } from "../components/EChart";
 import { fmtDay, fmtMonth, fmtShortMonth, formatDelta, pct, shortMoney, usd } from "../utils/format";
 
@@ -15,14 +15,8 @@ const PALETTE = ["#5c7cfa", "#20c997", "#fcc419", "#ff6b6b", "#cc5de8", "#22b8cf
 
 export function NetWorthScreen({ db }: NetWorthScreenProps) {
   const nw = useMemo(() => buildNetWorthSeries(db), [db]);
-  const defaultGroupName = useMemo(
-    () => resolveDefaultGroupName(db.settings.groupRules),
-    [db.settings.groupRules],
-  );
-  const displayPortfolioName = (p: string) =>
-    p.toLowerCase() === "me" ? defaultGroupName : p.charAt(0).toUpperCase() + p.slice(1);
 
-  const [pf, setPf] = useState<string>("me");
+  const [groupFilter, setGroupFilter] = useState<"all" | TxGroup>(DEFAULT_GROUP_ID);
   const [curFilter, setCurFilter] = useState<CurrencyFilter>("USD");
   const [range, setRange] = useState<PeriodPreset>("ALL");
   const [cfrom, setCfrom] = useState("");
@@ -32,22 +26,21 @@ export function NetWorthScreen({ db }: NetWorthScreenProps) {
   const [view, setView] = useState<"pie" | "list">("pie");
   const [level, setLevel] = useState<"group" | "account">("group");
 
-  const portfolios = useMemo(() => {
-    if (!nw) return ["me"];
-    const names = [...new Set(nw.accounts.map((a) => a.portfolio))];
-    return names.length ? names : ["me"];
-  }, [nw]);
+  const nwGroups = useMemo(() => nw?.groups ?? [], [nw]);
 
-  const effectivePf = pf === "all" || portfolios.includes(pf) ? pf : portfolios[0];
+  const effectiveGroup: "all" | TxGroup =
+    groupFilter === "all" || nwGroups.some((g) => g.id === groupFilter)
+      ? groupFilter
+      : (nwGroups[0]?.id ?? DEFAULT_GROUP_ID);
 
   const filteredAccts = useMemo(() => {
     if (!nw) return [];
     return nw.accounts.filter(
       (a) =>
-        (effectivePf === "all" || a.portfolio === effectivePf) &&
+        (effectiveGroup === "all" || a.txGroup === effectiveGroup) &&
         (curFilter === "ALL" || a.currencyIso === curFilter),
     );
-  }, [nw, effectivePf, curFilter]);
+  }, [nw, effectiveGroup, curFilter]);
 
   const span = useMemo<[number, number]>(() => {
     if (!nw || filteredAccts.length === 0) return [0, 0];
@@ -115,26 +108,26 @@ export function NetWorthScreen({ db }: NetWorthScreenProps) {
     <div className="card filter-card">
       <div className="nw-filter-row">
         <div className="seg-tabs">
-          {portfolios.map((p) => (
+          {nwGroups.map((g) => (
             <button
-              key={p}
+              key={g.id}
               type="button"
-              className={effectivePf === p ? "active" : ""}
+              className={effectiveGroup === g.id ? "active" : ""}
               onClick={() => {
-                setPf(p);
+                setGroupFilter(g.id);
                 setScopeKey(null);
                 setSelMonthIdx(null);
               }}
             >
-              {displayPortfolioName(p)}
+              {g.name}
             </button>
           ))}
-          {portfolios.length > 1 && (
+          {nwGroups.length > 1 && (
             <button
               type="button"
-              className={effectivePf === "all" ? "active" : ""}
+              className={effectiveGroup === "all" ? "active" : ""}
               onClick={() => {
-                setPf("all");
+                setGroupFilter("all");
                 setScopeKey(null);
                 setSelMonthIdx(null);
               }}
@@ -200,7 +193,7 @@ export function NetWorthScreen({ db }: NetWorthScreenProps) {
         <div className="card empty-card">
           <h3>No {curFilter === "ALL" ? "" : `${curFilter} `}Accounts</h3>
           <p className="muted-sm">
-            No {curFilter === "ALL" ? "" : `${curFilter} `}accounts found in this portfolio. Switch currency or portfolio above.
+            No {curFilter === "ALL" ? "" : `${curFilter} `}accounts found in this group. Switch currency or group above.
           </p>
         </div>
       </div>

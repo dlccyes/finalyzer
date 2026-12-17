@@ -124,9 +124,17 @@ export interface NetWorthMonth {
   d: string;
 }
 
+export interface NetWorthGroupMeta {
+  id: TxGroup;
+  name: string;
+}
+
 export interface NetWorthAccountSeries {
   id: string;
-  portfolio: string;
+  /** Transaction group ID (`DEFAULT_GROUP_ID` = "personal", or a custom group ID) */
+  txGroup: TxGroup;
+  /** Display name of the transaction group */
+  txGroupName: string;
   group: string;
   name: string;
   label: string;
@@ -141,6 +149,7 @@ export interface NetWorthAccountSeries {
 export interface NetWorthSeries {
   through: string;
   months: NetWorthMonth[];
+  groups: NetWorthGroupMeta[];
   accounts: NetWorthAccountSeries[];
 }
 
@@ -476,15 +485,16 @@ export function classifyTrackedAsset(
   return { group: "personal", category: "📈 Investment gains" };
 }
 
-export function trackedAssetLabel(portfolioName: string, assetName: string): string {
-  return portfolioName.toLowerCase() === "me" ? assetName : `${assetName} (${portfolioName})`;
+export function trackedAssetLabel(customGroupName: string | null, assetName: string): string {
+  return customGroupName ? `${assetName} (${customGroupName})` : assetName;
 }
 
-export function netWorthGroup(portfolioName: string, asset: TrackedAsset): string {
-  if (portfolioName.toLowerCase() !== "me") {
-    return `${portfolioName.charAt(0).toUpperCase() + portfolioName.slice(1)} Brokerage`;
+export function netWorthGroup(customGroupName: string | null, asset: TrackedAsset): string {
+  const isRet = asset.kind === "retirement" || RETIREMENT_RE.test(asset.name);
+  if (customGroupName) {
+    return `${customGroupName} ${isRet ? "Retirement" : "Brokerage"}`;
   }
-  return asset.kind === "retirement" || RETIREMENT_RE.test(asset.name) ? "Retirement" : "Brokerage";
+  return isRet ? "Retirement" : "Brokerage";
 }
 
 function findLedgerAccountCustomGroup(acc: Account, customGroups: CustomGroup[]): CustomGroup | null {
@@ -596,7 +606,11 @@ export function buildAccountingDataset(
       if (!role) continue;
       if (asset.mmAccountId) replacedAccIds.add(asset.mmAccountId);
 
-      const label = trackedAssetLabel(pf.name, asset.name);
+      const customGrp =
+        role.group === DEFAULT_GROUP_ID
+          ? null
+          : (customGroupDefs.find((g) => g.id === role.group) ?? null);
+      const label = trackedAssetLabel(customGrp?.name ?? null, asset.name);
       const share = (pf.ownership ?? 100) / 100;
 
       // Transfers into (+) or out of (-) the linked Money Manager brokerage account
@@ -926,9 +940,14 @@ export function buildNetWorthSeries(db: FinDb): NetWorthSeries | null {
   }
   const resolveTargetAcc = (id: string): string => debitTarget.get(id) ?? id;
 
+  const customGroupDefs = resolveCustomGroups(db);
+  const customGroupById = new Map(customGroupDefs.map((g) => [g.id, g]));
+  const defaultGroupName = resolveDefaultGroupName(db.settings.groupRules);
+
   interface TempAcct {
     id: string;
-    portfolio: string;
+    txGroup: TxGroup;
+    txGroupName: string;
     group: string;
     name: string;
     label: string;
@@ -946,6 +965,8 @@ export function buildNetWorthSeries(db: FinDb): NetWorthSeries | null {
   for (const asset of liveAssets) {
     const pf = pfMap.get(asset.portfolioId);
     if (!pf) continue;
+    const role = classifyTrackedAsset(pf, asset, customGroupDefs);
+    if (!role) continue;
     const share = (pf.ownership ?? 100) / 100;
     const pts = liveVals
       .filter((v) => v.assetId === asset.id)
@@ -959,13 +980,15 @@ export function buildNetWorthSeries(db: FinDb): NetWorthSeries | null {
 
     const linkedAcc = asset.mmAccountId ? accById.get(asset.mmAccountId) : undefined;
     const snapCurIso = (linkedAcc ? curById.get(linkedAcc.currencyId)?.iso : undefined) || mainIso;
+    const customGrp = role.group === DEFAULT_GROUP_ID ? null : (customGroupById.get(role.group) ?? null);
 
     snapAccts.push({
       id: asset.id,
-      portfolio: pf.name,
-      group: netWorthGroup(pf.name, asset),
+      txGroup: role.group,
+      txGroupName: customGrp ? customGrp.name : defaultGroupName,
+      group: netWorthGroup(customGrp?.name ?? null, asset),
       name: asset.name,
-      label: trackedAssetLabel(pf.name, asset.name),
+      label: trackedAssetLabel(customGrp?.name ?? null, asset.name),
       currencyIso: snapCurIso.toUpperCase(),
       first: pts[0].d,
       last: lastDate,
@@ -1041,7 +1064,8 @@ export function buildNetWorthSeries(db: FinDb): NetWorthSeries | null {
     }
     return {
       id: a.id,
-      portfolio: a.portfolio,
+      txGroup: a.txGroup,
+      txGroupName: a.txGroupName,
       group: a.group,
       name: a.name,
       label: a.label,
@@ -1112,25 +1136,22 @@ export function buildNetWorthSeries(db: FinDb): NetWorthSeries | null {
       }
     }
 
-    const customGroupDefs = resolveCustomGroups(db);
     for (const a of includedLedgerAccs) {
       const vals = valuesByAcc.get(a.id)!;
       const hasAnyValue = vals.some((v) => Math.abs(v) >= 0.01);
       if (!hasAnyValue) continue;
       const customGrp = findLedgerAccountCustomGroup(a, customGroupDefs);
-      const linkedPf = customGrp?.portfolioIds.map((pid) => pfMap.get(pid)).find(Boolean);
-      const portfolio = customGrp
-        ? (linkedPf?.name ?? customGrp.name.toLowerCase())
-        : "me";
-      const capPortfolio = portfolio.charAt(0).toUpperCase() + portfolio.slice(1);
-      const group = customGrp ? `${capPortfolio} Cash` : "Cash";
+      const txGroup: TxGroup = customGrp ? customGrp.id : DEFAULT_GROUP_ID;
+      const txGroupName = customGrp ? customGrp.name : defaultGroupName;
+      const group = customGrp ? `${customGrp.name} Cash` : "Cash";
       const curIso = (curById.get(a.currencyId)?.iso || mainIso).toUpperCase();
       accounts.push({
         id: `ledger_${a.id}`,
-        portfolio,
+        txGroup,
+        txGroupName,
         group,
         name: a.name,
-        label: trackedAssetLabel(portfolio, a.name),
+        label: trackedAssetLabel(customGrp?.name ?? null, a.name),
         currencyIso: curIso,
         source: "ledger",
         first: ledgerFirstByAcc.get(a.id) ?? first,
@@ -1143,7 +1164,18 @@ export function buildNetWorthSeries(db: FinDb): NetWorthSeries | null {
 
   if (accounts.length === 0) return null;
 
-  return { through, months, accounts };
+  const presentGroupIds = new Set(accounts.map((a) => a.txGroup));
+  const groups: NetWorthGroupMeta[] = [];
+  if (presentGroupIds.has(DEFAULT_GROUP_ID)) {
+    groups.push({ id: DEFAULT_GROUP_ID, name: defaultGroupName });
+  }
+  for (const g of customGroupDefs) {
+    if (presentGroupIds.has(g.id)) {
+      groups.push({ id: g.id, name: g.name });
+    }
+  }
+
+  return { through, months, groups, accounts };
 }
 
 export interface BoxPlotStats {
