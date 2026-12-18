@@ -356,7 +356,7 @@ export function TransactionSheet({
         showRealValueField && creditRealValueStr.trim() !== ""
           ? Number(creditRealValueStr)
           : null;
-      if (parsedRealValue !== null && (!Number.isFinite(parsedRealValue) || parsedRealValue < 0)) {
+      if (parsedRealValue !== null && !Number.isFinite(parsedRealValue)) {
         setError("Enter a valid real value");
         setSaving(false);
         return;
@@ -627,7 +627,6 @@ export function TransactionSheet({
                 <input
                   type="number"
                   step="0.01"
-                  min="0"
                   className="mm-plain-input mono"
                   placeholder={
                     showCreditPicker && selectedBenefitInfo?.benefit.defaultRealValue != null
