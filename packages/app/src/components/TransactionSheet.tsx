@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, Trash2, Calculator, ArrowRightLeft, Delete, X } from "lucide-react";
 import {
+  buildCreditPeriods,
   cadenceLabel,
   evaluateAmountExpression,
   isCardBenefitsCategory,
@@ -116,6 +117,7 @@ export function TransactionSheet({
   });
   const [categoryId, setCategoryId] = useState(initial?.categoryId ?? defaultCategoryId ?? "");
   const [creditBenefitId, setCreditBenefitId] = useState(initial?.creditBenefitId ?? defaultCreditBenefitId ?? "");
+  const [creditPeriodKey, setCreditPeriodKey] = useState(initial?.creditPeriodKey ?? "");
   const [creditRealValueStr, setCreditRealValueStr] = useState(
     initial?.creditRealValue != null ? String(initial.creditRealValue) : "",
   );
@@ -206,7 +208,7 @@ export function TransactionSheet({
   const [saving, setSaving] = useState(false);
 
   const [picker, setPicker] = useState<
-    "account" | "toAccount" | "category" | "creditBenefit" | "manageCats" | "manageAccounts" | null
+    "account" | "toAccount" | "category" | "creditBenefit" | "creditPeriod" | "manageCats" | "manageAccounts" | null
   >(null);
 
   const selectedAccount = activeAccounts.find((a) => a.id === accountId);
@@ -264,6 +266,37 @@ export function TransactionSheet({
     }
     return null;
   }, [liveCreditCards, creditBenefitId]);
+
+  const creditPeriodOptions = useMemo<PickerOption[]>(() => {
+    if (!selectedBenefitInfo) return [];
+    const txYear = Number(date.slice(0, 4)) || new Date().getFullYear();
+    const startDate = selectedAccount?.startDate ?? null;
+    const built = buildCreditPeriods(selectedBenefitInfo.benefit, txYear, date, startDate);
+    return built.periods
+      .filter((p) => !p.beforeStart)
+      .map((p) => ({
+        value: p.key,
+        label: `${p.label} ${p.startDate.slice(0, 4)}`,
+        subtitle: `${p.startDate} to ${p.endDate}`,
+      }));
+  }, [selectedBenefitInfo, date, selectedAccount?.startDate]);
+
+  const autoPeriodLabel = useMemo(() => {
+    if (!selectedBenefitInfo) return "";
+    const match = creditPeriodOptions.find((o) => {
+      const [s, e] = o.value.split("_");
+      return date >= s && date <= e;
+    });
+    return match ? `Auto (${match.label})` : "Auto (by date)";
+  }, [selectedBenefitInfo, creditPeriodOptions, date]);
+
+  const selectedPeriodLabel = useMemo(() => {
+    if (!creditPeriodKey) return autoPeriodLabel;
+    const found = creditPeriodOptions.find((o) => o.value === creditPeriodKey);
+    if (found) return found.label;
+    const [s, e] = creditPeriodKey.split("_");
+    return s && e ? `${s} – ${e}` : creditPeriodKey;
+  }, [creditPeriodKey, creditPeriodOptions, autoPeriodLabel]);
   // Currency automatically aligns with the selected account (#6)
   const selectedCurrency = selectedAccount ? currenciesById.get(selectedAccount.currencyId) : undefined;
   const mainIso = db.settings.mainCurrencyIso || "USD";
@@ -383,6 +416,7 @@ export function TransactionSheet({
         categoryId: type === "transfer" ? null : categoryId || null,
         groupId: initial?.groupId ?? null,
         creditBenefitId: showCreditPicker && creditBenefitId ? creditBenefitId : null,
+        creditPeriodKey: showCreditPicker && creditBenefitId && creditPeriodKey ? creditPeriodKey : null,
         creditRealValue:
           showRealValueField && parsedRealValue !== null
             ? Math.round(parsedRealValue * 100) / 100
@@ -622,6 +656,23 @@ export function TransactionSheet({
                     : creditBenefitOptions.length > 0
                       ? "Select card credit (optional)"
                       : "Link a card with credits in Cards tab"}
+                </span>
+              </div>
+            </div>
+          )}
+
+          {showCreditPicker && selectedBenefitInfo && creditPeriodOptions.length > 1 && (
+            <div
+              className={`mm-form-row clickable ${picker === "creditPeriod" ? "focused" : ""}`}
+              onClick={() => {
+                setActiveField(null);
+                setPicker("creditPeriod");
+              }}
+            >
+              <span className="mm-form-label">Period</span>
+              <div className="mm-form-field mm-acc-line">
+                <span className={creditPeriodKey ? "mm-field-text" : "mm-field-placeholder"}>
+                  {selectedPeriodLabel}
                 </span>
               </div>
             </div>
@@ -877,6 +928,7 @@ export function TransactionSheet({
           allowClear={{ label: "None (unlinked)" }}
           options={creditBenefitOptions}
           onSelect={(val) => {
+            if (val !== creditBenefitId) setCreditPeriodKey("");
             setCreditBenefitId(val);
             if (!val) return;
             // If no account chosen yet, auto-select the active credit account linked to this benefit's card
@@ -888,6 +940,17 @@ export function TransactionSheet({
               }
             }
           }}
+          onClose={() => setPicker(null)}
+        />
+      )}
+
+      {picker === "creditPeriod" && (
+        <PickerSheet
+          title="Credit Period"
+          value={creditPeriodKey}
+          allowClear={{ label: autoPeriodLabel || "Auto (by date)" }}
+          options={creditPeriodOptions}
+          onSelect={setCreditPeriodKey}
           onClose={() => setPicker(null)}
         />
       )}

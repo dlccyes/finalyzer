@@ -617,7 +617,11 @@ export function computeCreditCardDashboard(
 
       const periods: CreditPeriodProgress[] = built.periods.map((win) => {
         const matched = candidates
-          .filter((tx) => tx.date >= win.startDate && tx.date <= win.endDate)
+          .filter((tx) =>
+            tx.creditPeriodKey
+              ? tx.creditPeriodKey === win.key
+              : tx.date >= win.startDate && tx.date <= win.endDate,
+          )
           .sort((a, b) => (a.date !== b.date ? (a.date > b.date ? -1 : 1) : b.timestamp - a.timestamp));
 
         const usedFace = r2(matched.reduce((s, t) => s + t.amountMain, 0));

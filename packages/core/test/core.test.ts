@@ -1250,9 +1250,11 @@ describe("credit card credit tracker", () => {
     const tzUber = tzGold.benefits.find((b) => b.benefit.id === "ben_amex_gold_uber")!;
     const tzDining = tzGold.benefits.find((b) => b.benefit.id === "ben_amex_gold_dining")!;
     const tzCiti = tzDash.cards.find((c) => c.account.id === "acc_tz_citi")!;
-    assert.equal(tzUber.expirationTzLabel, "HST");
-    assert.equal(tzUber.currentPeriod?.label, "Dec");
-    assert.equal(tzUber.currentPeriod?.daysLeft, 0);
+    // Uber Cash uses ET (so 2027-01-01 00:30 EST is already expired for 2026 Dec!)
+    assert.equal(tzUber.expirationTzLabel, "ET");
+    assert.equal(tzUber.currentPeriod, null);
+    assert.equal(tzUber.periods[11].isExpired, true);
+    // Dining uses MT (2026-12-31 22:30 MST -> still Dec, 0 days left)
     assert.equal(tzDining.expirationTzLabel, "MT");
     assert.equal(tzDining.currentPeriod?.label, "Dec");
     assert.equal(tzDining.currentPeriod?.daysLeft, 0);
@@ -1260,5 +1262,31 @@ describe("credit card credit tracker", () => {
     assert.equal(tzCiti.benefits[0].expirationTzLabel, "ET");
     assert.equal(tzCiti.benefits[0].currentPeriod, null);
     assert.equal(tzCiti.benefits[0].periods[0].isExpired, true);
+
+    // creditPeriodKey override: 2026-10-31 Uber Cash assigned to Nov 2026 counts for Nov, not Oct
+    tzDb.categories.push(
+      { id: "cat_cc", type: "income", name: "💳 Credit Card", order: 10, updatedAt: 1000 },
+      { id: "cat_cc_credit", type: "income", parentId: "cat_cc", name: "credit", order: 0, updatedAt: 1000 },
+    );
+    tzDb.transactions.push({
+      id: "tx_oct31_nov_uber",
+      date: "2026-10-31",
+      timestamp: 3000,
+      type: "income",
+      amount: 10,
+      amountMain: 10,
+      currencyIso: "USD",
+      accountId: "acc_tz_gold",
+      categoryId: "cat_cc_credit",
+      creditBenefitId: "ben_amex_gold_uber",
+      creditPeriodKey: "2026-11-01_2026-11-30",
+      note: "Uber cash",
+      memo: "",
+      updatedAt: 3000,
+    });
+    const ovDash = computeCreditCardDashboard(tzDb, { year: 2026, asOf: "2026-12-18" });
+    const ovUber = ovDash.cards[0].benefits.find((b) => b.benefit.id === "ben_amex_gold_uber")!;
+    assert.equal(ovUber.periods.find((p) => p.label === "Oct")?.usedFace, 0);
+    assert.equal(ovUber.periods.find((p) => p.label === "Nov")?.usedFace, 10);
   });
 });

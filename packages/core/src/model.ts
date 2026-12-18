@@ -77,6 +77,8 @@ export interface Transaction extends SyncEntity {
   groupId?: string | null;
   /** Optional linked CreditBenefit ID (when logging a cashback/credit redemption) */
   creditBenefitId?: string | null;
+  /** Optional explicit credit period key override (e.g. "2026-11-01_2026-11-30") when ledger date crosses a period boundary */
+  creditPeriodKey?: string | null;
   /** Optional user-entered real value (in main currency) of a redeemed credit */
   creditRealValue?: number | null;
   note: string;

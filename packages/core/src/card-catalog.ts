@@ -5,7 +5,6 @@ const BUILTIN_TS = 0;
 const TZ_ET = "America/New_York";
 const TZ_MT = "America/Denver";
 const TZ_PT = "America/Los_Angeles";
-const TZ_HST = "Pacific/Honolulu";
 
 /**
  * Built-in catalog of credit cards that offer trackable statement credits.
@@ -78,8 +77,8 @@ export const BUILTIN_CREDIT_CARDS: readonly CreditCardProduct[] = [
         amount: 10,
         cadence: "monthly",
         resetType: "calendar",
-        expirationTimeZone: TZ_HST,
-        notes: "Uber & Uber Eats (expires 11:59 PM HST on last day of month)",
+        expirationTimeZone: TZ_ET,
+        notes: "Uber & Uber Eats (use before evening of last day; Uber refreshes early by ET/UTC)",
         active: true,
       },
       {
@@ -138,8 +137,8 @@ export const BUILTIN_CREDIT_CARDS: readonly CreditCardProduct[] = [
         amount: 15,
         cadence: "monthly",
         resetType: "calendar",
-        expirationTimeZone: TZ_HST,
-        notes: "$15/mo + $20 Dec bonus (expires 11:59 PM HST)",
+        expirationTimeZone: TZ_ET,
+        notes: "$15/mo + $20 Dec bonus (use before evening of last day; Uber refreshes early by ET/UTC)",
         active: true,
       },
       {
