@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, Trash2, Calculator, ArrowRightLeft, Delete, X } from "lucide-react";
 import {
+  cadenceLabel,
   evaluateAmountExpression,
+  isCashbackCreditCategory,
   todayIso,
   type FinDb,
   type Transaction,
@@ -12,13 +14,19 @@ import { AccountPickerSheet } from "./AccountPickerSheet";
 import { CategoryPickerSheet } from "./CategoryPickerSheet";
 import { CategoryManagerPanel } from "./CategoryManagerSheet";
 import { AccountGroupManagerSheet } from "./AccountGroupManagerSheet";
+import { PickerSheet, type PickerOption } from "./PickerSheet";
 import { useBackHandler } from "../utils/backStack";
 
 interface TransactionSheetProps {
   db: FinDb;
   initial?: Transaction | null;
+  defaultType?: EntryType;
   defaultDate?: string;
   defaultAccountId?: string;
+  defaultCategoryId?: string;
+  defaultCreditBenefitId?: string;
+  defaultAmount?: string;
+  defaultNote?: string;
   onClose: () => void;
 }
 
@@ -55,8 +63,13 @@ function combineDateTimeMs(dateIso: string, hhmm: string): number {
 export function TransactionSheet({
   db,
   initial,
+  defaultType,
   defaultDate,
   defaultAccountId,
+  defaultCategoryId,
+  defaultCreditBenefitId,
+  defaultAmount,
+  defaultNote,
   onClose,
 }: TransactionSheetProps) {
   useBackHandler(onClose);
@@ -81,13 +94,15 @@ export function TransactionSheet({
       ? "income"
       : initial?.type === "transfer"
         ? "transfer"
-        : "expense";
+        : initial
+          ? "expense"
+          : (defaultType ?? "expense");
 
   const editingId = initial?.id;
   const [type, setType] = useState<EntryType>(initialEntryType);
   const [date, setDate] = useState(initial?.date ?? defaultDate ?? todayIso());
   const [timeStr, setTimeStr] = useState(() => localTimeHHMM(initial?.timestamp));
-  const [amountExpr, setAmountExpr] = useState(initial ? String(initial.amount) : "");
+  const [amountExpr, setAmountExpr] = useState(initial ? String(initial.amount) : (defaultAmount ?? ""));
   const [accountId, setAccountId] = useState(initial?.accountId ?? defaultAccountId ?? "");
   const [toAccountId, setToAccountId] = useState(initial?.toAccountId ?? "");
   const [customMainOverride, setCustomMainOverride] = useState<string>(() => {
@@ -97,8 +112,12 @@ export function TransactionSheet({
     }
     return "";
   });
-  const [categoryId, setCategoryId] = useState(initial?.categoryId ?? "");
-  const [note, setNote] = useState(initial?.note ?? "");
+  const [categoryId, setCategoryId] = useState(initial?.categoryId ?? defaultCategoryId ?? "");
+  const [creditBenefitId, setCreditBenefitId] = useState(initial?.creditBenefitId ?? defaultCreditBenefitId ?? "");
+  const [creditRealValueStr, setCreditRealValueStr] = useState(
+    initial?.creditRealValue != null ? String(initial.creditRealValue) : "",
+  );
+  const [note, setNote] = useState(initial?.note ?? defaultNote ?? "");
   const [noteSuggestOpen, setNoteSuggestOpen] = useState(false);
   const [memo, setMemo] = useState(initial?.memo ?? "");
   const noteInputRef = useRef<HTMLTextAreaElement>(null);
@@ -183,11 +202,50 @@ export function TransactionSheet({
   const [saving, setSaving] = useState(false);
 
   const [picker, setPicker] = useState<
-    "account" | "toAccount" | "category" | "manageCats" | "manageAccounts" | null
+    "account" | "toAccount" | "category" | "creditBenefit" | "manageCats" | "manageAccounts" | null
   >(null);
 
   const selectedAccount = activeAccounts.find((a) => a.id === accountId);
   const selectedToAccount = activeAccounts.find((a) => a.id === toAccountId);
+  const liveCreditCards = useMemo(
+    () => (db.creditCards ?? []).filter((c) => !c.deletedAt).sort((a, b) => a.order - b.order || a.name.localeCompare(b.name)),
+    [db.creditCards],
+  );
+  const isCreditCategory = type === "income" && isCashbackCreditCategory(categoryId, categories);
+  const showCreditFields = isCreditCategory || (type === "income" && Boolean(creditBenefitId));
+
+  const creditBenefitOptions = useMemo<PickerOption[]>(() => {
+    const selectedProductId = selectedAccount?.creditCardId ?? null;
+    const orderedProducts = [...liveCreditCards].sort((a, b) => {
+      if (a.id === selectedProductId) return -1;
+      if (b.id === selectedProductId) return 1;
+      return a.order - b.order || a.name.localeCompare(b.name);
+    });
+    const opts: PickerOption[] = [];
+    for (const card of orderedProducts) {
+      for (const ben of card.credits ?? []) {
+        if (ben.active === false && ben.id !== creditBenefitId) continue;
+        const resetText = ben.resetType === "member_year" ? "Member yr" : "Calendar";
+        opts.push({
+          value: ben.id,
+          label: ben.name,
+          subtitle: `${cadenceLabel(ben.cadence)} · ${resetText}${ben.notes ? ` · ${ben.notes}` : ""}`,
+          rightText: `$${ben.amount}`,
+          group: card.id === selectedProductId ? `${card.name} (this card)` : card.name,
+        });
+      }
+    }
+    return opts;
+  }, [liveCreditCards, selectedAccount?.creditCardId, creditBenefitId]);
+
+  const selectedBenefitInfo = useMemo(() => {
+    if (!creditBenefitId) return null;
+    for (const card of liveCreditCards) {
+      const ben = (card.credits ?? []).find((b) => b.id === creditBenefitId);
+      if (ben) return { card, benefit: ben };
+    }
+    return null;
+  }, [liveCreditCards, creditBenefitId]);
   // Currency automatically aligns with the selected account (#6)
   const selectedCurrency = selectedAccount ? currenciesById.get(selectedAccount.currencyId) : undefined;
   const mainIso = db.settings.mainCurrencyIso || "USD";
@@ -278,6 +336,16 @@ export function TransactionSheet({
           ? initial.type
           : type;
 
+      const parsedRealValue =
+        showCreditFields && creditRealValueStr.trim() !== ""
+          ? Number(creditRealValueStr)
+          : null;
+      if (parsedRealValue !== null && (!Number.isFinite(parsedRealValue) || parsedRealValue < 0)) {
+        setError("Enter a valid real value");
+        setSaving(false);
+        return;
+      }
+
       await upsertTransaction({
         id: editingId,
         date,
@@ -290,6 +358,11 @@ export function TransactionSheet({
         toAccountId: type === "transfer" ? toAccountId : null,
         categoryId: type === "transfer" ? null : categoryId || null,
         groupId: initial?.groupId ?? null,
+        creditBenefitId: showCreditFields && creditBenefitId ? creditBenefitId : null,
+        creditRealValue:
+          showCreditFields && parsedRealValue !== null
+            ? Math.round(parsedRealValue * 100) / 100
+            : null,
         note: note.trim(),
         memo: memo.trim(),
       });
@@ -508,6 +581,53 @@ export function TransactionSheet({
             </div>
           )}
 
+          {/* Linked Credit & Real Value (shown for Cashback / credit income transactions) */}
+          {showCreditFields && (
+            <>
+              <div
+                className={`mm-form-row clickable ${picker === "creditBenefit" ? "focused" : ""}`}
+                onClick={() => {
+                  setActiveField(null);
+                  setPicker("creditBenefit");
+                }}
+              >
+                <span className="mm-form-label">Credit</span>
+                <div className="mm-form-field mm-acc-line">
+                  <span className={selectedBenefitInfo ? "mm-field-text" : "mm-field-placeholder"}>
+                    {selectedBenefitInfo
+                      ? `${selectedBenefitInfo.card.name} · ${selectedBenefitInfo.benefit.name}`
+                      : creditBenefitOptions.length > 0
+                        ? "Select card credit (optional)"
+                        : "Add cards in Cards tab first"}
+                  </span>
+                </div>
+              </div>
+
+              <div className="mm-form-row">
+                <span className="mm-form-label">Real Value</span>
+                <div className="mm-form-field mm-fx-line">
+                  <span className="muted-sm">$</span>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    className="mm-plain-input mono"
+                    placeholder={
+                      selectedBenefitInfo?.benefit.defaultRealValue != null
+                        ? `${selectedBenefitInfo.benefit.defaultRealValue.toFixed(2)} (optional)`
+                        : computedMain !== null
+                          ? `${computedMain.toFixed(2)} (face value)`
+                          : "Same as amount"
+                    }
+                    value={creditRealValueStr}
+                    onFocus={() => setActiveField(null)}
+                    onChange={(e) => setCreditRealValueStr(e.target.value)}
+                  />
+                </div>
+              </div>
+            </>
+          )}
+
           {/* Note with fast history substring autocomplete */}
           <div
             ref={noteRowRef}
@@ -721,6 +841,28 @@ export function TransactionSheet({
           onSelect={setCategoryId}
           onClose={() => setPicker(null)}
           onManage={() => setPicker("manageCats")}
+        />
+      )}
+
+      {picker === "creditBenefit" && (
+        <PickerSheet
+          title="Linked Card Credit"
+          value={creditBenefitId}
+          allowClear={{ label: "None (unlinked)" }}
+          options={creditBenefitOptions}
+          onSelect={(val) => {
+            setCreditBenefitId(val);
+            if (!val) return;
+            // If no account chosen yet, auto-select the active credit account linked to this benefit's card
+            if (!accountId) {
+              const ownerCard = liveCreditCards.find((c) => (c.credits ?? []).some((b) => b.id === val));
+              if (ownerCard) {
+                const matchingAcc = activeAccounts.find((a) => a.creditCardId === ownerCard.id && a.status === "active");
+                if (matchingAcc) setAccountId(matchingAcc.id);
+              }
+            }
+          }}
+          onClose={() => setPicker(null)}
         />
       )}
 

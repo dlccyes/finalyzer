@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "
 import {
   BookOpen,
   Wallet,
+  CreditCard,
   BarChart3,
   TrendingUp,
   Flame,
@@ -21,16 +22,18 @@ import { PullToRefresh } from "./components/PullToRefresh";
 import { UpdateModal } from "./components/UpdateModal";
 import { LedgerScreen } from "./screens/LedgerScreen";
 import { AccountsScreen } from "./screens/AccountsScreen";
+import { CardsScreen } from "./screens/CardsScreen";
 import { AccountingScreen } from "./screens/AccountingScreen";
 import { NetWorthScreen } from "./screens/NetWorthScreen";
 import { FireScreen } from "./screens/FireScreen";
 import { SettingsScreen } from "./screens/SettingsScreen";
 
-type TabId = "ledger" | "accounts" | "accounting" | "networth" | "fire" | "settings";
+type TabId = "ledger" | "accounts" | "cards" | "accounting" | "networth" | "fire" | "settings";
 
 const TAB_TITLES: Record<TabId, string> = {
   ledger: "Ledger",
   accounts: "Accounts & Snapshots",
+  cards: "Card Credits",
   accounting: "Stats & Report",
   networth: "Net Worth",
   fire: "FIRE Simulator",
@@ -251,6 +254,7 @@ export function AppRoot() {
             />
           )}
           {tab === "accounts" && <AccountsScreen key={`accounts-${tabResetSeq}`} db={db} />}
+          {tab === "cards" && <CardsScreen key={`cards-${tabResetSeq}`} db={db} />}
           {tab === "accounting" && <AccountingScreen key={`accounting-${tabResetSeq}`} db={db} />}
           {tab === "networth" && <NetWorthScreen key={`networth-${tabResetSeq}`} db={db} />}
           {tab === "fire" && <FireScreen key={`fire-${tabResetSeq}`} db={db} />}
@@ -281,6 +285,7 @@ export function AppRoot() {
             ["ledger", "Trans.", BookOpen],
             ["accounting", "Stats", BarChart3],
             ["accounts", "Accounts", Wallet],
+            ["cards", "Cards", CreditCard],
             ["networth", "Net Worth", TrendingUp],
             ["fire", "FIRE", Flame],
           ] as const

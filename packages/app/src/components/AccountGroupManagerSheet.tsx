@@ -52,6 +52,10 @@ export function AccountGroupManagerSheet({
     () => db.accounts.filter((a) => !a.deletedAt && a.status !== "deleted").sort((a, b) => a.order - b.order),
     [db.accounts],
   );
+  const creditCards = useMemo(
+    () => (db.creditCards ?? []).filter((c) => !c.deletedAt).sort((a, b) => a.order - b.order || a.name.localeCompare(b.name)),
+    [db.creditCards],
+  );
   const owners = useMemo(() => resolveOwners(db), [db]);
   const primaryOwner = owners[0];
 
@@ -63,9 +67,11 @@ export function AccountGroupManagerSheet({
   const [accOwnerId, setAccOwnerId] = useState("");
   const [accStatus, setAccStatus] = useState<"active" | "hidden">("active");
   const [accLinkedId, setAccLinkedId] = useState("");
+  const [accCreditCardId, setAccCreditCardId] = useState("");
+  const [accStartDate, setAccStartDate] = useState("");
   const [accOpening, setAccOpening] = useState("0");
   const [accMemo, setAccMemo] = useState("");
-  const [accSubPicker, setAccSubPicker] = useState<"group" | "currency" | "owner" | "manageOwners" | "linked" | null>(null);
+  const [accSubPicker, setAccSubPicker] = useState<"group" | "currency" | "owner" | "manageOwners" | "linked" | "creditCard" | null>(null);
 
   // Group editor state (simplified: Name + Icon/Category + Debit roll-up toggle — no confusing 2-layer jargon)
   const [editingGrp, setEditingGrp] = useState<AssetGroup | "new" | null>(null);
@@ -82,6 +88,8 @@ export function AccountGroupManagerSheet({
       setAccOwnerId(primaryOwner.id);
       setAccStatus("active");
       setAccLinkedId("");
+      setAccCreditCardId("");
+      setAccStartDate("");
       setAccOpening("0");
       setAccMemo("");
     } else {
@@ -92,6 +100,8 @@ export function AccountGroupManagerSheet({
       setAccOwnerId(resolveAccountOwner(a, owners).id);
       setAccStatus(a.status === "hidden" ? "hidden" : "active");
       setAccLinkedId(a.linkedAccountId ?? "");
+      setAccCreditCardId(a.creditCardId ?? "");
+      setAccStartDate(a.startDate ?? "");
       setAccOpening(String(a.openingBalance || 0));
       setAccMemo(a.memo ?? "");
     }
@@ -107,6 +117,8 @@ export function AccountGroupManagerSheet({
       ownerId: accOwnerId || primaryOwner.id,
       status: accStatus,
       linkedAccountId: accLinkedId || null,
+      creditCardId: accCreditCardId || null,
+      startDate: accStartDate.trim() || null,
       openingBalance: Number(accOpening) || 0,
       memo: accMemo.trim(),
       order: editingAcc === "new" ? accounts.length : (editingAcc?.order ?? 0),
@@ -153,6 +165,7 @@ export function AccountGroupManagerSheet({
   const selectedGrp = groups.find((g) => g.id === accGroupId);
   const selectedCur = currencies.find((c) => c.id === accCurId);
   const selectedLinked = accounts.find((a) => a.id === accLinkedId);
+  const selectedCreditCard = creditCards.find((c) => c.id === accCreditCardId);
 
   return (
     <div
@@ -257,6 +270,24 @@ export function AccountGroupManagerSheet({
                         />
                       </div>
                     </div>
+                    {selectedGrp?.type === "credit" && (
+                      <>
+                        <PickerField
+                          label="Underlying Credit Card (for credit tracking)"
+                          valueLabel={selectedCreditCard ? `${selectedCreditCard.name} ($${selectedCreditCard.annualFee}/yr)` : ""}
+                          placeholder="None"
+                          onClick={() => setAccSubPicker("creditCard")}
+                        />
+                        <div className="field-row">
+                          <label>Card Start Date (for member-year credits)</label>
+                          <input
+                            type="date"
+                            value={accStartDate}
+                            onChange={(e) => setAccStartDate(e.target.value)}
+                          />
+                        </div>
+                      </>
+                    )}
                     <PickerField
                       label="Linked Bank Account (optional, for debit/credit cards)"
                       valueLabel={selectedLinked?.name ?? ""}
@@ -555,6 +586,22 @@ export function AccountGroupManagerSheet({
           excludeId={editingAcc === "new" ? undefined : editingAcc?.id}
           allowClear={{ label: "None" }}
           onSelect={setAccLinkedId}
+          onClose={() => setAccSubPicker(null)}
+        />
+      )}
+
+      {accSubPicker === "creditCard" && (
+        <PickerSheet
+          title="Underlying Credit Card"
+          value={accCreditCardId}
+          allowClear={{ label: "None" }}
+          options={creditCards.map((c) => ({
+            value: c.id,
+            label: c.name,
+            subtitle: [c.issuer, `${(c.credits ?? []).filter((b) => b.active !== false).length} credit${(c.credits ?? []).filter((b) => b.active !== false).length === 1 ? "" : "s"}`].filter(Boolean).join(" · "),
+            rightText: `$${c.annualFee}/yr`,
+          }))}
+          onSelect={setAccCreditCardId}
           onClose={() => setAccSubPicker(null)}
         />
       )}

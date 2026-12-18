@@ -71,6 +71,7 @@ export function createEmptyDb(now = Date.now()): FinDb {
     ],
     trackedAssets: [],
     valuations: [],
+    creditCards: [],
     settings: {
       theme: "system",
       mainCurrencyIso: "USD",

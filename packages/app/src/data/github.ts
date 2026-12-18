@@ -5,6 +5,7 @@ import {
   type AppSettings,
   type AssetGroup,
   type Category,
+  type CreditCardProduct,
   type Currency,
   type FinDb,
   type Portfolio,
@@ -76,6 +77,10 @@ interface RemoteSnapshotsFile {
   portfolios: Portfolio[];
   trackedAssets: TrackedAsset[];
   valuations: Valuation[];
+}
+
+interface RemoteCreditCardsFile {
+  creditCards: CreditCardProduct[];
 }
 
 interface TreeEntry {
@@ -373,6 +378,11 @@ function serializeDbFiles(doc: FinDb): Map<string, string> {
   };
   files.set("snapshots.json", JSON.stringify(snapshotsFile, null, 2));
 
+  const creditCardsFile: RemoteCreditCardsFile = {
+    creditCards: [...(doc.creditCards ?? [])].sort((a, b) => a.order - b.order || a.id.localeCompare(b.id)),
+  };
+  files.set("credit-cards.json", JSON.stringify(creditCardsFile, null, 2));
+
   return files;
 }
 
@@ -399,6 +409,7 @@ async function fetchRemoteDb(
   if (blobByPath.has("accounts.json")) pathsToRead.push("accounts.json");
   if (blobByPath.has("categories.json")) pathsToRead.push("categories.json");
   if (blobByPath.has("snapshots.json")) pathsToRead.push("snapshots.json");
+  if (blobByPath.has("credit-cards.json")) pathsToRead.push("credit-cards.json");
   for (const [path] of blobByPath) {
     if (path.startsWith("transactions/") && path.endsWith(".json")) {
       pathsToRead.push(path);
@@ -420,6 +431,9 @@ async function fetchRemoteDb(
   const snapshotsData = map.has("snapshots.json")
     ? (JSON.parse(map.get("snapshots.json")!) as RemoteSnapshotsFile)
     : { portfolios: empty.portfolios, trackedAssets: [], valuations: [] };
+  const creditCardsData = map.has("credit-cards.json")
+    ? (JSON.parse(map.get("credit-cards.json")!) as RemoteCreditCardsFile)
+    : { creditCards: [] };
 
   const transactions: Transaction[] = [];
   for (const [path, text] of map) {
@@ -439,6 +453,7 @@ async function fetchRemoteDb(
     portfolios: snapshotsData.portfolios ?? empty.portfolios,
     trackedAssets: snapshotsData.trackedAssets ?? [],
     valuations: snapshotsData.valuations ?? [],
+    creditCards: creditCardsData.creditCards ?? [],
     settings: {
       ...empty.settings,
       ...meta.settings,

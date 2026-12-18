@@ -39,6 +39,10 @@ export interface Account extends SyncEntity {
   ownerId?: string | null;
   /** For debit cards: the bank account they draw from. For credit cards: payment account. */
   linkedAccountId?: string | null;
+  /** For credit card accounts: linked underlying CreditCardProduct ID */
+  creditCardId?: string | null;
+  /** For credit card accounts: card open / product-change start date (YYYY-MM-DD) for member-year credits */
+  startDate?: string | null;
   memo?: string;
   status: AccountStatus;
   order: number;
@@ -71,8 +75,38 @@ export interface Transaction extends SyncEntity {
   categoryId?: string | null;
   /** Optional explicit per-transaction group override (null/undefined = auto from GroupRules) */
   groupId?: string | null;
+  /** Optional linked CreditBenefit ID (when logging a cashback/credit redemption) */
+  creditBenefitId?: string | null;
+  /** Optional user-entered real value (in main currency) of a redeemed credit */
+  creditRealValue?: number | null;
   note: string;
   memo: string;
+}
+
+export type CreditCadence = "monthly" | "quarterly" | "semiannual" | "annual";
+export type CreditResetType = "calendar" | "member_year";
+
+export interface CreditBenefit {
+  id: string;
+  name: string;
+  /** Face value per period in main currency (e.g. 10 for $10/mo, 50 for $50/half-year, 100 for $100/yr) */
+  amount: number;
+  cadence: CreditCadence;
+  resetType: CreditResetType;
+  /** Optional default real value per period in main currency */
+  defaultRealValue?: number | null;
+  notes?: string;
+  active?: boolean;
+}
+
+export interface CreditCardProduct extends SyncEntity {
+  name: string;
+  issuer?: string;
+  /** Annual fee in main currency */
+  annualFee: number;
+  credits: CreditBenefit[];
+  notes?: string;
+  order: number;
 }
 
 export interface Portfolio extends SyncEntity {
@@ -198,5 +232,6 @@ export interface FinDb {
   portfolios: Portfolio[];
   trackedAssets: TrackedAsset[];
   valuations: Valuation[];
+  creditCards: CreditCardProduct[];
   settings: AppSettings;
 }

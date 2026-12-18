@@ -90,6 +90,7 @@ export function mergeDb(local: FinDb, remote: FinDb): DbMergeSummary {
   const portfolios = mergeCollection(local.portfolios, remote.portfolios);
   const trackedAssets = mergeCollection(local.trackedAssets, remote.trackedAssets);
   const valuations = mergeCollection(local.valuations, remote.valuations);
+  const creditCards = mergeCollection(local.creditCards ?? [], remote.creditCards ?? []);
 
   const remoteSettingsNewer = (remote.settings?.updatedAt ?? 0) > (local.settings?.updatedAt ?? 0);
   const baseSettings: AppSettings = remoteSettingsNewer
@@ -125,6 +126,8 @@ export function mergeDb(local: FinDb, remote: FinDb): DbMergeSummary {
     trackedAssets.updatedFromRemote +
     valuations.addedFromRemote +
     valuations.updatedFromRemote +
+    creditCards.addedFromRemote +
+    creditCards.updatedFromRemote +
     (remoteSettingsNewer ? 1 : 0);
 
   const localChangesToPush =
@@ -136,6 +139,7 @@ export function mergeDb(local: FinDb, remote: FinDb): DbMergeSummary {
     portfolios.localOnlyOrNewer +
     trackedAssets.localOnlyOrNewer +
     valuations.localOnlyOrNewer +
+    creditCards.localOnlyOrNewer +
     ((local.settings?.updatedAt ?? 0) > (remote.settings?.updatedAt ?? 0) ? 1 : 0);
 
   return {
@@ -149,6 +153,7 @@ export function mergeDb(local: FinDb, remote: FinDb): DbMergeSummary {
       portfolios: portfolios.merged,
       trackedAssets: trackedAssets.merged,
       valuations: valuations.merged,
+      creditCards: creditCards.merged,
       settings: baseSettings,
     },
     remoteChanges,

@@ -83,9 +83,11 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
   const [accOwnerId, setAccOwnerId] = useState("");
   const [accStatus, setAccStatus] = useState<"active" | "hidden" | "deleted">("active");
   const [accLinkedId, setAccLinkedId] = useState("");
+  const [accCreditCardId, setAccCreditCardId] = useState("");
+  const [accStartDate, setAccStartDate] = useState("");
   const [accOpening, setAccOpening] = useState("0");
   const [accMemo, setAccMemo] = useState("");
-  const [accPicker, setAccPicker] = useState<"group" | "currency" | "linked" | null>(null);
+  const [accPicker, setAccPicker] = useState<"group" | "currency" | "linked" | "creditCard" | null>(null);
 
   // Quick Balance Adjustment modal
   const [adjustTarget, setAdjustTarget] = useState<{ account: Account; currentBal: number } | null>(null);
@@ -131,6 +133,10 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
   const liveAccounts = useMemo(
     () => db.accounts.filter((a) => !a.deletedAt && a.status !== "deleted").sort((a, b) => a.order - b.order),
     [db.accounts],
+  );
+  const liveCreditCards = useMemo(
+    () => (db.creditCards ?? []).filter((c) => !c.deletedAt).sort((a, b) => a.order - b.order || a.name.localeCompare(b.name)),
+    [db.creditCards],
   );
   const liveOwners = useMemo(() => resolveOwners(db), [db]);
   const primaryOwner = liveOwners[0];
@@ -204,6 +210,8 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
       setAccOwnerId(accOwnerFilter !== "all" ? accOwnerFilter : primaryOwner.id);
       setAccStatus("active");
       setAccLinkedId("");
+      setAccCreditCardId("");
+      setAccStartDate("");
       setAccOpening("0");
       setAccMemo("");
     } else {
@@ -214,6 +222,8 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
       setAccOwnerId(resolveAccountOwner(acc, liveOwners).id);
       setAccStatus(acc.status);
       setAccLinkedId(acc.linkedAccountId ?? "");
+      setAccCreditCardId(acc.creditCardId ?? "");
+      setAccStartDate(acc.startDate ?? "");
       setAccOpening(String(acc.openingBalance || 0));
       setAccMemo(acc.memo ?? "");
     }
@@ -229,6 +239,8 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
       ownerId: accOwnerId || primaryOwner.id,
       status: accStatus,
       linkedAccountId: accLinkedId || null,
+      creditCardId: accCreditCardId || null,
+      startDate: accStartDate.trim() || null,
       openingBalance: Number(accOpening) || 0,
       memo: accMemo.trim(),
       order: editingAccount === "new" ? db.accounts.length : (editingAccount?.order ?? 0),
@@ -392,6 +404,7 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
   const selectedAccGroup = liveGroups.find((g) => g.id === accGroupId);
   const selectedAccCurrency = liveCurrencies.find((c) => c.id === accCurId);
   const selectedLinkedAccount = liveAccounts.find((a) => a.id === accLinkedId);
+  const selectedCreditCard = liveCreditCards.find((c) => c.id === accCreditCardId);
   const selectedTaMmAccount = liveAccounts.find((a) => a.id === taMmAccountId);
 
   return (
@@ -1129,6 +1142,25 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
                 />
               </div>
 
+              {selectedAccGroup?.type === "credit" && (
+                <>
+                  <PickerField
+                    label="Underlying Credit Card (for credit tracking)"
+                    valueLabel={selectedCreditCard ? `${selectedCreditCard.name} ($${selectedCreditCard.annualFee}/yr)` : ""}
+                    placeholder="None"
+                    onClick={() => setAccPicker("creditCard")}
+                  />
+                  <div className="field-row">
+                    <label>Card Start Date (for member-year credits)</label>
+                    <input
+                      type="date"
+                      value={accStartDate}
+                      onChange={(e) => setAccStartDate(e.target.value)}
+                    />
+                  </div>
+                </>
+              )}
+
               <PickerField
                 label="Linked Bank Account (for debit/credit cards)"
                 valueLabel={selectedLinkedAccount?.name ?? ""}
@@ -1196,6 +1228,22 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
               excludeId={editingAccount === "new" ? undefined : editingAccount.id}
               allowClear={{ label: "None (unlinked)" }}
               onSelect={setAccLinkedId}
+              onClose={() => setAccPicker(null)}
+            />
+          )}
+
+          {accPicker === "creditCard" && (
+            <PickerSheet
+              title="Underlying Credit Card"
+              value={accCreditCardId}
+              allowClear={{ label: "None (unlinked)" }}
+              options={liveCreditCards.map((c) => ({
+                value: c.id,
+                label: c.name,
+                subtitle: [c.issuer, `${(c.credits ?? []).filter((b) => b.active !== false).length} credit${(c.credits ?? []).filter((b) => b.active !== false).length === 1 ? "" : "s"}`].filter(Boolean).join(" · "),
+                rightText: `$${c.annualFee}/yr`,
+              }))}
+              onSelect={setAccCreditCardId}
               onClose={() => setAccPicker(null)}
             />
           )}

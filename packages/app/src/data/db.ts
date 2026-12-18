@@ -8,6 +8,7 @@ import {
   type AppSettings,
   type AssetGroup,
   type Category,
+  type CreditCardProduct,
   type Currency,
   type FinDb,
   type Portfolio,
@@ -90,6 +91,7 @@ function normalizeDb(raw: Partial<FinDb> | null | undefined): FinDb {
     portfolios: Array.isArray(raw.portfolios) && raw.portfolios.length ? raw.portfolios : empty.portfolios,
     trackedAssets: Array.isArray(raw.trackedAssets) ? raw.trackedAssets : [],
     valuations: Array.isArray(raw.valuations) ? raw.valuations : [],
+    creditCards: Array.isArray(raw.creditCards) ? raw.creditCards : [],
     settings: {
       theme: raw.settings?.theme ?? "system",
       mainCurrencyIso: raw.settings?.mainCurrencyIso ?? "USD",
@@ -550,6 +552,49 @@ export async function deleteValuation(id: string): Promise<void> {
       v.deletedAt = now;
       v.updatedAt = now;
     }
+  });
+}
+
+export async function upsertCreditCard(
+  input: Omit<CreditCardProduct, "id" | "updatedAt"> & { id?: string },
+): Promise<CreditCardProduct> {
+  let saved!: CreditCardProduct;
+  await updateDb((db, now) => {
+    const id = input.id || newId("cc");
+    saved = { ...input, id, updatedAt: now, deletedAt: null };
+    if (!Array.isArray(db.creditCards)) db.creditCards = [];
+    const idx = db.creditCards.findIndex((c) => c.id === id);
+    if (idx >= 0) db.creditCards[idx] = saved;
+    else db.creditCards.push(saved);
+  });
+  return saved;
+}
+
+export async function deleteCreditCard(id: string): Promise<void> {
+  await updateDb((db, now) => {
+    const c = (db.creditCards ?? []).find((x) => x.id === id);
+    if (c) {
+      c.deletedAt = now;
+      c.updatedAt = now;
+    }
+    for (const a of db.accounts) {
+      if (!a.deletedAt && a.creditCardId === id) {
+        a.creditCardId = null;
+        a.updatedAt = now;
+      }
+    }
+  });
+}
+
+export async function reorderCreditCards(orderedIds: string[]): Promise<void> {
+  await updateDb((db, now) => {
+    orderedIds.forEach((id, idx) => {
+      const c = (db.creditCards ?? []).find((x) => x.id === id);
+      if (c && c.order !== idx) {
+        c.order = idx;
+        c.updatedAt = now;
+      }
+    });
   });
 }
 

@@ -8,9 +8,12 @@ import {
   computeAccountRunningBalances,
   computeBalances,
   computeBoxPlotStats,
+  computeCreditCardDashboard,
   createEmptyDb,
   currentInfoFromDb,
   evaluateAmountExpression,
+  findCashbackCreditCategoryId,
+  isCashbackCreditCategory,
   mergeDb,
   parseMmbakDatabase,
   parseTrackMyStatsJson,
@@ -882,5 +885,210 @@ describe("generalized custom transaction groups", () => {
     // FIRE live prefill uses primary owner (Household: 10,000 Robinhood + 2,000 Checking)
     const liveInfo = currentInfoFromDb(db, "USD");
     assert.equal(liveInfo.netWorth?.value, 12_000);
+  });
+});
+
+describe("credit card credit tracker", () => {
+  it("tracks calendar, member-year, real values, expiring credits, and LWW merges", () => {
+    const db = createEmptyDb(1000);
+    db.categories.push(
+      { id: "cat_cb", type: "income", name: "💳 Cashback", order: 10, updatedAt: 1000 },
+      { id: "cat_cb_credit", type: "income", parentId: "cat_cb", name: "credit", order: 0, updatedAt: 1000 },
+    );
+
+    assert.equal(isCashbackCreditCategory("cat_cb_credit", db.categories), true);
+    assert.equal(isCashbackCreditCategory("cat_salary_pay", db.categories), false);
+    assert.equal(findCashbackCreditCategoryId(db.categories), "cat_cb_credit");
+
+    db.creditCards.push(
+      {
+        id: "cc_gold",
+        name: "Amex Gold",
+        issuer: "Amex",
+        annualFee: 325,
+        order: 0,
+        updatedAt: 1000,
+        credits: [
+          { id: "ben_gold_dining", name: "Dining Credit", amount: 10, cadence: "monthly", resetType: "calendar", defaultRealValue: 5 },
+          { id: "ben_gold_resy", name: "Resy Credit", amount: 50, cadence: "semiannual", resetType: "calendar" },
+        ],
+      },
+      {
+        id: "cc_csp",
+        name: "Chase Sapphire Preferred",
+        issuer: "Chase",
+        annualFee: 95,
+        order: 1,
+        updatedAt: 1000,
+        credits: [
+          { id: "ben_csp_hotel", name: "Chase Travel Hotel Credit", amount: 100, cadence: "annual", resetType: "member_year" },
+        ],
+      },
+      {
+        id: "cc_bilt",
+        name: "Bilt Palladium",
+        issuer: "Cardless",
+        annualFee: 495,
+        order: 2,
+        updatedAt: 1000,
+        credits: [
+          { id: "ben_bilt_hotel", name: "Travel Portal Hotel Credit", amount: 200, cadence: "semiannual", resetType: "calendar" },
+          { id: "ben_bilt_cash", name: "Annual Bilt Cash", amount: 200, cadence: "annual", resetType: "calendar" },
+        ],
+      },
+    );
+
+    db.accounts.push(
+      {
+        id: "acc_gold",
+        groupId: "grp_credit",
+        name: "Amex Gold",
+        currencyId: "cur_usd",
+        openingBalance: 0,
+        creditCardId: "cc_gold",
+        startDate: "2026-05-01",
+        status: "active",
+        order: 10,
+        updatedAt: 1000,
+      },
+      {
+        id: "acc_csp",
+        groupId: "grp_credit",
+        name: "Chase CSP",
+        currencyId: "cur_usd",
+        openingBalance: 0,
+        creditCardId: "cc_csp",
+        startDate: "2026-07-25",
+        status: "active",
+        order: 11,
+        updatedAt: 1000,
+      },
+      {
+        id: "acc_bilt",
+        groupId: "grp_credit",
+        name: "Bilt Palladium",
+        currencyId: "cur_usd",
+        openingBalance: 0,
+        creditCardId: "cc_bilt",
+        startDate: "2026-02-07",
+        status: "active",
+        order: 12,
+        updatedAt: 1000,
+      },
+    );
+
+    db.transactions.push(
+      // Amex Gold Nov dining credit: $10 face, $6 real value
+      {
+        id: "tx_c1",
+        date: "2026-11-27",
+        timestamp: 2001,
+        type: "income",
+        amount: 10,
+        amountMain: 10,
+        currencyIso: "USD",
+        accountId: "acc_gold",
+        categoryId: "cat_cb_credit",
+        creditBenefitId: "ben_gold_dining",
+        creditRealValue: 6,
+        note: "amex gold dining credit",
+        memo: "",
+        updatedAt: 2001,
+      },
+      // Amex Gold H2 Resy credit: $50 face, no real value override -> falls back to $50
+      {
+        id: "tx_c2",
+        date: "2026-10-23",
+        timestamp: 2002,
+        type: "income",
+        amount: 50,
+        amountMain: 50,
+        currencyIso: "USD",
+        accountId: "acc_gold",
+        categoryId: "cat_cb_credit",
+        creditBenefitId: "ben_gold_resy",
+        note: "Resy Credit",
+        memo: "",
+        updatedAt: 2002,
+      },
+      // CSP member-year hotel credit used Dec 13, 2026 (within 2026-07-25..2027-07-24)
+      {
+        id: "tx_c3",
+        date: "2026-12-13",
+        timestamp: 2003,
+        type: "income",
+        amount: 100,
+        amountMain: 100,
+        currencyIso: "USD",
+        accountId: "acc_csp",
+        categoryId: "cat_cb_credit",
+        creditBenefitId: "ben_csp_hotel",
+        creditRealValue: 95,
+        note: "Chase CSP hotel credit",
+        memo: "",
+        updatedAt: 2003,
+      },
+      // Bilt Cash ($100) logged on Amex Gold account -> still links to single-instance Bilt Palladium!
+      {
+        id: "tx_c4",
+        date: "2026-05-15",
+        timestamp: 2004,
+        type: "income",
+        amount: 100,
+        amountMain: 100,
+        currencyIso: "USD",
+        accountId: "acc_gold",
+        categoryId: "cat_cb_credit",
+        creditBenefitId: "ben_bilt_cash",
+        note: "bilt cash used",
+        memo: "",
+        updatedAt: 2004,
+      },
+    );
+
+    const dash = computeCreditCardDashboard(db, { year: 2026, asOf: "2026-12-18" });
+    assert.equal(dash.totalAnnualFees, 325 + 95 + 495);
+    assert.equal(dash.totalUsedFace, 10 + 50 + 100 + 100);
+    assert.equal(dash.totalUsedReal, 6 + 50 + 95 + 100);
+    assert.equal(dash.netFeeReal, 915 - 251);
+
+    const gold = dash.cards.find((c) => c.account.id === "acc_gold")!;
+    const dining = gold.benefits.find((b) => b.benefit.id === "ben_gold_dining")!;
+    // Opened 2026-05-01 -> Jan..Apr are before_start, so 8 active months (May..Dec) = $80 available
+    assert.equal(dining.activePeriodCount, 8);
+    assert.equal(dining.availableFace, 80);
+    assert.equal(dining.currentPeriod?.label, "Dec");
+    assert.equal(dining.currentPeriod?.remainingFace, 10);
+    assert.equal(dining.currentPeriod?.daysLeft, 13);
+
+    const csp = dash.cards.find((c) => c.account.id === "acc_csp")!;
+    const cspHotel = csp.benefits[0];
+    assert.equal(cspHotel.cycleStartDate, "2026-07-25");
+    assert.equal(cspHotel.cycleEndDate, "2027-07-24");
+    assert.equal(cspHotel.usedFace, 100);
+    assert.equal(cspHotel.usedReal, 95);
+    assert.equal(cspHotel.remainingCurrentFace, 0);
+
+    // Checking on 2027-01-10 still stays inside CSP's 2026-07-25..2027-07-24 member year!
+    const dash2027 = computeCreditCardDashboard(db, { year: 2027, asOf: "2027-01-10" });
+    const csp2027 = dash2027.cards.find((c) => c.account.id === "acc_csp")!;
+    assert.equal(csp2027.benefits[0].cycleStartDate, "2026-07-25");
+    assert.equal(csp2027.benefits[0].usedFace, 100);
+
+    const bilt = dash.cards.find((c) => c.account.id === "acc_bilt")!;
+    const biltCash = bilt.benefits.find((b) => b.benefit.id === "ben_bilt_cash")!;
+    assert.equal(biltCash.usedFace, 100);
+    assert.equal(biltCash.remainingCurrentFace, 100);
+
+    // Expiring soon on 2026-12-18: Dec Dining ($10), H2 Bilt Hotel ($200), 2026 Bilt Cash ($100) all expire 2026-12-31 (13d left)
+    assert.equal(dash.expiringCredits.length, 3);
+    assert.ok(dash.expiringCredits.every((e) => e.daysLeft === 13 && e.isExpiringSoon));
+
+    // LWW merge of creditCards
+    const remote = structuredClone(db);
+    remote.creditCards[0] = { ...remote.creditCards[0], annualFee: 350, updatedAt: 5000 };
+    const merged = mergeDb(db, remote);
+    assert.equal(merged.db.creditCards.find((c) => c.id === "cc_gold")?.annualFee, 350);
+    assert.equal(merged.remoteChanges, 1);
   });
 });
