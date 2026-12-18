@@ -93,6 +93,8 @@ export interface CreditBenefit {
   amount: number;
   cadence: CreditCadence;
   resetType: CreditResetType;
+  /** Optional IANA timezone for period cutoff / expiration (e.g. "America/New_York", "America/Denver", "Pacific/Honolulu") */
+  expirationTimeZone?: string | null;
   /** Optional default real value per period in main currency */
   defaultRealValue?: number | null;
   notes?: string;

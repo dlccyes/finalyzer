@@ -2,6 +2,11 @@ import type { CreditCardProduct } from "./model";
 
 const BUILTIN_TS = 0;
 
+const TZ_ET = "America/New_York";
+const TZ_MT = "America/Denver";
+const TZ_PT = "America/Los_Angeles";
+const TZ_HST = "Pacific/Honolulu";
+
 /**
  * Built-in catalog of credit cards that offer trackable statement credits.
  * Only cards with credits need to be linked and displayed in the Cards tracker.
@@ -23,7 +28,8 @@ export const BUILTIN_CREDIT_CARDS: readonly CreditCardProduct[] = [
         amount: 200,
         cadence: "semiannual",
         resetType: "calendar",
-        notes: "min 2-night stay ($200 x2/yr)",
+        expirationTimeZone: TZ_PT,
+        notes: "min 2-night stay ($200 x2/yr, 11:59 PM PT cutoff)",
         active: true,
       },
       {
@@ -32,7 +38,8 @@ export const BUILTIN_CREDIT_CARDS: readonly CreditCardProduct[] = [
         amount: 200,
         cadence: "annual",
         resetType: "member_year",
-        notes: "Annual $200 Bilt Cash (card anniversary / 12-month expiry)",
+        expirationTimeZone: TZ_PT,
+        notes: "Annual $200 Bilt Cash (card anniversary / 12-month expiry, PT)",
         active: true,
       },
     ],
@@ -51,7 +58,8 @@ export const BUILTIN_CREDIT_CARDS: readonly CreditCardProduct[] = [
         amount: 50,
         cadence: "semiannual",
         resetType: "calendar",
-        notes: "$50 per half-year at US Resy restaurants",
+        expirationTimeZone: TZ_MT,
+        notes: "$50 per half-year at US Resy restaurants (11:59 PM MT)",
         active: true,
       },
       {
@@ -60,7 +68,8 @@ export const BUILTIN_CREDIT_CARDS: readonly CreditCardProduct[] = [
         amount: 10,
         cadence: "monthly",
         resetType: "calendar",
-        notes: "Grubhub, Cheesecake Factory, Goldbelly, Wine.com, Five Guys",
+        expirationTimeZone: TZ_MT,
+        notes: "Grubhub, Cheesecake Factory, Goldbelly, Wine.com, Five Guys (11:59 PM MT)",
         active: true,
       },
       {
@@ -69,7 +78,8 @@ export const BUILTIN_CREDIT_CARDS: readonly CreditCardProduct[] = [
         amount: 10,
         cadence: "monthly",
         resetType: "calendar",
-        notes: "Uber & Uber Eats",
+        expirationTimeZone: TZ_HST,
+        notes: "Uber & Uber Eats (expires 11:59 PM HST on last day of month)",
         active: true,
       },
       {
@@ -78,7 +88,8 @@ export const BUILTIN_CREDIT_CARDS: readonly CreditCardProduct[] = [
         amount: 7,
         cadence: "monthly",
         resetType: "calendar",
-        notes: "$7/mo at Dunkin'",
+        expirationTimeZone: TZ_MT,
+        notes: "$7/mo at Dunkin' (11:59 PM MT)",
         active: true,
       },
     ],
@@ -97,7 +108,8 @@ export const BUILTIN_CREDIT_CARDS: readonly CreditCardProduct[] = [
         amount: 200,
         cadence: "annual",
         resetType: "calendar",
-        notes: "Incidental fees on selected airline",
+        expirationTimeZone: TZ_MT,
+        notes: "Incidental fees on selected airline (11:59 PM MT)",
         active: true,
       },
       {
@@ -106,7 +118,8 @@ export const BUILTIN_CREDIT_CARDS: readonly CreditCardProduct[] = [
         amount: 200,
         cadence: "annual",
         resetType: "calendar",
-        notes: "Prepaid Fine Hotels + Resorts or The Hotel Collection",
+        expirationTimeZone: TZ_MT,
+        notes: "Prepaid Fine Hotels + Resorts or The Hotel Collection (11:59 PM MT)",
         active: true,
       },
       {
@@ -115,7 +128,8 @@ export const BUILTIN_CREDIT_CARDS: readonly CreditCardProduct[] = [
         amount: 20,
         cadence: "monthly",
         resetType: "calendar",
-        notes: "Disney+, Hulu, ESPN+, NYT, Peacock, WSJ",
+        expirationTimeZone: TZ_MT,
+        notes: "Disney+, Hulu, ESPN+, NYT, Peacock, WSJ (11:59 PM MT)",
         active: true,
       },
       {
@@ -124,7 +138,8 @@ export const BUILTIN_CREDIT_CARDS: readonly CreditCardProduct[] = [
         amount: 15,
         cadence: "monthly",
         resetType: "calendar",
-        notes: "$15/mo (+ $20 bonus in Dec)",
+        expirationTimeZone: TZ_HST,
+        notes: "$15/mo + $20 Dec bonus (expires 11:59 PM HST)",
         active: true,
       },
       {
@@ -133,7 +148,8 @@ export const BUILTIN_CREDIT_CARDS: readonly CreditCardProduct[] = [
         amount: 50,
         cadence: "semiannual",
         resetType: "calendar",
-        notes: "$50 Jan-Jun & $50 Jul-Dec",
+        expirationTimeZone: TZ_MT,
+        notes: "$50 Jan-Jun & $50 Jul-Dec (11:59 PM MT)",
         active: true,
       },
       {
@@ -142,6 +158,7 @@ export const BUILTIN_CREDIT_CARDS: readonly CreditCardProduct[] = [
         amount: 199,
         cadence: "annual",
         resetType: "calendar",
+        expirationTimeZone: TZ_MT,
         active: true,
       },
     ],
@@ -160,7 +177,8 @@ export const BUILTIN_CREDIT_CARDS: readonly CreditCardProduct[] = [
         amount: 100,
         cadence: "annual",
         resetType: "calendar",
-        notes: "Prepaid hotel stays on delta.com",
+        expirationTimeZone: TZ_MT,
+        notes: "Prepaid hotel stays on delta.com (11:59 PM MT)",
         active: true,
       },
     ],
@@ -179,6 +197,7 @@ export const BUILTIN_CREDIT_CARDS: readonly CreditCardProduct[] = [
         amount: 150,
         cadence: "annual",
         resetType: "calendar",
+        expirationTimeZone: TZ_MT,
         active: true,
       },
       {
@@ -187,6 +206,7 @@ export const BUILTIN_CREDIT_CARDS: readonly CreditCardProduct[] = [
         amount: 10,
         cadence: "monthly",
         resetType: "calendar",
+        expirationTimeZone: TZ_MT,
         active: true,
       },
       {
@@ -195,6 +215,7 @@ export const BUILTIN_CREDIT_CARDS: readonly CreditCardProduct[] = [
         amount: 10,
         cadence: "monthly",
         resetType: "calendar",
+        expirationTimeZone: TZ_MT,
         active: true,
       },
     ],
@@ -213,6 +234,7 @@ export const BUILTIN_CREDIT_CARDS: readonly CreditCardProduct[] = [
         amount: 199,
         cadence: "annual",
         resetType: "calendar",
+        expirationTimeZone: TZ_MT,
         active: true,
       },
     ],
@@ -231,6 +253,7 @@ export const BUILTIN_CREDIT_CARDS: readonly CreditCardProduct[] = [
         amount: 200,
         cadence: "semiannual",
         resetType: "calendar",
+        expirationTimeZone: TZ_MT,
         active: true,
       },
       {
@@ -239,6 +262,7 @@ export const BUILTIN_CREDIT_CARDS: readonly CreditCardProduct[] = [
         amount: 50,
         cadence: "quarterly",
         resetType: "calendar",
+        expirationTimeZone: TZ_MT,
         active: true,
       },
       {
@@ -247,6 +271,7 @@ export const BUILTIN_CREDIT_CARDS: readonly CreditCardProduct[] = [
         amount: 199,
         cadence: "annual",
         resetType: "calendar",
+        expirationTimeZone: TZ_MT,
         active: true,
       },
     ],
@@ -265,7 +290,8 @@ export const BUILTIN_CREDIT_CARDS: readonly CreditCardProduct[] = [
         amount: 100,
         cadence: "annual",
         resetType: "member_year",
-        notes: "Chase Travel hotel stay (member year)",
+        expirationTimeZone: TZ_ET,
+        notes: "Chase Travel hotel stay (member year, ET)",
         active: true,
       },
     ],
@@ -284,7 +310,8 @@ export const BUILTIN_CREDIT_CARDS: readonly CreditCardProduct[] = [
         amount: 300,
         cadence: "annual",
         resetType: "member_year",
-        notes: "Automatic on travel purchases (member year)",
+        expirationTimeZone: TZ_ET,
+        notes: "Automatic on travel purchases (member year, ET)",
         active: true,
       },
     ],
@@ -303,7 +330,8 @@ export const BUILTIN_CREDIT_CARDS: readonly CreditCardProduct[] = [
         amount: 300,
         cadence: "annual",
         resetType: "member_year",
-        notes: "Bookings via Capital One Travel (member year)",
+        expirationTimeZone: TZ_ET,
+        notes: "Bookings via Capital One Travel (member year, ET)",
         active: true,
       },
     ],
@@ -322,7 +350,8 @@ export const BUILTIN_CREDIT_CARDS: readonly CreditCardProduct[] = [
         amount: 300,
         cadence: "annual",
         resetType: "calendar",
-        notes: "Citi Travel 2+ night stay",
+        expirationTimeZone: TZ_ET,
+        notes: "Citi Travel 2+ night stay (ET)",
         active: true,
       },
       {
@@ -331,6 +360,7 @@ export const BUILTIN_CREDIT_CARDS: readonly CreditCardProduct[] = [
         amount: 200,
         cadence: "annual",
         resetType: "calendar",
+        expirationTimeZone: TZ_ET,
         active: true,
       },
       {
@@ -339,6 +369,7 @@ export const BUILTIN_CREDIT_CARDS: readonly CreditCardProduct[] = [
         amount: 100,
         cadence: "semiannual",
         resetType: "calendar",
+        expirationTimeZone: TZ_ET,
         active: true,
       },
     ],
@@ -357,7 +388,8 @@ export const BUILTIN_CREDIT_CARDS: readonly CreditCardProduct[] = [
         amount: 100,
         cadence: "annual",
         resetType: "calendar",
-        notes: "$100 off single $500+ hotel stay via Citi Travel",
+        expirationTimeZone: TZ_ET,
+        notes: "$100 off single $500+ hotel stay via Citi Travel (ET)",
         active: true,
       },
     ],
@@ -376,7 +408,8 @@ export const BUILTIN_CREDIT_CARDS: readonly CreditCardProduct[] = [
         amount: 50,
         cadence: "annual",
         resetType: "member_year",
-        notes: "$50+ direct airline purchase",
+        expirationTimeZone: TZ_ET,
+        notes: "$50+ direct airline purchase (ET)",
         active: true,
       },
     ],

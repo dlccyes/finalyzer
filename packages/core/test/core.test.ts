@@ -1212,5 +1212,53 @@ describe("credit card credit tracker", () => {
     assert.equal(builtInDash.cards[0].annualFee, 0);
     assert.equal(builtInDash.cards[0].stockAnnualFee, 495);
     assert.equal(builtInDash.cards[0].benefits.length, 2);
+
+    // Timezone cutoff test: 2027-01-01T05:30:00Z = 2027-01-01 00:30 EST (ET expired),
+    // 2026-12-31 22:30 MST (MT active), 2026-12-31 21:30 PST (PT active), 2026-12-31 19:30 HST (HST active)
+    const tzDb = createEmptyDb(1000);
+    tzDb.accounts.push(
+      {
+        id: "acc_tz_gold",
+        groupId: "grp_credit",
+        name: "Amex Gold",
+        currencyId: "cur_usd",
+        openingBalance: 0,
+        creditCardId: "cc_amex_gold",
+        startDate: "2026-05-01",
+        status: "active",
+        order: 1,
+        updatedAt: 1000,
+      },
+      {
+        id: "acc_tz_citi",
+        groupId: "grp_credit",
+        name: "Citi Premier",
+        currencyId: "cur_usd",
+        openingBalance: 0,
+        creditCardId: "cc_citi_strata_premier",
+        startDate: "2026-01-01",
+        status: "active",
+        order: 2,
+        updatedAt: 1000,
+      },
+    );
+    const tzDash = computeCreditCardDashboard(tzDb, {
+      year: 2026,
+      now: new Date("2027-01-01T05:30:00Z"),
+    });
+    const tzGold = tzDash.cards.find((c) => c.account.id === "acc_tz_gold")!;
+    const tzUber = tzGold.benefits.find((b) => b.benefit.id === "ben_amex_gold_uber")!;
+    const tzDining = tzGold.benefits.find((b) => b.benefit.id === "ben_amex_gold_dining")!;
+    const tzCiti = tzDash.cards.find((c) => c.account.id === "acc_tz_citi")!;
+    assert.equal(tzUber.expirationTzLabel, "HST");
+    assert.equal(tzUber.currentPeriod?.label, "Dec");
+    assert.equal(tzUber.currentPeriod?.daysLeft, 0);
+    assert.equal(tzDining.expirationTzLabel, "MT");
+    assert.equal(tzDining.currentPeriod?.label, "Dec");
+    assert.equal(tzDining.currentPeriod?.daysLeft, 0);
+    // Citi Premier (ET) is already 2027-01-01 in ET -> 2026 period is expired!
+    assert.equal(tzCiti.benefits[0].expirationTzLabel, "ET");
+    assert.equal(tzCiti.benefits[0].currentPeriod, null);
+    assert.equal(tzCiti.benefits[0].periods[0].isExpired, true);
   });
 });

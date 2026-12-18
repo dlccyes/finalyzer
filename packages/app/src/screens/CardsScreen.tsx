@@ -98,8 +98,8 @@ export function CardsScreen({ db }: CardsScreenProps) {
   useBackHandler(() => setUnlinkedTxsOpen(false), unlinkedTxsOpen);
 
   const dashboard = useMemo(
-    () => computeCreditCardDashboard(db, { year, asOf: today, expiringDays: 31 }),
-    [db, year, today],
+    () => computeCreditCardDashboard(db, { year, expiringDays: 31 }),
+    [db, year],
   );
 
   const creditCatId = useMemo(() => findCashbackCreditCategoryId(db.categories), [db.categories]);
@@ -311,6 +311,7 @@ export function CardsScreen({ db }: CardsScreenProps) {
                       <span className="cc-exp-name">{item.benefit.name}</span>
                       <span className={`cc-days-pill ${urgency}`}>
                         {daysBadgeText(item.daysLeft)}
+                        {item.expirationTzLabel ? ` · ${item.expirationTzLabel}` : ""}
                       </span>
                     </div>
                     <div className="muted-sm">
@@ -518,7 +519,8 @@ export function CardsScreen({ db }: CardsScreenProps) {
                                       <strong className={cur.daysLeft <= 31 ? "cc-warn-text" : ""}>
                                         {daysBadgeText(cur.daysLeft)}
                                       </strong>{" "}
-                                      ({fmtShortWindow(cur.startDate, cur.endDate)})
+                                      ({fmtShortWindow(cur.startDate, cur.endDate)}
+                                      {b.expirationTzLabel ? ` · ${b.expirationTzLabel}` : ""})
                                     </>
                                   )
                                 ) : (

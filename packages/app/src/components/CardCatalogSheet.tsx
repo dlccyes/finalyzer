@@ -7,6 +7,7 @@ import {
   isBuiltInCreditCardId,
   newId,
   resolveCreditCardCatalog,
+  shortTimeZoneLabel,
   type CreditBenefit,
   type CreditCadence,
   type CreditCardProduct,
@@ -34,6 +35,14 @@ const CADENCE_OPTIONS: Array<{ value: CreditCadence; label: string }> = [
 const RESET_OPTIONS: Array<{ value: CreditResetType; label: string }> = [
   { value: "calendar", label: "Calendar Year" },
   { value: "member_year", label: "Member Year" },
+];
+
+const TZ_OPTIONS: Array<{ value: string; label: string }> = [
+  { value: "", label: "Local" },
+  { value: "America/New_York", label: "ET" },
+  { value: "America/Denver", label: "MT" },
+  { value: "America/Los_Angeles", label: "PT" },
+  { value: "Pacific/Honolulu", label: "HST" },
 ];
 
 export function CardCatalogSheet({ db, initialEditCardId = null, onClose }: CardCatalogSheetProps) {
@@ -82,6 +91,7 @@ export function CardCatalogSheet({ db, initialEditCardId = null, onClose }: Card
   const [benAmount, setBenAmount] = useState("");
   const [benCadence, setBenCadence] = useState<CreditCadence>("annual");
   const [benReset, setBenReset] = useState<CreditResetType>("calendar");
+  const [benTz, setBenTz] = useState<string>("");
   const [benDefaultReal, setBenDefaultReal] = useState("");
   const [benNotes, setBenNotes] = useState("");
 
@@ -113,6 +123,7 @@ export function CardCatalogSheet({ db, initialEditCardId = null, onClose }: Card
       setBenAmount("");
       setBenCadence("annual");
       setBenReset("calendar");
+      setBenTz("");
       setBenDefaultReal("");
       setBenNotes("");
     } else {
@@ -121,6 +132,7 @@ export function CardCatalogSheet({ db, initialEditCardId = null, onClose }: Card
       setBenAmount(String(b.amount));
       setBenCadence(b.cadence);
       setBenReset(b.resetType);
+      setBenTz(b.expirationTimeZone ?? "");
       setBenDefaultReal(b.defaultRealValue != null ? String(b.defaultRealValue) : "");
       setBenNotes(b.notes ?? "");
     }
@@ -137,6 +149,7 @@ export function CardCatalogSheet({ db, initialEditCardId = null, onClose }: Card
       amount: Math.round(amt * 100) / 100,
       cadence: benCadence,
       resetType: benReset,
+      expirationTimeZone: benTz || null,
       defaultRealValue: defReal !== null && Number.isFinite(defReal) && defReal >= 0 ? Math.round(defReal * 100) / 100 : null,
       notes: benNotes.trim() || undefined,
       active: true,
@@ -320,6 +333,14 @@ export function CardCatalogSheet({ db, initialEditCardId = null, onClose }: Card
                         />
                       </div>
                       <div className="field-row">
+                        <label>Expiration Timezone</label>
+                        <PillSelector
+                          value={benTz}
+                          onChange={setBenTz}
+                          options={TZ_OPTIONS}
+                        />
+                      </div>
+                      <div className="field-row">
                         <label>Details / Terms (optional)</label>
                         <input
                           type="text"
@@ -358,6 +379,7 @@ export function CardCatalogSheet({ db, initialEditCardId = null, onClose }: Card
                             <span className="muted-sm">
                               {usd(b.amount)} · {cadenceLabel(b.cadence)} ·{" "}
                               {b.resetType === "member_year" ? "Member yr" : "Calendar"}
+                              {b.expirationTimeZone ? ` · ${shortTimeZoneLabel(b.expirationTimeZone)}` : ""}
                               {b.defaultRealValue != null && ` · Est. real ${usd(b.defaultRealValue)}`}
                             </span>
                             {b.notes && <span className="muted-sm">{b.notes}</span>}

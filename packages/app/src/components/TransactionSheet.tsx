@@ -186,7 +186,9 @@ export function TransactionSheet({
     return sameType.concat(otherType.slice(0, LIMIT - sameType.length));
   }, [noteSuggestOpen, note, type, noteHistory]);
 
-  const [activeField, setActiveField] = useState<"amount" | "note" | "memo" | null>(initial ? null : "amount");
+  const [activeField, setActiveField] = useState<"amount" | "realValue" | "note" | "memo" | null>(
+    initial ? null : "amount",
+  );
   useEffect(() => {
     const el = noteInputRef.current;
     if (!el) return;
@@ -287,6 +289,10 @@ export function TransactionSheet({
   }, [categoryId, catById]);
 
   const evaluated = useMemo(() => evaluateAmountExpression(amountExpr), [amountExpr]);
+  const evaluatedRealValue = useMemo(
+    () => (creditRealValueStr.trim() === "" ? null : evaluateAmountExpression(creditRealValueStr)),
+    [creditRealValueStr],
+  );
   const computedMain = useMemo(() => {
     if (evaluated === null) return null;
     if (!isForeign) return evaluated;
@@ -298,19 +304,22 @@ export function TransactionSheet({
   }, [evaluated, isForeign, customMainOverride, rateToMain]);
 
   const handleKey = (k: string) => {
+    const isReal = activeField === "realValue";
+    const setTarget = isReal ? setCreditRealValueStr : setAmountExpr;
+    const evalVal = isReal ? evaluatedRealValue : evaluated;
     if (k === "AC") {
-      setAmountExpr("");
+      setTarget("");
       return;
     }
     if (k === "⌫") {
-      setAmountExpr((prev) => prev.slice(0, -1));
+      setTarget((prev) => prev.slice(0, -1));
       return;
     }
     if (k === "=") {
-      if (evaluated !== null) setAmountExpr(String(evaluated));
+      if (evalVal !== null) setTarget(String(evalVal));
       return;
     }
-    setAmountExpr((prev) => prev + k);
+    setTarget((prev) => prev + k);
   };
 
   const commitSave = async () => {
@@ -352,12 +361,11 @@ export function TransactionSheet({
           ? initial.type
           : type;
 
-      const parsedRealValue =
-        showRealValueField && creditRealValueStr.trim() !== ""
-          ? Number(creditRealValueStr)
-          : null;
-      if (parsedRealValue !== null && !Number.isFinite(parsedRealValue)) {
+      const hasRealValueInput = showRealValueField && creditRealValueStr.trim() !== "";
+      const parsedRealValue = hasRealValueInput ? evaluatedRealValue : null;
+      if (hasRealValueInput && (parsedRealValue === null || !Number.isFinite(parsedRealValue))) {
         setError("Enter a valid real value");
+        setActiveField("realValue");
         setSaving(false);
         return;
       }
@@ -620,25 +628,24 @@ export function TransactionSheet({
           )}
 
           {showRealValueField && (
-            <div className="mm-form-row">
+            <div
+              className={`mm-form-row ${activeField === "realValue" ? "focused" : ""}`}
+              onClick={() => setActiveField("realValue")}
+            >
               <span className="mm-form-label">Real Value</span>
-              <div className="mm-form-field mm-fx-line">
-                <span className="muted-sm">$</span>
-                <input
-                  type="number"
-                  step="0.01"
-                  className="mm-plain-input mono"
-                  placeholder={
-                    showCreditPicker && selectedBenefitInfo?.benefit.defaultRealValue != null
-                      ? `${selectedBenefitInfo.benefit.defaultRealValue.toFixed(2)} (optional)`
+              <div className="mm-form-field mm-amount-line">
+                <span className="mm-amount-cur">$</span>
+                <span className={`mm-amount-val mono ${creditRealValueStr ? "" : "placeholder"}`}>
+                  {creditRealValueStr ||
+                    (showCreditPicker && selectedBenefitInfo?.benefit.defaultRealValue != null
+                      ? `${selectedBenefitInfo.benefit.defaultRealValue.toFixed(2)}`
                       : computedMain !== null
-                        ? `${computedMain.toFixed(2)} (face value)`
-                        : "Enter real value"
-                  }
-                  value={creditRealValueStr}
-                  onFocus={() => setActiveField(null)}
-                  onChange={(e) => setCreditRealValueStr(e.target.value)}
-                />
+                        ? `${computedMain.toFixed(2)} (face)`
+                        : "0.00")}
+                </span>
+                {evaluatedRealValue !== null && creditRealValueStr.match(/[+*/()]|(?<=.)-/g) && (
+                  <span className="mm-amount-eval mono">= {evaluatedRealValue.toFixed(2)}</span>
+                )}
               </div>
             </div>
           )}
@@ -761,11 +768,11 @@ export function TransactionSheet({
           </div>
         </div>
 
-        {/* Money Manager Docked Bottom Numpad (matching Screenshot 3, no manual currency bar) */}
-        {activeField === "amount" && (
+        {/* Money Manager Docked Bottom Numpad (shared by Amount and Real Value) */}
+        {(activeField === "amount" || activeField === "realValue") && (
           <div className="mm-docked-keypad">
             <div className="mm-keypad-bar">
-              <span>Amount ({currencyIso})</span>
+              <span>{activeField === "realValue" ? `Real Value (${mainIso})` : `Amount (${currencyIso})`}</span>
               <button type="button" className="icon-btn" onClick={() => setActiveField(null)} aria-label="Close keypad">
                 <X size={18} />
               </button>
@@ -811,7 +818,11 @@ export function TransactionSheet({
                 type="button"
                 className="numpad-key done"
                 onClick={() => {
-                  if (evaluated !== null) setAmountExpr(String(evaluated));
+                  if (activeField === "realValue") {
+                    if (evaluatedRealValue !== null) setCreditRealValueStr(String(evaluatedRealValue));
+                  } else if (evaluated !== null) {
+                    setAmountExpr(String(evaluated));
+                  }
                   setActiveField(null);
                 }}
               >

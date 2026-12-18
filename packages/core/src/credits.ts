@@ -33,6 +33,7 @@ export interface CreditPeriodProgress extends CreditPeriodWindow {
 
 export interface CreditBenefitSummary {
   benefit: CreditBenefit;
+  expirationTzLabel: string | null;
   needsStartDate: boolean;
   cycleStartDate: string;
   cycleEndDate: string;
@@ -73,6 +74,7 @@ export interface ExpiringCreditItem {
   account: Account;
   product: CreditCardProduct;
   benefit: CreditBenefit;
+  expirationTzLabel: string | null;
   period: CreditPeriodProgress;
   daysLeft: number;
   isExpiringSoon: boolean;
@@ -142,6 +144,49 @@ export function daysBetweenIso(fromIso: string, toIso: string): number {
   const msA = Date.UTC(a.y, a.m - 1, a.d);
   const msB = Date.UTC(b.y, b.m - 1, b.d);
   return Math.round((msB - msA) / 86_400_000);
+}
+
+/** Format a Date instant as YYYY-MM-DD in the given IANA timezone (falling back to local time). */
+export function todayIsoInTimeZone(timeZone?: string | null, now = new Date()): string {
+  if (timeZone) {
+    try {
+      const parts = new Intl.DateTimeFormat("en-US", {
+        timeZone,
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+      }).formatToParts(now);
+      const y = parts.find((p) => p.type === "year")?.value;
+      const m = parts.find((p) => p.type === "month")?.value;
+      const d = parts.find((p) => p.type === "day")?.value;
+      if (y && m && d) return `${y}-${m}-${d}`;
+    } catch {
+      // fall through to local date
+    }
+  }
+  return fmtIso(now.getFullYear(), now.getMonth() + 1, now.getDate());
+}
+
+/** Short human-readable timezone badge for a credit's expiration cutoff timezone. */
+export function shortTimeZoneLabel(timeZone?: string | null): string | null {
+  if (!timeZone) return null;
+  switch (timeZone) {
+    case "America/New_York":
+      return "ET";
+    case "America/Chicago":
+      return "CT";
+    case "America/Denver":
+      return "MT";
+    case "America/Los_Angeles":
+      return "PT";
+    case "Pacific/Honolulu":
+      return "HST";
+    case "UTC":
+    case "Etc/UTC":
+      return "UTC";
+    default:
+      return timeZone.split("/").pop()?.replace(/_/g, " ") ?? timeZone;
+  }
 }
 
 function isCreditCardParentName(parentName: string): boolean {
@@ -430,11 +475,12 @@ export function computeCreditCardDashboard(
   opts: {
     year?: number;
     asOf?: string;
+    now?: Date;
     includeHidden?: boolean;
     expiringDays?: number;
   } = {},
 ): CreditDashboardSummary {
-  const nowDate = new Date();
+  const nowDate = opts.now ?? new Date();
   const defaultAsOf = fmtIso(nowDate.getFullYear(), nowDate.getMonth() + 1, nowDate.getDate());
   const asOf = opts.asOf ?? defaultAsOf;
   const year = opts.year ?? (parseIsoDate(asOf)?.y ?? nowDate.getFullYear());
@@ -553,8 +599,10 @@ export function computeCreditCardDashboard(
     const benefits: CreditBenefitSummary[] = [];
 
     for (const benefit of activeBenefits) {
-
-      const built = buildCreditPeriods(benefit, year, asOf, startDate);
+      const benefitAsOf =
+        opts.asOf ?? (benefit.expirationTimeZone ? todayIsoInTimeZone(benefit.expirationTimeZone, nowDate) : asOf);
+      const tzLabel = shortTimeZoneLabel(benefit.expirationTimeZone);
+      const built = buildCreditPeriods(benefit, year, benefitAsOf, startDate);
       const candidates = (linkedTxsByBenefit.get(benefit.id) ?? []).filter(
         (tx) => !multiInstance || tx.accountId === account.id,
       );
@@ -587,9 +635,9 @@ export function computeCreditCardDashboard(
             : usedFace > 0
               ? "partial"
               : "unused";
-        const isCurrent = !win.beforeStart && asOf >= win.startDate && asOf <= win.endDate;
-        const isExpired = !win.beforeStart && asOf > win.endDate;
-        const daysLeft = daysBetweenIso(asOf, win.endDate);
+        const isCurrent = !win.beforeStart && benefitAsOf >= win.startDate && benefitAsOf <= win.endDate;
+        const isExpired = !win.beforeStart && benefitAsOf > win.endDate;
+        const daysLeft = daysBetweenIso(benefitAsOf, win.endDate);
 
         const prog: CreditPeriodProgress = {
           ...win,
@@ -618,6 +666,7 @@ export function computeCreditCardDashboard(
                 account,
                 product,
                 benefit,
+                expirationTzLabel: tzLabel,
                 period: prog,
                 daysLeft,
                 isExpiringSoon: daysLeft <= expiringDays,
@@ -641,6 +690,7 @@ export function computeCreditCardDashboard(
 
       benefits.push({
         benefit,
+        expirationTzLabel: tzLabel,
         needsStartDate: built.needsStartDate,
         cycleStartDate: built.cycleStartDate,
         cycleEndDate: built.cycleEndDate,
