@@ -4,6 +4,7 @@ import {
   cadenceLabel,
   evaluateAmountExpression,
   isCashbackCreditCategory,
+  resolveCreditCardCatalog,
   todayIso,
   type FinDb,
   type Transaction,
@@ -208,15 +209,27 @@ export function TransactionSheet({
   const selectedAccount = activeAccounts.find((a) => a.id === accountId);
   const selectedToAccount = activeAccounts.find((a) => a.id === toAccountId);
   const liveCreditCards = useMemo(
-    () => (db.creditCards ?? []).filter((c) => !c.deletedAt).sort((a, b) => a.order - b.order || a.name.localeCompare(b.name)),
+    () => resolveCreditCardCatalog(db.creditCards),
     [db.creditCards],
+  );
+  const linkedProductIds = useMemo(
+    () => new Set(activeAccounts.map((a) => a.creditCardId).filter((id): id is string => Boolean(id))),
+    [activeAccounts],
   );
   const isCreditCategory = type === "income" && isCashbackCreditCategory(categoryId, categories);
   const showCreditFields = isCreditCategory || (type === "income" && Boolean(creditBenefitId));
 
   const creditBenefitOptions = useMemo<PickerOption[]>(() => {
     const selectedProductId = selectedAccount?.creditCardId ?? null;
-    const orderedProducts = [...liveCreditCards].sort((a, b) => {
+    const relevantProducts =
+      linkedProductIds.size > 0
+        ? liveCreditCards.filter(
+            (c) =>
+              linkedProductIds.has(c.id) ||
+              (c.credits ?? []).some((b) => b.id === creditBenefitId),
+          )
+        : liveCreditCards;
+    const orderedProducts = [...relevantProducts].sort((a, b) => {
       if (a.id === selectedProductId) return -1;
       if (b.id === selectedProductId) return 1;
       return a.order - b.order || a.name.localeCompare(b.name);

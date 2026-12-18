@@ -1,9 +1,12 @@
 import { useMemo, useState } from "react";
-import { CreditCard, Edit2, Plus, Trash2, X } from "lucide-react";
+import { CreditCard, Edit2, Plus, RotateCcw, Search, Trash2, X } from "lucide-react";
 import {
   annualFaceValue,
   cadenceLabel,
+  getBuiltInCreditCard,
+  isBuiltInCreditCardId,
   newId,
+  resolveCreditCardCatalog,
   type CreditBenefit,
   type CreditCadence,
   type CreditCardProduct,
@@ -36,13 +39,23 @@ const RESET_OPTIONS: Array<{ value: CreditResetType; label: string }> = [
 export function CardCatalogSheet({ db, initialEditCardId = null, onClose }: CardCatalogSheetProps) {
   useBackHandler(onClose);
 
-  const cards = useMemo(
-    () =>
-      (db.creditCards ?? [])
-        .filter((c) => !c.deletedAt)
-        .sort((a, b) => a.order - b.order || a.name.localeCompare(b.name)),
+  const cards = useMemo(() => resolveCreditCardCatalog(db.creditCards), [db.creditCards]);
+  const customizedIds = useMemo(
+    () => new Set((db.creditCards ?? []).filter((c) => !c.deletedAt).map((c) => c.id)),
     [db.creditCards],
   );
+  const [query, setQuery] = useState("");
+  const filteredCards = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return cards;
+    return cards.filter((c) =>
+      [c.name, c.issuer, ...(c.credits ?? []).map((b) => b.name)]
+        .filter(Boolean)
+        .join(" ")
+        .toLowerCase()
+        .includes(q),
+    );
+  }, [cards, query]);
 
   const accountCountByCard = useMemo(() => {
     const m = new Map<string, number>();
@@ -375,17 +388,41 @@ export function CardCatalogSheet({ db, initialEditCardId = null, onClose }: Card
 
                 <div className="btn-row" style={{ justifyContent: "space-between", marginTop: 4 }}>
                   {editing !== "new" ? (
-                    <button
-                      type="button"
-                      className="btn btn-sm danger-text"
-                      onClick={async () => {
-                        if (!confirm(`Delete card "${editing.name}"? Linked accounts will be unlinked.`)) return;
-                        await deleteCreditCard(editing.id);
-                        setEditing(null);
-                      }}
-                    >
-                      <Trash2 size={14} /> Delete Card
-                    </button>
+                    <div className="row-actions">
+                      {isBuiltInCreditCardId(editing.id) && customizedIds.has(editing.id) && (
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          onClick={async () => {
+                            const def = getBuiltInCreditCard(editing.id);
+                            if (!def) return;
+                            await upsertCreditCard({
+                              id: def.id,
+                              name: def.name,
+                              issuer: def.issuer,
+                              annualFee: def.annualFee,
+                              credits: [...def.credits],
+                              notes: def.notes,
+                              order: def.order,
+                            });
+                            setEditing(null);
+                          }}
+                        >
+                          <RotateCcw size={13} /> Reset Default
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="btn btn-sm danger-text"
+                        onClick={async () => {
+                          if (!confirm(`Delete card "${editing.name}"? Linked accounts will be unlinked.`)) return;
+                          await deleteCreditCard(editing.id);
+                          setEditing(null);
+                        }}
+                      >
+                        <Trash2 size={14} /> {isBuiltInCreditCardId(editing.id) ? "Hide Card" : "Delete Card"}
+                      </button>
+                    </div>
                   ) : (
                     <span />
                   )}
@@ -408,62 +445,80 @@ export function CardCatalogSheet({ db, initialEditCardId = null, onClose }: Card
               </p>
             </div>
           ) : (
-            <div className="cat-mgr-list">
-              {cards.map((card) => {
-                const liveCredits = (card.credits ?? []).filter((b) => b.active !== false);
-                const annualCr = liveCredits.reduce((s, b) => s + annualFaceValue(b), 0);
-                const linkedCount = accountCountByCard.get(card.id) ?? 0;
-                return (
-                  <div key={card.id} className="cat-mgr-card">
-                    <div className="cat-mgr-row">
-                      <div className="group-head-left" style={{ minWidth: 0 }}>
-                        <span className="group-icon">
-                          <CreditCard size={15} />
-                        </span>
-                        <div style={{ minWidth: 0 }}>
-                          <strong>{card.name}</strong>
-                          <div className="muted-sm">
-                            {[
-                              card.issuer,
-                              `AF ${usd(card.annualFee, 0)}`,
-                              `${liveCredits.length} credit${liveCredits.length === 1 ? "" : "s"} (${usd(annualCr, 0)}/yr)`,
-                              linkedCount > 0 ? `${linkedCount} linked` : "unlinked",
-                            ]
-                              .filter(Boolean)
-                              .join(" · ")}
+            <>
+              <div className="picker-search" style={{ marginBottom: 10 }}>
+                <Search size={15} />
+                <input
+                  type="search"
+                  placeholder="Search built-in & custom cards…"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                />
+              </div>
+              <div className="cat-mgr-list">
+                {filteredCards.map((card) => {
+                  const liveCredits = (card.credits ?? []).filter((b) => b.active !== false);
+                  const annualCr = liveCredits.reduce((s, b) => s + annualFaceValue(b), 0);
+                  const linkedCount = accountCountByCard.get(card.id) ?? 0;
+                  const builtIn = isBuiltInCreditCardId(card.id);
+                  const customized = builtIn && customizedIds.has(card.id);
+                  return (
+                    <div key={card.id} className="cat-mgr-card">
+                      <div className="cat-mgr-row">
+                        <div className="group-head-left" style={{ minWidth: 0 }}>
+                          <span className="group-icon">
+                            <CreditCard size={15} />
+                          </span>
+                          <div style={{ minWidth: 0 }}>
+                            <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                              <strong>{card.name}</strong>
+                              {builtIn && (
+                                <span className="badge">{customized ? "Customized" : "Built-in"}</span>
+                              )}
+                            </div>
+                            <div className="muted-sm">
+                              {[
+                                card.issuer,
+                                `AF ${usd(card.annualFee, 0)}`,
+                                `${liveCredits.length} credit${liveCredits.length === 1 ? "" : "s"} (${usd(annualCr, 0)}/yr)`,
+                                linkedCount > 0 ? `${linkedCount} linked` : null,
+                              ]
+                                .filter(Boolean)
+                                .join(" · ")}
+                            </div>
                           </div>
                         </div>
+                        <button
+                          type="button"
+                          className="icon-btn"
+                          aria-label={`Edit ${card.name}`}
+                          onClick={() => openEditor(card)}
+                        >
+                          <Edit2 size={15} />
+                        </button>
                       </div>
-                      <button
-                        type="button"
-                        className="icon-btn"
-                        aria-label={`Edit ${card.name}`}
-                        onClick={() => openEditor(card)}
-                      >
-                        <Edit2 size={15} />
-                      </button>
+                      {liveCredits.length > 0 && (
+                        <div className="cc-catalog-chips">
+                          {liveCredits.map((b) => (
+                            <span key={b.id} className="cc-chip">
+                              {b.name}: {usd(b.amount, 0)}/
+                              {b.cadence === "monthly"
+                                ? "mo"
+                                : b.cadence === "quarterly"
+                                  ? "qtr"
+                                  : b.cadence === "semiannual"
+                                    ? "6mo"
+                                    : "yr"}
+                              {b.resetType === "member_year" ? " (MY)" : ""}
+                            </span>
+                          ))}
+                        </div>
+                      )}
                     </div>
-                    {liveCredits.length > 0 && (
-                      <div className="cc-catalog-chips">
-                        {liveCredits.map((b) => (
-                          <span key={b.id} className="cc-chip">
-                            {b.name}: {usd(b.amount, 0)}/
-                            {b.cadence === "monthly"
-                              ? "mo"
-                              : b.cadence === "quarterly"
-                                ? "qtr"
-                                : b.cadence === "semiannual"
-                                  ? "6mo"
-                                  : "yr"}
-                            {b.resetType === "member_year" ? " (MY)" : ""}
-                          </span>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
+                  );
+                })}
+              </div>
+            </>
           )}
         </div>
       </div>

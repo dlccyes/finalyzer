@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { ArrowUpDown, Check, Edit2, Eye, EyeOff, GripVertical, Plus, Trash2, User, X } from "lucide-react";
 import {
   resolveAccountOwner,
+  resolveCreditCardCatalog,
   resolveOwners,
   type Account,
   type AssetGroup,
@@ -53,7 +54,7 @@ export function AccountGroupManagerSheet({
     [db.accounts],
   );
   const creditCards = useMemo(
-    () => (db.creditCards ?? []).filter((c) => !c.deletedAt).sort((a, b) => a.order - b.order || a.name.localeCompare(b.name)),
+    () => resolveCreditCardCatalog(db.creditCards),
     [db.creditCards],
   );
   const owners = useMemo(() => resolveOwners(db), [db]);

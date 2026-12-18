@@ -1,3 +1,4 @@
+import { resolveCreditCardCatalog } from "./card-catalog";
 import type {
   Account,
   Category,
@@ -381,9 +382,7 @@ export function computeCreditCardDashboard(
   const creditGroupIds = new Set(
     db.assetGroups.filter((g) => !g.deletedAt && g.type === "credit").map((g) => g.id),
   );
-  const products = (db.creditCards ?? [])
-    .filter((c) => !c.deletedAt)
-    .sort((a, b) => a.order - b.order || a.name.localeCompare(b.name));
+  const products = resolveCreditCardCatalog(db.creditCards);
   const productById = new Map(products.map((p) => [p.id, p]));
 
   const creditAccounts = db.accounts

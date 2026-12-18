@@ -18,6 +18,7 @@ import {
   computeCreditCardDashboard,
   findCashbackCreditCategoryId,
   isCashbackCreditCategory,
+  resolveCreditCardCatalog,
   todayIso,
   type Account,
   type CreditBenefitSummary,
@@ -102,10 +103,7 @@ export function CardsScreen({ db }: CardsScreenProps) {
 
   const creditCatId = useMemo(() => findCashbackCreditCategoryId(db.categories), [db.categories]);
   const liveProducts = useMemo(
-    () =>
-      (db.creditCards ?? [])
-        .filter((c) => !c.deletedAt)
-        .sort((a, b) => a.order - b.order || a.name.localeCompare(b.name)),
+    () => resolveCreditCardCatalog(db.creditCards),
     [db.creditCards],
   );
   const accById = useMemo(() => new Map(db.accounts.map((a) => [a.id, a])), [db.accounts]);

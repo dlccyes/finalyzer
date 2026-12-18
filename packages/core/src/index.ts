@@ -2,6 +2,7 @@ export * from "./model";
 export * from "./id";
 export * from "./defaults";
 export * from "./balances";
+export * from "./card-catalog";
 export * from "./credits";
 export * from "./analytics";
 export * from "./fire";

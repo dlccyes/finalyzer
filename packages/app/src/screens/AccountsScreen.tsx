@@ -4,6 +4,7 @@ import {
   computeAccountRunningBalances,
   computeBalances,
   resolveAccountOwner,
+  resolveCreditCardCatalog,
   resolveOwners,
   todayIso,
   type Account,
@@ -135,7 +136,7 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
     [db.accounts],
   );
   const liveCreditCards = useMemo(
-    () => (db.creditCards ?? []).filter((c) => !c.deletedAt).sort((a, b) => a.order - b.order || a.name.localeCompare(b.name)),
+    () => resolveCreditCardCatalog(db.creditCards),
     [db.creditCards],
   );
   const liveOwners = useMemo(() => resolveOwners(db), [db]);

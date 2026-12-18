@@ -19,6 +19,7 @@ import {
   parseTrackMyStatsJson,
   projectFire,
   resolveAccountingWindow,
+  resolveCreditCardCatalog,
   resolveCustomGroups,
   resolveDefaultGroupName,
   type FinDb,
@@ -1090,5 +1091,29 @@ describe("credit card credit tracker", () => {
     const merged = mergeDb(db, remote);
     assert.equal(merged.db.creditCards.find((c) => c.id === "cc_gold")?.annualFee, 350);
     assert.equal(merged.remoteChanges, 1);
+
+    // Built-in card catalog works out of the box with empty db.creditCards, and supports overrides
+    const freshDb = createEmptyDb(1000);
+    assert.equal(freshDb.creditCards.length, 0);
+    const catalog = resolveCreditCardCatalog(freshDb.creditCards);
+    assert.ok(catalog.some((c) => c.id === "cc_bilt_palladium" && c.credits.some((b) => b.id === "ben_bilt_palladium_cash")));
+    assert.ok(catalog.some((c) => c.id === "cc_amex_gold"));
+    assert.ok(catalog.some((c) => c.id === "cc_chase_csp" && c.credits[0].resetType === "member_year"));
+    freshDb.accounts.push({
+      id: "acc_builtin_bilt",
+      groupId: "grp_credit",
+      name: "My Bilt Palladium",
+      currencyId: "cur_usd",
+      openingBalance: 0,
+      creditCardId: "cc_bilt_palladium",
+      startDate: "2026-02-07",
+      status: "active",
+      order: 10,
+      updatedAt: 1000,
+    });
+    const builtInDash = computeCreditCardDashboard(freshDb, { year: 2026, asOf: "2026-12-18" });
+    assert.equal(builtInDash.cards.length, 1);
+    assert.equal(builtInDash.cards[0].annualFee, 495);
+    assert.equal(builtInDash.cards[0].benefits.length, 2);
   });
 });

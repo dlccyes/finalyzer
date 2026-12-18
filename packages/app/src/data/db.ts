@@ -3,6 +3,7 @@ import {
   createEmptyDb,
   DEFAULT_GROUP_RULES,
   DEFAULT_SIMULATOR_PROFILE,
+  getBuiltInCreditCard,
   newId,
   type Account,
   type AppSettings,
@@ -572,10 +573,16 @@ export async function upsertCreditCard(
 
 export async function deleteCreditCard(id: string): Promise<void> {
   await updateDb((db, now) => {
-    const c = (db.creditCards ?? []).find((x) => x.id === id);
+    if (!Array.isArray(db.creditCards)) db.creditCards = [];
+    const c = db.creditCards.find((x) => x.id === id);
     if (c) {
       c.deletedAt = now;
       c.updatedAt = now;
+    } else {
+      const builtIn = getBuiltInCreditCard(id);
+      if (builtIn) {
+        db.creditCards.push({ ...builtIn, deletedAt: now, updatedAt: now });
+      }
     }
     for (const a of db.accounts) {
       if (!a.deletedAt && a.creditCardId === id) {
