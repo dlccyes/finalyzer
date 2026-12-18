@@ -632,7 +632,10 @@ export async function pullFromGitHub(onProgress?: (p: GitHubProgress) => void): 
     }
 
     // Fast path: remote hasn't moved and no pending local edits
-    if (cfg.lastSyncedSha && head.commitSha === cfg.lastSyncedSha && !pendingLocal) {
+    // (Skip fast path if remote now has credit-cards.json and local has none, e.g. upgrading from an older build)
+    const remoteHasCreditCards = head.tree.some((e) => e.type === "blob" && e.path === "credit-cards.json");
+    const missingCreditCards = remoteHasCreditCards && (doc.creditCards?.length ?? 0) === 0;
+    if (cfg.lastSyncedSha && head.commitSha === cfg.lastSyncedSha && !pendingLocal && !missingCreditCards) {
       const now = Date.now();
       await saveSettings({ github: { ...cfg, lastPullAt: now } });
       emit({
