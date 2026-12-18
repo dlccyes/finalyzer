@@ -3,9 +3,9 @@ import type { CreditCardProduct } from "./model";
 const BUILTIN_TS = 0;
 
 /**
- * Built-in catalog of popular credit cards and their statement credit mechanisms.
- * Users only need to link their credit card accounts to an underlying card here;
- * any card can still be customized (stored as an override in `db.creditCards`) or
+ * Built-in catalog of credit cards that offer trackable statement credits.
+ * Only cards with credits need to be linked and displayed in the Cards tracker.
+ * Any card can still be customized (stored as an override in `db.creditCards`) or
  * extended with custom card products.
  */
 export const BUILTIN_CREDIT_CARDS: readonly CreditCardProduct[] = [
@@ -218,20 +218,11 @@ export const BUILTIN_CREDIT_CARDS: readonly CreditCardProduct[] = [
     ],
   },
   {
-    id: "cc_amex_bcp",
-    name: "Amex Blue Cash Preferred",
-    issuer: "Amex",
-    annualFee: 95,
-    order: 6,
-    updatedAt: BUILTIN_TS,
-    credits: [],
-  },
-  {
     id: "cc_amex_hilton_aspire",
     name: "Amex Hilton Honors Aspire",
     issuer: "Amex",
     annualFee: 550,
-    order: 7,
+    order: 6,
     updatedAt: BUILTIN_TS,
     credits: [
       {
@@ -265,7 +256,7 @@ export const BUILTIN_CREDIT_CARDS: readonly CreditCardProduct[] = [
     name: "Chase Sapphire Preferred",
     issuer: "Chase",
     annualFee: 95,
-    order: 8,
+    order: 7,
     updatedAt: BUILTIN_TS,
     credits: [
       {
@@ -284,7 +275,7 @@ export const BUILTIN_CREDIT_CARDS: readonly CreditCardProduct[] = [
     name: "Chase Sapphire Reserve",
     issuer: "Chase",
     annualFee: 550,
-    order: 9,
+    order: 8,
     updatedAt: BUILTIN_TS,
     credits: [
       {
@@ -303,7 +294,7 @@ export const BUILTIN_CREDIT_CARDS: readonly CreditCardProduct[] = [
     name: "Capital One Venture X",
     issuer: "Capital One",
     annualFee: 395,
-    order: 10,
+    order: 9,
     updatedAt: BUILTIN_TS,
     credits: [
       {
@@ -322,7 +313,7 @@ export const BUILTIN_CREDIT_CARDS: readonly CreditCardProduct[] = [
     name: "Citi Strata Elite",
     issuer: "Citi",
     annualFee: 595,
-    order: 11,
+    order: 10,
     updatedAt: BUILTIN_TS,
     credits: [
       {
@@ -357,7 +348,7 @@ export const BUILTIN_CREDIT_CARDS: readonly CreditCardProduct[] = [
     name: "Citi Strata Premier",
     issuer: "Citi",
     annualFee: 95,
-    order: 12,
+    order: 11,
     updatedAt: BUILTIN_TS,
     credits: [
       {
@@ -372,29 +363,11 @@ export const BUILTIN_CREDIT_CARDS: readonly CreditCardProduct[] = [
     ],
   },
   {
-    id: "cc_bofa_atmos_ascent",
-    name: "BofA Atmos Rewards Ascent",
-    issuer: "BofA",
-    annualFee: 95,
-    order: 13,
-    updatedAt: BUILTIN_TS,
-    credits: [],
-  },
-  {
-    id: "cc_bofa_atmos_summit",
-    name: "BofA Atmos Rewards Summit",
-    issuer: "BofA",
-    annualFee: 395,
-    order: 14,
-    updatedAt: BUILTIN_TS,
-    credits: [],
-  },
-  {
     id: "cc_wf_autograph_journey",
     name: "Wells Fargo Autograph Journey",
     issuer: "Wells Fargo",
     annualFee: 95,
-    order: 15,
+    order: 12,
     updatedAt: BUILTIN_TS,
     credits: [
       {
@@ -407,88 +380,6 @@ export const BUILTIN_CREDIT_CARDS: readonly CreditCardProduct[] = [
         active: true,
       },
     ],
-  },
-  {
-    id: "cc_robinhood_gold",
-    name: "Robinhood Gold Card",
-    issuer: "Robinhood",
-    annualFee: 50,
-    order: 16,
-    updatedAt: BUILTIN_TS,
-    notes: "Requires Robinhood Gold membership ($50/yr)",
-    credits: [],
-  },
-  {
-    id: "cc_amex_bbp",
-    name: "Amex Blue Business Plus",
-    issuer: "Amex",
-    annualFee: 0,
-    order: 17,
-    updatedAt: BUILTIN_TS,
-    credits: [],
-  },
-  {
-    id: "cc_chase_cff",
-    name: "Chase Freedom Flex",
-    issuer: "Chase",
-    annualFee: 0,
-    order: 18,
-    updatedAt: BUILTIN_TS,
-    credits: [],
-  },
-  {
-    id: "cc_bofa_ccr",
-    name: "BofA Customized Cash Rewards",
-    issuer: "BofA",
-    annualFee: 0,
-    order: 19,
-    updatedAt: BUILTIN_TS,
-    credits: [],
-  },
-  {
-    id: "cc_usbank_amazon_biz",
-    name: "US Bank Amazon Business",
-    issuer: "US Bank",
-    annualFee: 0,
-    order: 20,
-    updatedAt: BUILTIN_TS,
-    credits: [],
-  },
-  {
-    id: "cc_usbank_biz_triple",
-    name: "US Bank Business Triple Cash",
-    issuer: "US Bank",
-    annualFee: 0,
-    order: 21,
-    updatedAt: BUILTIN_TS,
-    credits: [],
-  },
-  {
-    id: "cc_booking_imprint",
-    name: "Booking.com Genius Visa",
-    issuer: "Imprint",
-    annualFee: 0,
-    order: 22,
-    updatedAt: BUILTIN_TS,
-    credits: [],
-  },
-  {
-    id: "cc_c1_quicksilver",
-    name: "Capital One Quicksilver",
-    issuer: "Capital One",
-    annualFee: 0,
-    order: 23,
-    updatedAt: BUILTIN_TS,
-    credits: [],
-  },
-  {
-    id: "cc_discover_it",
-    name: "Discover it Cash Back",
-    issuer: "Discover",
-    annualFee: 0,
-    order: 24,
-    updatedAt: BUILTIN_TS,
-    credits: [],
   },
 ];
 

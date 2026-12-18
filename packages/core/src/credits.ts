@@ -52,10 +52,17 @@ export interface CreditCardAccountSummary {
   startDate: string | null;
   nextRenewalDate: string | null;
   daysUntilRenewal: number | null;
+  /** Actual recorded annual fee for `year` from `Credit Card / fee` transactions */
   annualFee: number;
+  /** Reference stock annual fee from the underlying card product */
+  stockAnnualFee: number;
+  feeTransactions: Transaction[];
   availableFace: number;
   usedFace: number;
   usedReal: number;
+  benefitsFace: number;
+  benefitsReal: number;
+  benefitTransactions: Transaction[];
   remainingCurrentFace: number;
   netFeeFace: number;
   netFeeReal: number;
@@ -137,9 +144,17 @@ export function daysBetweenIso(fromIso: string, toIso: string): number {
   return Math.round((msB - msA) / 86_400_000);
 }
 
+function isCreditCardParentName(parentName: string): boolean {
+  return (
+    parentName.includes("credit card") ||
+    parentName.includes("cashback") ||
+    parentName.includes("reward")
+  );
+}
+
 /**
  * Returns true if the given income category represents a credit card statement credit
- * (e.g. "💳 Cashback / credit" or any income category named "credit" under Cashback/Rewards).
+ * (e.g. "💳 Credit Card / credit" or legacy "💳 Cashback / credit").
  */
 export function isCashbackCreditCategory(
   categoryId: string | null | undefined,
@@ -152,20 +167,67 @@ export function isCashbackCreditCategory(
   const name = cat.name.trim().toLowerCase();
   const parent = cat.parentId ? byId.get(cat.parentId) : undefined;
   const parentName = parent?.name.trim().toLowerCase() ?? "";
+  if (isCreditCardParentName(parentName) && (name === "credit" || name === "credits")) return true;
   if (parentName.includes("cashback") && name.includes("credit")) return true;
   if (name.includes("cashback") && name.includes("credit")) return true;
-  if (name === "credit" && (parentName.includes("reward") || parentName.includes("card") || parentName.includes("cashback"))) {
+  return false;
+}
+
+/**
+ * Returns true if the given income category represents non-credit card benefits
+ * (e.g. "💳 Credit Card / benefits"), which support entering a real value.
+ */
+export function isCardBenefitsCategory(
+  categoryId: string | null | undefined,
+  categories: Category[],
+): boolean {
+  if (!categoryId) return false;
+  const byId = new Map(categories.map((c) => [c.id, c]));
+  const cat = byId.get(categoryId);
+  if (!cat || cat.deletedAt || cat.type !== "income") return false;
+  const name = cat.name.trim().toLowerCase();
+  const parent = cat.parentId ? byId.get(cat.parentId) : undefined;
+  const parentName = parent?.name.trim().toLowerCase() ?? "";
+  return isCreditCardParentName(parentName) && (name === "benefits" || name === "benefit");
+}
+
+/**
+ * Returns true if the given category represents a credit card annual fee
+ * (e.g. "💳 Credit Card / fee" recorded as negative income, or legacy expense "CC AF").
+ */
+export function isCardFeeCategory(
+  categoryId: string | null | undefined,
+  categories: Category[],
+): boolean {
+  if (!categoryId) return false;
+  const byId = new Map(categories.map((c) => [c.id, c]));
+  const cat = byId.get(categoryId);
+  if (!cat || cat.deletedAt) return false;
+  const name = cat.name.trim().toLowerCase();
+  const parent = cat.parentId ? byId.get(cat.parentId) : undefined;
+  const parentName = parent?.name.trim().toLowerCase() ?? "";
+  if (
+    cat.type === "income" &&
+    isCreditCardParentName(parentName) &&
+    (name === "fee" || name === "fees" || name === "af" || name === "annual fee")
+  ) {
+    return true;
+  }
+  if (cat.type === "expense" && (name === "cc af" || name === "annual fee")) {
     return true;
   }
   return false;
 }
 
-/** Finds the best matching "Cashback / credit" income category ID for quick credit logging. */
+/** Finds the best matching "Credit Card / credit" (or legacy "Cashback / credit") income category ID. */
 export function findCashbackCreditCategoryId(categories: Category[]): string | null {
   const live = categories.filter((c) => !c.deletedAt && c.type === "income");
   const exact = live.find((c) => isCashbackCreditCategory(c.id, categories));
   if (exact) return exact.id;
-  const fallback = live.find((c) => c.name.toLowerCase().includes("cashback"));
+  const fallback = live.find((c) => {
+    const low = c.name.toLowerCase();
+    return low.includes("credit card") || low.includes("cashback");
+  });
   return fallback?.id ?? null;
 }
 
@@ -406,6 +468,8 @@ export function computeCreditCardDashboard(
 
   const liveTxs = db.transactions.filter((t) => !t.deletedAt);
   const linkedTxsByBenefit = new Map<string, Transaction[]>();
+  const feeTxsByAccount = new Map<string, Transaction[]>();
+  const benefitTxsByAccount = new Map<string, Transaction[]>();
   let unlinkedCreditTxCount = 0;
 
   for (const tx of liveTxs) {
@@ -420,6 +484,24 @@ export function computeCreditCardDashboard(
     } else if (tx.date.startsWith(`${year}-`) && isCreditCat) {
       unlinkedCreditTxCount++;
     }
+
+    if (tx.date.startsWith(`${year}-`)) {
+      if (isCardFeeCategory(tx.categoryId, db.categories)) {
+        let arr = feeTxsByAccount.get(tx.accountId);
+        if (!arr) {
+          arr = [];
+          feeTxsByAccount.set(tx.accountId, arr);
+        }
+        arr.push(tx);
+      } else if (isCardBenefitsCategory(tx.categoryId, db.categories)) {
+        let arr = benefitTxsByAccount.get(tx.accountId);
+        if (!arr) {
+          arr = [];
+          benefitTxsByAccount.set(tx.accountId, arr);
+        }
+        arr.push(tx);
+      }
+    }
   }
 
   const cards: CreditCardAccountSummary[] = [];
@@ -428,7 +510,9 @@ export function computeCreditCardDashboard(
 
   for (const account of creditAccounts) {
     const product = account.creditCardId ? productById.get(account.creditCardId) : undefined;
-    if (!product) {
+    const activeBenefits = (product?.credits ?? []).filter((b) => b.active !== false);
+    // Only cards with statement credits need to be linked and displayed in the Cards tab
+    if (!product || activeBenefits.length === 0) {
       unlinkedAccounts.push(account);
       continue;
     }
@@ -438,14 +522,37 @@ export function computeCreditCardDashboard(
     const nextRenewalDate = computeNextRenewalDate(startDate, asOf);
     const daysUntilRenewal = nextRenewalDate ? daysBetweenIso(asOf, nextRenewalDate) : null;
 
+    // Actual recorded annual fee for `year` from `Credit Card / fee` (negative income) or legacy expense `CC AF`
+    const feeTransactions = (feeTxsByAccount.get(account.id) ?? []).sort((a, b) =>
+      a.date !== b.date ? (a.date > b.date ? -1 : 1) : b.timestamp - a.timestamp,
+    );
+    const recordedAnnualFee = r2(
+      feeTransactions.reduce((sum, tx) => {
+        if (tx.type === "income" || tx.type === "adjust_in") return sum + -tx.amountMain;
+        return sum + tx.amountMain;
+      }, 0),
+    );
+
+    // Non-credit card benefits recorded under `Credit Card / benefits` for `year`
+    const benefitTransactions = (benefitTxsByAccount.get(account.id) ?? []).sort((a, b) =>
+      a.date !== b.date ? (a.date > b.date ? -1 : 1) : b.timestamp - a.timestamp,
+    );
+    const benefitsFace = r2(benefitTransactions.reduce((s, t) => s + t.amountMain, 0));
+    const benefitsReal = r2(
+      benefitTransactions.reduce(
+        (s, t) =>
+          s + (t.creditRealValue != null && Number.isFinite(t.creditRealValue) ? t.creditRealValue : t.amountMain),
+        0,
+      ),
+    );
+
     let cardAvailable = 0;
     let cardUsedFace = 0;
     let cardUsedReal = 0;
     let cardRemainingCurrent = 0;
     const benefits: CreditBenefitSummary[] = [];
 
-    for (const benefit of product.credits ?? []) {
-      if (benefit.active === false) continue;
+    for (const benefit of activeBenefits) {
 
       const built = buildCreditPeriods(benefit, year, asOf, startDate);
       const candidates = (linkedTxsByBenefit.get(benefit.id) ?? []).filter(
@@ -559,13 +666,18 @@ export function computeCreditCardDashboard(
       startDate,
       nextRenewalDate,
       daysUntilRenewal,
-      annualFee: product.annualFee,
+      annualFee: recordedAnnualFee,
+      stockAnnualFee: product.annualFee,
+      feeTransactions,
       availableFace: cardAvailable,
       usedFace: cardUsedFace,
-      usedReal: cardUsedReal,
+      usedReal: r2(cardUsedReal + benefitsReal),
+      benefitsFace,
+      benefitsReal,
+      benefitTransactions,
       remainingCurrentFace: cardRemainingCurrent,
-      netFeeFace: r2(product.annualFee - cardUsedFace),
-      netFeeReal: r2(product.annualFee - cardUsedReal),
+      netFeeFace: r2(recordedAnnualFee - (cardUsedFace + benefitsFace)),
+      netFeeReal: r2(recordedAnnualFee - (cardUsedReal + benefitsReal)),
       benefits,
     });
   }

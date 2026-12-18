@@ -3,6 +3,7 @@ import { ArrowLeft, Trash2, Calculator, ArrowRightLeft, Delete, X } from "lucide
 import {
   cadenceLabel,
   evaluateAmountExpression,
+  isCardBenefitsCategory,
   isCashbackCreditCategory,
   resolveCreditCardCatalog,
   todayIso,
@@ -217,7 +218,9 @@ export function TransactionSheet({
     [activeAccounts],
   );
   const isCreditCategory = type === "income" && isCashbackCreditCategory(categoryId, categories);
-  const showCreditFields = isCreditCategory;
+  const isBenefitsCategory = type === "income" && isCardBenefitsCategory(categoryId, categories);
+  const showCreditPicker = isCreditCategory;
+  const showRealValueField = isCreditCategory || isBenefitsCategory;
 
   const creditBenefitOptions = useMemo<PickerOption[]>(() => {
     const selectedProductId = selectedAccount?.creditCardId ?? null;
@@ -350,7 +353,7 @@ export function TransactionSheet({
           : type;
 
       const parsedRealValue =
-        showCreditFields && creditRealValueStr.trim() !== ""
+        showRealValueField && creditRealValueStr.trim() !== ""
           ? Number(creditRealValueStr)
           : null;
       if (parsedRealValue !== null && (!Number.isFinite(parsedRealValue) || parsedRealValue < 0)) {
@@ -371,9 +374,9 @@ export function TransactionSheet({
         toAccountId: type === "transfer" ? toAccountId : null,
         categoryId: type === "transfer" ? null : categoryId || null,
         groupId: initial?.groupId ?? null,
-        creditBenefitId: showCreditFields && creditBenefitId ? creditBenefitId : null,
+        creditBenefitId: showCreditPicker && creditBenefitId ? creditBenefitId : null,
         creditRealValue:
-          showCreditFields && parsedRealValue !== null
+          showRealValueField && parsedRealValue !== null
             ? Math.round(parsedRealValue * 100) / 100
             : null,
         note: note.trim(),
@@ -594,51 +597,51 @@ export function TransactionSheet({
             </div>
           )}
 
-          {/* Linked Credit & Real Value (shown for Cashback / credit income transactions) */}
-          {showCreditFields && (
-            <>
-              <div
-                className={`mm-form-row clickable ${picker === "creditBenefit" ? "focused" : ""}`}
-                onClick={() => {
-                  setActiveField(null);
-                  setPicker("creditBenefit");
-                }}
-              >
-                <span className="mm-form-label">Credit</span>
-                <div className="mm-form-field mm-acc-line">
-                  <span className={selectedBenefitInfo ? "mm-field-text" : "mm-field-placeholder"}>
-                    {selectedBenefitInfo
-                      ? `${selectedBenefitInfo.card.name} · ${selectedBenefitInfo.benefit.name}`
-                      : creditBenefitOptions.length > 0
-                        ? "Select card credit (optional)"
-                        : "Add cards in Cards tab first"}
-                  </span>
-                </div>
+          {/* Linked Credit (Credit Card / credit) & Real Value (Credit Card / credit or benefits) */}
+          {showCreditPicker && (
+            <div
+              className={`mm-form-row clickable ${picker === "creditBenefit" ? "focused" : ""}`}
+              onClick={() => {
+                setActiveField(null);
+                setPicker("creditBenefit");
+              }}
+            >
+              <span className="mm-form-label">Credit</span>
+              <div className="mm-form-field mm-acc-line">
+                <span className={selectedBenefitInfo ? "mm-field-text" : "mm-field-placeholder"}>
+                  {selectedBenefitInfo
+                    ? `${selectedBenefitInfo.card.name} · ${selectedBenefitInfo.benefit.name}`
+                    : creditBenefitOptions.length > 0
+                      ? "Select card credit (optional)"
+                      : "Link a card with credits in Cards tab"}
+                </span>
               </div>
+            </div>
+          )}
 
-              <div className="mm-form-row">
-                <span className="mm-form-label">Real Value</span>
-                <div className="mm-form-field mm-fx-line">
-                  <span className="muted-sm">$</span>
-                  <input
-                    type="number"
-                    step="0.01"
-                    min="0"
-                    className="mm-plain-input mono"
-                    placeholder={
-                      selectedBenefitInfo?.benefit.defaultRealValue != null
-                        ? `${selectedBenefitInfo.benefit.defaultRealValue.toFixed(2)} (optional)`
-                        : computedMain !== null
-                          ? `${computedMain.toFixed(2)} (face value)`
-                          : "Same as amount"
-                    }
-                    value={creditRealValueStr}
-                    onFocus={() => setActiveField(null)}
-                    onChange={(e) => setCreditRealValueStr(e.target.value)}
-                  />
-                </div>
+          {showRealValueField && (
+            <div className="mm-form-row">
+              <span className="mm-form-label">Real Value</span>
+              <div className="mm-form-field mm-fx-line">
+                <span className="muted-sm">$</span>
+                <input
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  className="mm-plain-input mono"
+                  placeholder={
+                    showCreditPicker && selectedBenefitInfo?.benefit.defaultRealValue != null
+                      ? `${selectedBenefitInfo.benefit.defaultRealValue.toFixed(2)} (optional)`
+                      : computedMain !== null
+                        ? `${computedMain.toFixed(2)} (face value)`
+                        : "Enter real value"
+                  }
+                  value={creditRealValueStr}
+                  onFocus={() => setActiveField(null)}
+                  onChange={(e) => setCreditRealValueStr(e.target.value)}
+                />
               </div>
-            </>
+            </div>
           )}
 
           {/* Note with fast history substring autocomplete */}

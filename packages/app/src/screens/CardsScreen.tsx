@@ -69,6 +69,7 @@ export function CardsScreen({ db }: CardsScreenProps) {
   const [year, setYear] = useState(currentYear);
   const [expiringFilter, setExpiringFilter] = useState<"soon" | "all">("soon");
   const [collapsedCards, setCollapsedCards] = useState<Set<string>>(() => new Set());
+  const [showUnlinked, setShowUnlinked] = useState(false);
   const [catalogOpen, setCatalogOpen] = useState(false);
   const [catalogEditCardId, setCatalogEditCardId] = useState<string | null>(null);
 
@@ -376,7 +377,8 @@ export function CardsScreen({ db }: CardsScreenProps) {
                   <div style={{ minWidth: 0 }}>
                     <div className="cc-card-title">{card.account.name}</div>
                     <div className="muted-sm cc-card-sub">
-                      {card.product.name} · AF {usd(card.annualFee, 0)}
+                      {card.product.name} ·{" "}
+                      {card.annualFee > 0 ? `AF ${usd(card.annualFee)}` : "No AF recorded"}
                       {card.startDate && (
                         <>
                           {" "}· Since {card.startDate}
@@ -412,10 +414,15 @@ export function CardsScreen({ db }: CardsScreenProps) {
                 <div className="cc-card-body">
                   <div className="cc-kpi-line">
                     <span>
-                      Used <strong>{usd(card.usedFace)}</strong>
+                      Credits <strong>{usd(card.usedFace)}</strong>
                       {card.availableFace > 0 && ` / ${usd(card.availableFace)}`}
                     </span>
-                    {Math.abs(card.usedReal - card.usedFace) > 0.01 && (
+                    {card.benefitsReal > 0 && (
+                      <span>
+                        Benefits <strong>{usd(card.benefitsReal)}</strong>
+                      </span>
+                    )}
+                    {Math.abs(card.usedReal - (card.usedFace + card.benefitsFace)) > 0.01 && (
                       <span>
                         Real <strong>{usd(card.usedReal)}</strong>
                       </span>
@@ -547,32 +554,50 @@ export function CardsScreen({ db }: CardsScreenProps) {
         })
       )}
 
-      {/* Unlinked Credit Card Accounts */}
+      {/* Collapsed Link Card Drawer (only cards with credits need to be linked) */}
       {dashboard.unlinkedAccounts.length > 0 && (
-        <div className="card">
-          <div className="group-head" style={{ marginBottom: 6 }}>
+        <div className={`card group-card ${!showUnlinked ? "is-collapsed" : ""}`}>
+          <div
+            className={`group-head clickable ${!showUnlinked ? "collapsed" : ""}`}
+            role="button"
+            tabIndex={0}
+            aria-expanded={showUnlinked}
+            onClick={() => setShowUnlinked((v) => !v)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                setShowUnlinked((v) => !v);
+              }
+            }}
+          >
             <div className="group-head-left">
+              <span className="group-chevron" aria-hidden="true">
+                {showUnlinked ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+              </span>
               <CreditCard size={15} />
-              <strong>Unlinked Credit Accounts ({dashboard.unlinkedAccounts.length})</strong>
+              <strong>Link another credit card ({dashboard.unlinkedAccounts.length})</strong>
             </div>
+            <span className="muted-sm">Only cards with credits</span>
           </div>
-          <div className="acc-list">
-            {dashboard.unlinkedAccounts.map((acc) => (
-              <div key={acc.id} className="acc-row">
-                <div className="acc-info">
-                  <div className="acc-name">{acc.name}</div>
-                  {acc.startDate && <div className="muted-sm">Since {acc.startDate}</div>}
+          {showUnlinked && (
+            <div className="acc-list" style={{ marginTop: 8 }}>
+              {dashboard.unlinkedAccounts.map((acc) => (
+                <div key={acc.id} className="acc-row">
+                  <div className="acc-info">
+                    <div className="acc-name">{acc.name}</div>
+                    {acc.startDate && <div className="muted-sm">Since {acc.startDate}</div>}
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() => openLinkEditor(acc)}
+                  >
+                    <Link2 size={13} /> Link Card
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  onClick={() => openLinkEditor(acc)}
-                >
-                  <Link2 size={13} /> Link Card
-                </button>
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          )}
         </div>
       )}
 

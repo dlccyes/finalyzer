@@ -13,6 +13,8 @@ import {
   currentInfoFromDb,
   evaluateAmountExpression,
   findCashbackCreditCategoryId,
+  isCardBenefitsCategory,
+  isCardFeeCategory,
   isCashbackCreditCategory,
   mergeDb,
   parseMmbakDatabase,
@@ -890,16 +892,22 @@ describe("generalized custom transaction groups", () => {
 });
 
 describe("credit card credit tracker", () => {
-  it("tracks calendar, member-year, real values, expiring credits, and LWW merges", () => {
+  it("tracks calendar, member-year, recorded negative fees, benefits real values, expiring credits, and LWW merges", () => {
     const db = createEmptyDb(1000);
     db.categories.push(
-      { id: "cat_cb", type: "income", name: "💳 Cashback", order: 10, updatedAt: 1000 },
-      { id: "cat_cb_credit", type: "income", parentId: "cat_cb", name: "credit", order: 0, updatedAt: 1000 },
+      { id: "cat_cc", type: "income", name: "💳 Credit Card", order: 10, updatedAt: 1000 },
+      { id: "cat_cc_cashback", type: "income", parentId: "cat_cc", name: "cashback", order: 0, updatedAt: 1000 },
+      { id: "cat_cc_credit", type: "income", parentId: "cat_cc", name: "credit", order: 1, updatedAt: 1000 },
+      { id: "cat_cc_fee", type: "income", parentId: "cat_cc", name: "fee", order: 2, updatedAt: 1000 },
+      { id: "cat_cc_benefits", type: "income", parentId: "cat_cc", name: "benefits", order: 3, updatedAt: 1000 },
     );
 
-    assert.equal(isCashbackCreditCategory("cat_cb_credit", db.categories), true);
-    assert.equal(isCashbackCreditCategory("cat_salary_pay", db.categories), false);
-    assert.equal(findCashbackCreditCategoryId(db.categories), "cat_cb_credit");
+    assert.equal(isCashbackCreditCategory("cat_cc_credit", db.categories), true);
+    assert.equal(isCashbackCreditCategory("cat_cc_cashback", db.categories), false);
+    assert.equal(isCardBenefitsCategory("cat_cc_benefits", db.categories), true);
+    assert.equal(isCardBenefitsCategory("cat_cc_credit", db.categories), false);
+    assert.equal(isCardFeeCategory("cat_cc_fee", db.categories), true);
+    assert.equal(findCashbackCreditCategoryId(db.categories), "cat_cc_credit");
 
     db.creditCards.push(
       {
@@ -934,8 +942,17 @@ describe("credit card credit tracker", () => {
         updatedAt: 1000,
         credits: [
           { id: "ben_bilt_hotel", name: "Travel Portal Hotel Credit", amount: 200, cadence: "semiannual", resetType: "calendar" },
-          { id: "ben_bilt_cash", name: "Annual Bilt Cash", amount: 200, cadence: "annual", resetType: "calendar" },
+          { id: "ben_bilt_cash", name: "Annual Bilt Cash", amount: 200, cadence: "annual", resetType: "member_year" },
         ],
+      },
+      {
+        id: "cc_no_credits",
+        name: "No Credits AF Card",
+        issuer: "BofA",
+        annualFee: 95,
+        order: 3,
+        updatedAt: 1000,
+        credits: [],
       },
     );
 
@@ -976,9 +993,80 @@ describe("credit card credit tracker", () => {
         order: 12,
         updatedAt: 1000,
       },
+      {
+        id: "acc_nocredits",
+        groupId: "grp_credit",
+        name: "Atmos Ascent",
+        currencyId: "cur_usd",
+        openingBalance: 0,
+        creditCardId: "cc_no_credits",
+        startDate: "2026-11-23",
+        status: "active",
+        order: 13,
+        updatedAt: 1000,
+      },
     );
 
     db.transactions.push(
+      // Actual recorded annual fees (negative income under Credit Card / fee)
+      {
+        id: "tx_af_gold",
+        date: "2026-05-13",
+        timestamp: 1990,
+        type: "income",
+        amount: -305.67,
+        amountMain: -305.67,
+        currencyIso: "USD",
+        accountId: "acc_gold",
+        categoryId: "cat_cc_fee",
+        note: "Amex Gold prorated AF",
+        memo: "",
+        updatedAt: 1990,
+      },
+      {
+        id: "tx_af_csp",
+        date: "2026-08-01",
+        timestamp: 1991,
+        type: "income",
+        amount: -95,
+        amountMain: -95,
+        currencyIso: "USD",
+        accountId: "acc_csp",
+        categoryId: "cat_cc_fee",
+        note: "CSP annual fee",
+        memo: "",
+        updatedAt: 1991,
+      },
+      {
+        id: "tx_af_bilt",
+        date: "2026-03-16",
+        timestamp: 1992,
+        type: "income",
+        amount: -495,
+        amountMain: -495,
+        currencyIso: "USD",
+        accountId: "acc_bilt",
+        categoryId: "cat_cc_fee",
+        note: "Bilt Palladium annual fee",
+        memo: "",
+        updatedAt: 1992,
+      },
+      // Non-credit card benefit with real value ($0 face, $35 real value)
+      {
+        id: "tx_ben_lounge",
+        date: "2026-09-10",
+        timestamp: 1995,
+        type: "income",
+        amount: 0,
+        amountMain: 0,
+        currencyIso: "USD",
+        accountId: "acc_bilt",
+        categoryId: "cat_cc_benefits",
+        creditRealValue: 35,
+        note: "Priority Pass lounge visit",
+        memo: "",
+        updatedAt: 1995,
+      },
       // Amex Gold Nov dining credit: $10 face, $6 real value
       {
         id: "tx_c1",
@@ -989,7 +1077,7 @@ describe("credit card credit tracker", () => {
         amountMain: 10,
         currencyIso: "USD",
         accountId: "acc_gold",
-        categoryId: "cat_cb_credit",
+        categoryId: "cat_cc_credit",
         creditBenefitId: "ben_gold_dining",
         creditRealValue: 6,
         note: "amex gold dining credit",
@@ -1006,7 +1094,7 @@ describe("credit card credit tracker", () => {
         amountMain: 50,
         currencyIso: "USD",
         accountId: "acc_gold",
-        categoryId: "cat_cb_credit",
+        categoryId: "cat_cc_credit",
         creditBenefitId: "ben_gold_resy",
         note: "Resy Credit",
         memo: "",
@@ -1022,14 +1110,14 @@ describe("credit card credit tracker", () => {
         amountMain: 100,
         currencyIso: "USD",
         accountId: "acc_csp",
-        categoryId: "cat_cb_credit",
+        categoryId: "cat_cc_credit",
         creditBenefitId: "ben_csp_hotel",
         creditRealValue: 95,
         note: "Chase CSP hotel credit",
         memo: "",
         updatedAt: 2003,
       },
-      // Bilt Cash ($100) logged on Amex Gold account -> still links to single-instance Bilt Palladium!
+      // Bilt Cash ($100) logged under Credit Card / credit
       {
         id: "tx_c4",
         date: "2026-05-15",
@@ -1038,8 +1126,8 @@ describe("credit card credit tracker", () => {
         amount: 100,
         amountMain: 100,
         currencyIso: "USD",
-        accountId: "acc_gold",
-        categoryId: "cat_cb_credit",
+        accountId: "acc_bilt",
+        categoryId: "cat_cc_credit",
         creditBenefitId: "ben_bilt_cash",
         note: "bilt cash used",
         memo: "",
@@ -1048,12 +1136,17 @@ describe("credit card credit tracker", () => {
     );
 
     const dash = computeCreditCardDashboard(db, { year: 2026, asOf: "2026-12-18" });
-    assert.equal(dash.totalAnnualFees, 325 + 95 + 495);
+    // Only the 3 cards with credits are included (acc_nocredits excluded)
+    assert.equal(dash.cards.length, 3);
+    // Uses actual recorded AF (305.67 + 95 + 495 = 895.67), NOT stock AF (325 + 95 + 495 = 915)
+    assert.equal(dash.totalAnnualFees, 895.67);
     assert.equal(dash.totalUsedFace, 10 + 50 + 100 + 100);
-    assert.equal(dash.totalUsedReal, 6 + 50 + 95 + 100);
-    assert.equal(dash.netFeeReal, 915 - 251);
+    // Real value includes $35 lounge benefit under Credit Card / benefits
+    assert.equal(dash.totalUsedReal, 6 + 50 + 95 + 100 + 35);
+    assert.equal(dash.netFeeReal, Math.round((895.67 - 286) * 100) / 100);
 
     const gold = dash.cards.find((c) => c.account.id === "acc_gold")!;
+    assert.equal(gold.annualFee, 305.67);
     const dining = gold.benefits.find((b) => b.benefit.id === "ben_gold_dining")!;
     // Opened 2026-05-01 -> Jan..Apr are before_start, so 8 active months (May..Dec) = $80 available
     assert.equal(dining.activePeriodCount, 8);
@@ -1080,10 +1173,11 @@ describe("credit card credit tracker", () => {
     const biltCash = bilt.benefits.find((b) => b.benefit.id === "ben_bilt_cash")!;
     assert.equal(biltCash.usedFace, 100);
     assert.equal(biltCash.remainingCurrentFace, 100);
+    assert.equal(bilt.benefitsReal, 35);
 
-    // Expiring soon on 2026-12-18: Dec Dining ($10), H2 Bilt Hotel ($200), 2026 Bilt Cash ($100) all expire 2026-12-31 (13d left)
+    // Expiring on 2026-12-18: Dec Dining ($10, 13d), H2 Bilt Hotel ($200, 13d), Bilt Cash ($100, 50d)
     assert.equal(dash.expiringCredits.length, 3);
-    assert.ok(dash.expiringCredits.every((e) => e.daysLeft === 13 && e.isExpiringSoon));
+    assert.equal(dash.expiringCredits.filter((e) => e.isExpiringSoon).length, 2);
 
     // LWW merge of creditCards
     const remote = structuredClone(db);
@@ -1092,10 +1186,11 @@ describe("credit card credit tracker", () => {
     assert.equal(merged.db.creditCards.find((c) => c.id === "cc_gold")?.annualFee, 350);
     assert.equal(merged.remoteChanges, 1);
 
-    // Built-in card catalog works out of the box with empty db.creditCards, and supports overrides
+    // Built-in card catalog contains only cards with credits and works with empty db.creditCards
     const freshDb = createEmptyDb(1000);
     assert.equal(freshDb.creditCards.length, 0);
     const catalog = resolveCreditCardCatalog(freshDb.creditCards);
+    assert.ok(catalog.every((c) => c.credits.length > 0));
     assert.ok(catalog.some((c) => c.id === "cc_bilt_palladium" && c.credits.some((b) => b.id === "ben_bilt_palladium_cash")));
     assert.ok(catalog.some((c) => c.id === "cc_amex_gold"));
     assert.ok(catalog.some((c) => c.id === "cc_chase_csp" && c.credits[0].resetType === "member_year"));
@@ -1113,7 +1208,9 @@ describe("credit card credit tracker", () => {
     });
     const builtInDash = computeCreditCardDashboard(freshDb, { year: 2026, asOf: "2026-12-18" });
     assert.equal(builtInDash.cards.length, 1);
-    assert.equal(builtInDash.cards[0].annualFee, 495);
+    // No fee transaction recorded yet -> actual recorded AF is 0 (stock AF is 495)
+    assert.equal(builtInDash.cards[0].annualFee, 0);
+    assert.equal(builtInDash.cards[0].stockAnnualFee, 495);
     assert.equal(builtInDash.cards[0].benefits.length, 2);
   });
 });
