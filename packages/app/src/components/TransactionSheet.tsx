@@ -217,7 +217,7 @@ export function TransactionSheet({
     [activeAccounts],
   );
   const isCreditCategory = type === "income" && isCashbackCreditCategory(categoryId, categories);
-  const showCreditFields = isCreditCategory || (type === "income" && Boolean(creditBenefitId));
+  const showCreditFields = isCreditCategory;
 
   const creditBenefitOptions = useMemo<PickerOption[]>(() => {
     const selectedProductId = selectedAccount?.creditCardId ?? null;

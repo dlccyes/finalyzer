@@ -409,17 +409,15 @@ export function computeCreditCardDashboard(
   let unlinkedCreditTxCount = 0;
 
   for (const tx of liveTxs) {
-    if (tx.creditBenefitId) {
+    const isCreditCat = isCashbackCreditCategory(tx.categoryId, db.categories);
+    if (tx.creditBenefitId && isCreditCat) {
       let arr = linkedTxsByBenefit.get(tx.creditBenefitId);
       if (!arr) {
         arr = [];
         linkedTxsByBenefit.set(tx.creditBenefitId, arr);
       }
       arr.push(tx);
-    } else if (
-      tx.date.startsWith(`${year}-`) &&
-      isCashbackCreditCategory(tx.categoryId, db.categories)
-    ) {
+    } else if (tx.date.startsWith(`${year}-`) && isCreditCat) {
       unlinkedCreditTxCount++;
     }
   }
