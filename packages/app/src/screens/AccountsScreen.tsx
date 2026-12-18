@@ -534,7 +534,9 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
                     <strong>{grp.groupName}</strong>
                   </div>
                   <div className="row-actions">
-                    <span className="mono">{usd(grp.totalMain)}</span>
+                    {!(grp.items.length > 0 && grp.items.every((it) => it.isDebitRolled)) && (
+                      <span className="mono">{usd(grp.totalMain)}</span>
+                    )}
                     {!reorderAccountsMode && (
                       <button
                         type="button"
@@ -605,16 +607,24 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
                               </div>
                             )}
                           </div>
-                          <div className="acc-right">
-                            <div className={`acc-bal ${item.balanceMain < 0 ? "amt-exp" : ""}`}>
-                              {usd(item.balanceMain)}
-                            </div>
-                            {item.currency && item.currency.iso !== db.settings.mainCurrencyIso && (
-                              <div className="muted-sm">
-                                {item.balance.toLocaleString("en-US")} {item.currency.iso}
+                          {(() => {
+                            const useLinked = item.isDebitRolled && item.linkedBalance !== undefined && item.linkedBalanceMain !== undefined;
+                            const dispBal = useLinked ? item.linkedBalance! : item.balance;
+                            const dispBalMain = useLinked ? item.linkedBalanceMain! : item.balanceMain;
+                            const dispCur = useLinked ? (item.linkedCurrency ?? item.currency) : item.currency;
+                            return (
+                              <div className="acc-right">
+                                <div className={`acc-bal ${dispBalMain < 0 ? "amt-exp" : ""}`}>
+                                  {usd(dispBalMain)}
+                                </div>
+                                {dispCur && dispCur.iso !== db.settings.mainCurrencyIso && (
+                                  <div className="muted-sm">
+                                    {dispBal.toLocaleString("en-US")} {dispCur.iso}
+                                  </div>
+                                )}
                               </div>
-                            )}
-                          </div>
+                            );
+                          })()}
                         </div>
                       ))}
                     </div>
@@ -878,28 +888,54 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
             <div className="modal-header">
               <div>
                 <h3>{inspectedItem.account.name}</h3>
-                <p className="muted-sm">
-                  {inspectedItem.group?.name} · Balance: <strong>{usd(inspectedItem.balanceMain)}</strong>
-                  {inspectedItem.currency && inspectedItem.currency.iso !== db.settings.mainCurrencyIso && (
-                    <> ({inspectedItem.balance.toLocaleString("en-US")} {inspectedItem.currency.iso})</>
-                  )}
-                </p>
+                {(() => {
+                  const useLinked =
+                    inspectedItem.isDebitRolled &&
+                    inspectedItem.linkedBalance !== undefined &&
+                    inspectedItem.linkedBalanceMain !== undefined;
+                  const dispBal = useLinked ? inspectedItem.linkedBalance! : inspectedItem.balance;
+                  const dispBalMain = useLinked ? inspectedItem.linkedBalanceMain! : inspectedItem.balanceMain;
+                  const dispCur = useLinked
+                    ? (inspectedItem.linkedCurrency ?? inspectedItem.currency)
+                    : inspectedItem.currency;
+                  return (
+                    <p className="muted-sm">
+                      {useLinked ? `Debit → ${inspectedItem.linkedAccountName ?? "?"}` : inspectedItem.group?.name} · Balance: <strong>{usd(dispBalMain)}</strong>
+                      {dispCur && dispCur.iso !== db.settings.mainCurrencyIso && (
+                        <> ({dispBal.toLocaleString("en-US")} {dispCur.iso})</>
+                      )}
+                    </p>
+                  );
+                })()}
               </div>
               <button type="button" className="icon-btn" onClick={() => setInspectAccountId(null)} aria-label="Close">
                 <X size={20} />
               </button>
             </div>
             <div className="acc-detail-actions">
-              <button
-                type="button"
-                className="btn btn-sm"
-                onClick={() => {
-                  setAdjustTarget({ account: inspectedItem.account, currentBal: inspectedItem.balance });
-                  setTargetBalStr(String(inspectedItem.balance));
-                }}
-              >
-                <SlidersHorizontal size={14} /> Adjust
-              </button>
+              {(() => {
+                const adjustAcc =
+                  inspectedItem.isDebitRolled && inspectedItem.account.linkedAccountId
+                    ? liveAccounts.find((a) => a.id === inspectedItem.account.linkedAccountId) ?? null
+                    : inspectedItem.account;
+                const adjustBal =
+                  inspectedItem.isDebitRolled && inspectedItem.linkedBalance !== undefined
+                    ? inspectedItem.linkedBalance
+                    : inspectedItem.balance;
+                if (!adjustAcc) return null;
+                return (
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() => {
+                      setAdjustTarget({ account: adjustAcc, currentBal: adjustBal });
+                      setTargetBalStr(String(adjustBal));
+                    }}
+                  >
+                    <SlidersHorizontal size={14} /> Adjust
+                  </button>
+                );
+              })()}
               <button
                 type="button"
                 className="btn btn-sm"
@@ -952,11 +988,15 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
                             {sign}
                             {usd(Math.abs(row.deltaMain))}
                           </div>
-                          <div className="tx-bal">Bal {usd(row.balanceAfterMain)}</div>
-                          {isForeign && (
-                            <div className="tx-bal-native">
-                              {row.balanceAfter.toLocaleString("en-US")} {inspectedItem.currency!.iso}
-                            </div>
+                          {!inspectedItem.isDebitRolled && (
+                            <>
+                              <div className="tx-bal">Bal {usd(row.balanceAfterMain)}</div>
+                              {isForeign && (
+                                <div className="tx-bal-native">
+                                  {row.balanceAfter.toLocaleString("en-US")} {inspectedItem.currency!.iso}
+                                </div>
+                              )}
+                            </>
                           )}
                         </div>
                       </button>

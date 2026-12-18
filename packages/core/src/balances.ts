@@ -22,6 +22,9 @@ export interface AccountBalance {
   balanceMain: number;
   isDebitRolled: boolean;
   linkedAccountName?: string;
+  linkedBalance?: number;
+  linkedBalanceMain?: number;
+  linkedCurrency?: Currency;
   lastTxDate?: string;
 }
 
@@ -126,6 +129,14 @@ export function computeBalances(db: FinDb, includeAll = false): BalancesSummary 
       else totalLiabilitiesMain += Math.abs(balMain);
     }
 
+    const linkedAcc = debit && a.linkedAccountId ? accById.get(a.linkedAccountId) : undefined;
+    const linkedCur = linkedAcc ? curById.get(linkedAcc.currencyId) : undefined;
+    const linkedBal = linkedAcc
+      ? r2((ownBal.get(linkedAcc.id) ?? 0) + (isDebitRolled(linkedAcc) ? 0 : (rolledInto.get(linkedAcc.id) ?? 0)))
+      : undefined;
+    const linkedBalMain =
+      linkedBal !== undefined ? r2(linkedBal * (linkedCur?.rateToMain ?? 1)) : undefined;
+
     items.push({
       account: a,
       group: g,
@@ -134,6 +145,9 @@ export function computeBalances(db: FinDb, includeAll = false): BalancesSummary 
       balanceMain: balMain,
       isDebitRolled: debit,
       linkedAccountName: a.linkedAccountId ? accById.get(a.linkedAccountId)?.name : undefined,
+      linkedBalance: linkedBal,
+      linkedBalanceMain: linkedBalMain,
+      linkedCurrency: linkedCur,
       lastTxDate: lastDate.get(a.id),
     });
   }

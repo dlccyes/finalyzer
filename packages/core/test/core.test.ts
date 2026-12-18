@@ -103,6 +103,9 @@ describe("balances and debit card roll-up", () => {
     assert.equal(checking?.balance, 3800);
     assert.equal(savings?.balance, 1000);
     assert.equal(debit?.isDebitRolled, true);
+    assert.equal(debit?.linkedBalance, 3800);
+    assert.equal(debit?.linkedBalanceMain, 3800);
+    assert.equal(debit?.linkedCurrency?.iso, "USD");
     assert.equal(res.totalAssetsMain, 4800);
     assert.equal(res.netMain, 4800);
   });

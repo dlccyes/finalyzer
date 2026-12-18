@@ -209,13 +209,21 @@ export function AccountPickerSheet({
                     <span className="picker-row-icon">{groupTypeIcon(it.group?.type)}</span>
                     <span className="picker-row-main">
                       <span className="picker-row-label">{it.account.name}</span>
-                      <span className="picker-row-sub">{it.group?.name}</span>
-                    </span>
-                    {!it.isDebitRolled && (
-                      <span className={`picker-row-right mono ${it.balanceMain < 0 ? "amt-exp" : "muted-sm"}`}>
-                        {usd(it.balanceMain)}
+                      <span className="picker-row-sub">
+                        {it.isDebitRolled
+                          ? `Debit → ${it.linkedAccountName ?? "Bank"}`
+                          : it.group?.name}
                       </span>
-                    )}
+                    </span>
+                    {(() => {
+                      const balMain = it.isDebitRolled ? it.linkedBalanceMain : it.balanceMain;
+                      if (balMain === undefined) return null;
+                      return (
+                        <span className={`picker-row-right mono ${balMain < 0 ? "amt-exp" : "muted-sm"}`}>
+                          {usd(balMain)}
+                        </span>
+                      );
+                    })()}
                     {isSel && <Check size={16} className="picker-check" />}
                   </button>
                 );
@@ -259,7 +267,16 @@ export function AccountPickerSheet({
                       <span className="split-item-label">{it.account.name}</span>
                       <span className="muted-sm mono">
                         {it.isDebitRolled
-                          ? `→ ${it.linkedAccountName ?? "Bank"}`
+                          ? (() => {
+                              const linkedIso = it.linkedCurrency?.iso ?? db.settings.mainCurrencyIso;
+                              const linkedBalText =
+                                it.linkedBalance !== undefined && it.linkedBalanceMain !== undefined
+                                  ? linkedIso !== db.settings.mainCurrencyIso
+                                    ? ` · ${it.linkedBalance.toLocaleString("en-US")} ${linkedIso}`
+                                    : ` · ${usd(it.linkedBalanceMain, 0)}`
+                                  : "";
+                              return `→ ${it.linkedAccountName ?? "Bank"}${linkedBalText}`;
+                            })()
                           : curIso !== db.settings.mainCurrencyIso
                             ? `${it.balance.toLocaleString("en-US")} ${curIso}`
                             : usd(it.balanceMain, 0)}
