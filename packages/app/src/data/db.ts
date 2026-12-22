@@ -21,6 +21,7 @@ import { getPlatform } from "../platform";
 
 let cachedDb: FinDb | null = null;
 let loadPromise: Promise<FinDb> | null = null;
+let persistChain: Promise<void> = Promise.resolve();
 const storeListeners = new Set<() => void>();
 const dirtyListeners = new Set<() => void>();
 
@@ -140,7 +141,14 @@ export async function saveDb(
     },
   };
   cachedDb = next;
-  await getPlatform().storage.writeRaw(JSON.stringify(next));
+  const serialized = JSON.stringify(next);
+  const task = persistChain
+    .catch(() => undefined)
+    .then(async () => {
+      await getPlatform().storage.writeRaw(serialized);
+    });
+  persistChain = task;
+  await task;
   notifyStore();
   if (opts.markDirty) notifyDirty();
   return next;

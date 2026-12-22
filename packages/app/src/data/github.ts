@@ -20,7 +20,7 @@ export const DEFAULT_GITHUB_REPO = "dlccyes/finalyzer-data";
 export const DEFAULT_GITHUB_BRANCH = "main";
 const TOKEN_KEY = "finalyzer.githubToken";
 const GH_API = "https://api.github.com";
-const AUTO_BACKUP_DEBOUNCE_MS = 8_000;
+const AUTO_BACKUP_DEBOUNCE_MS = 2_500;
 const BLOB_CONCURRENCY = 4;
 
 export type GitHubProgress =
@@ -94,6 +94,9 @@ let state: GitHubSyncState = { status: "disconnected" };
 const listeners = new Set<() => void>();
 let debounceTimer: ReturnType<typeof setTimeout> | null = null;
 let inFlight = false;
+let activeSync: Promise<void> | null = null;
+// Track commit SHAs this session has already advanced past so a stale/cached ref can never roll back.
+const supersededShas = new Set<string>();
 
 function emit(next: GitHubSyncState): void {
   if (
@@ -563,6 +566,9 @@ async function commitDbToGitHub(
     method: "PATCH",
     body: JSON.stringify({ sha: newCommit.sha, force: false }),
   });
+  if (head.commitSha && head.commitSha !== newCommit.sha) {
+    supersededShas.add(head.commitSha);
+  }
 
   return newCommit.sha;
 }
@@ -579,245 +585,283 @@ export async function pullFromGitHub(onProgress?: (p: GitHubProgress) => void): 
     return { status: "up_to_date", remoteChanges: 0, localPushed: 0, message: "Sync already in progress" };
   }
   clearDebounce();
-  const doc = await loadDb();
-  const cfg = doc.settings.github;
-  if (!cfg?.connected || !cfg.repo) {
-    throw new Error("Connect GitHub sync in Settings first");
-  }
-  const token = await getToken();
-  if (!token) {
-    throw new Error("GitHub token missing: reconnect in Settings");
-  }
-
-  const repo = cfg.repo;
-  const branch = cfg.branch || DEFAULT_GITHUB_BRANCH;
-  const pendingLocal = hasPendingGitHubPush(doc);
-
   inFlight = true;
-  emit({
-    status: "pulling",
-    lastBackupAt: cfg.lastBackupAt,
-    lastPullAt: cfg.lastPullAt,
-    lastSyncedSha: cfg.lastSyncedSha,
-  });
 
-  try {
-    onProgress?.({ stage: "pulling" });
-    const head = await getBranchHead(repo, branch, token);
+  let result: PullResult = { status: "up_to_date", remoteChanges: 0, localPushed: 0, message: "Up to date" };
+  let thrown: unknown = null;
+  let reschedule = false;
+  const run = (async () => {
+    let cfg: AppSettings["github"] | undefined;
+    try {
+      const doc = await loadDb();
+      cfg = doc.settings.github;
+      if (!cfg?.connected || !cfg.repo) {
+        throw new Error("Connect GitHub sync in Settings first");
+      }
+      const token = await getToken();
+      if (!token) {
+        throw new Error("GitHub token missing: reconnect in Settings");
+      }
 
-    // Brand new empty repo: initialize by pushing local state
-    if (!head) {
-      const liveTxCount = doc.transactions.filter((t) => !t.deletedAt).length;
-      const sha = await commitDbToGitHub(
-        doc,
-        repo,
-        branch,
-        token,
-        null,
-        `Init Finalyzer backup (${liveTxCount} tx)`,
-        onProgress,
-      );
-      const now = Date.now();
-      await saveSettings({
-        github: { ...cfg, lastBackupAt: now, lastPullAt: now, lastSyncedSha: sha },
-      });
-      emit({ status: "synced", lastBackupAt: now, lastPullAt: now, lastSyncedSha: sha });
-      return {
-        status: "initialized",
-        remoteChanges: 0,
-        localPushed: liveTxCount,
-        sha,
-        message: "Initialized GitHub backup",
-      };
-    }
+      const repo = cfg.repo;
+      const branch = cfg.branch || DEFAULT_GITHUB_BRANCH;
+      const pendingLocal = hasPendingGitHubPush(doc);
 
-    // Fast path: remote hasn't moved and no pending local edits
-    // (Skip fast path if remote now has credit-cards.json and local has none, e.g. upgrading from an older build)
-    const remoteHasCreditCards = head.tree.some((e) => e.type === "blob" && e.path === "credit-cards.json");
-    const missingCreditCards = remoteHasCreditCards && (doc.creditCards?.length ?? 0) === 0;
-    if (cfg.lastSyncedSha && head.commitSha === cfg.lastSyncedSha && !pendingLocal && !missingCreditCards) {
-      const now = Date.now();
-      await saveSettings({ github: { ...cfg, lastPullAt: now } });
       emit({
-        status: "synced",
+        status: "pulling",
         lastBackupAt: cfg.lastBackupAt,
-        lastPullAt: now,
-        lastSyncedSha: head.commitSha,
-      });
-      return {
-        status: "up_to_date",
-        remoteChanges: 0,
-        localPushed: 0,
-        sha: head.commitSha,
-        message: "Up to date",
-      };
-    }
-
-    const remoteDb = await fetchRemoteDb(repo, head, token);
-    if (!remoteDb) {
-      // Repo exists (e.g. README only) without Finalyzer meta.json yet
-      const liveTxCount = doc.transactions.filter((t) => !t.deletedAt).length;
-      const sha = await commitDbToGitHub(
-        doc,
-        repo,
-        branch,
-        token,
-        head,
-        `Sync Finalyzer backup (${liveTxCount} tx)`,
-        onProgress,
-      );
-      const now = Date.now();
-      await saveSettings({
-        github: { ...cfg, lastBackupAt: now, lastPullAt: now, lastSyncedSha: sha },
-      });
-      emit({ status: "synced", lastBackupAt: now, lastPullAt: now, lastSyncedSha: sha });
-      return {
-        status: "initialized",
-        remoteChanges: 0,
-        localPushed: liveTxCount,
-        sha,
-        message: "Pushed initial backup to GitHub",
-      };
-    }
-
-    // Fresh, untouched device doing its first git pull: adopt remote DB cleanly
-    // so default starter accounts/categories are never merged into or pushed to remote.
-    const isUntouchedLocal =
-      !cfg.lastSyncedSha &&
-      !pendingLocal &&
-      doc.transactions.length === 0 &&
-      doc.valuations.length === 0 &&
-      (doc.settings.lastModifiedAt ?? 0) === 0;
-
-    if (isUntouchedLocal) {
-      const now = Date.now();
-      remoteDb.settings.theme = doc.settings.theme;
-      remoteDb.settings.github = {
-        ...cfg,
-        lastPullAt: now,
-        lastBackupAt: now,
-        lastSyncedSha: head.commitSha,
-      };
-      await saveDb(remoteDb, { markDirty: false });
-      emit({ status: "synced", lastBackupAt: now, lastPullAt: now, lastSyncedSha: head.commitSha });
-      const txCount = remoteDb.transactions.filter((t) => !t.deletedAt).length;
-      const valCount = remoteDb.valuations.filter((v) => !v.deletedAt).length;
-      return {
-        status: "pulled",
-        remoteChanges: txCount + valCount,
-        localPushed: 0,
-        sha: head.commitSha,
-        message: `Pulled ${txCount} tx & ${valCount} snapshots from GitHub`,
-      };
-    }
-
-    onProgress?.({ stage: "merging" });
-    const merged = mergeDb(doc, remoteDb);
-    const now = Date.now();
-
-    let finalSha = head.commitSha;
-    let pushed = false;
-
-    if (merged.localChangesToPush > 0 || pendingLocal) {
-      emit({
-        status: "pushing",
-        lastBackupAt: cfg.lastBackupAt,
-        lastPullAt: now,
+        lastPullAt: cfg.lastPullAt,
         lastSyncedSha: cfg.lastSyncedSha,
       });
-      const liveTxCount = merged.db.transactions.filter((t) => !t.deletedAt).length;
-      const liveValCount = merged.db.valuations.filter((v) => !v.deletedAt).length;
-      try {
-        finalSha = await commitDbToGitHub(
-          merged.db,
+
+      onProgress?.({ stage: "pulling" });
+      const head = await getBranchHead(repo, branch, token);
+
+      // Brand new empty repo: initialize by pushing local state
+      if (!head) {
+        const liveTxCount = doc.transactions.filter((t) => !t.deletedAt).length;
+        const sha = await commitDbToGitHub(
+          doc,
+          repo,
+          branch,
+          token,
+          null,
+          `Init Finalyzer backup (${liveTxCount} tx)`,
+          onProgress,
+        );
+        const now = Date.now();
+        await saveSettings({
+          github: { ...cfg, lastBackupAt: now, lastPullAt: now, lastSyncedSha: sha },
+        });
+        emit({ status: "synced", lastBackupAt: now, lastPullAt: now, lastSyncedSha: sha });
+        result = {
+          status: "initialized",
+          remoteChanges: 0,
+          localPushed: liveTxCount,
+          sha,
+          message: "Initialized GitHub backup",
+        };
+        return;
+      }
+
+      if (cfg.lastSyncedSha && head.commitSha !== cfg.lastSyncedSha && supersededShas.has(head.commitSha)) {
+        throw new Error("GitHub returned a stale branch ref; try again in a moment");
+      }
+
+      // Fast path: remote hasn't moved and no pending local edits
+      // (Skip fast path if remote now has credit-cards.json and local has none, e.g. upgrading from an older build)
+      const remoteHasCreditCards = head.tree.some((e) => e.type === "blob" && e.path === "credit-cards.json");
+      const missingCreditCards = remoteHasCreditCards && (doc.creditCards?.length ?? 0) === 0;
+      if (cfg.lastSyncedSha && head.commitSha === cfg.lastSyncedSha && !pendingLocal && !missingCreditCards) {
+        const now = Date.now();
+        await saveSettings({ github: { ...cfg, lastPullAt: now } });
+        emit({
+          status: "synced",
+          lastBackupAt: cfg.lastBackupAt,
+          lastPullAt: now,
+          lastSyncedSha: head.commitSha,
+        });
+        result = {
+          status: "up_to_date",
+          remoteChanges: 0,
+          localPushed: 0,
+          sha: head.commitSha,
+          message: "Up to date",
+        };
+        return;
+      }
+
+      const remoteDb = await fetchRemoteDb(repo, head, token);
+      if (!remoteDb) {
+        // Repo exists (e.g. README only) without Finalyzer meta.json yet
+        const liveTxCount = doc.transactions.filter((t) => !t.deletedAt).length;
+        const sha = await commitDbToGitHub(
+          doc,
           repo,
           branch,
           token,
           head,
-          `Sync: ${liveTxCount} tx, ${liveValCount} snapshots`,
+          `Sync Finalyzer backup (${liveTxCount} tx)`,
           onProgress,
         );
-      } catch (err) {
-        if ((err as { status?: number }).status === 422) {
-          const latestHead = await getBranchHead(repo, branch, token);
-          if (!latestHead) throw err;
+        const now = Date.now();
+        await saveSettings({
+          github: { ...cfg, lastBackupAt: now, lastPullAt: now, lastSyncedSha: sha },
+        });
+        emit({ status: "synced", lastBackupAt: now, lastPullAt: now, lastSyncedSha: sha });
+        result = {
+          status: "initialized",
+          remoteChanges: 0,
+          localPushed: liveTxCount,
+          sha,
+          message: "Pushed initial backup to GitHub",
+        };
+        return;
+      }
+
+      // Fresh, untouched device doing its first git pull: adopt remote DB cleanly
+      // so default starter accounts/categories are never merged into or pushed to remote.
+      const latestBeforeMerge = await loadDb();
+      const pendingNow = pendingLocal || hasPendingGitHubPush(latestBeforeMerge);
+      const isUntouchedLocal =
+        !cfg.lastSyncedSha &&
+        !pendingNow &&
+        latestBeforeMerge.transactions.length === 0 &&
+        latestBeforeMerge.valuations.length === 0 &&
+        (latestBeforeMerge.settings.lastModifiedAt ?? 0) === 0;
+
+      if (isUntouchedLocal) {
+        const now = Date.now();
+        remoteDb.settings.theme = latestBeforeMerge.settings.theme;
+        remoteDb.settings.github = {
+          ...cfg,
+          lastPullAt: now,
+          lastBackupAt: now,
+          lastSyncedSha: head.commitSha,
+        };
+        await saveDb(remoteDb, { markDirty: false });
+        emit({ status: "synced", lastBackupAt: now, lastPullAt: now, lastSyncedSha: head.commitSha });
+        const txCount = remoteDb.transactions.filter((t) => !t.deletedAt).length;
+        const valCount = remoteDb.valuations.filter((v) => !v.deletedAt).length;
+        result = {
+          status: "pulled",
+          remoteChanges: txCount + valCount,
+          localPushed: 0,
+          sha: head.commitSha,
+          message: `Pulled ${txCount} tx & ${valCount} snapshots from GitHub`,
+        };
+        return;
+      }
+
+      onProgress?.({ stage: "merging" });
+      const uploadStart = Date.now();
+      const merged = mergeDb(latestBeforeMerge, remoteDb);
+      const now = Date.now();
+
+      let finalSha = head.commitSha;
+      let pushed = false;
+
+      if (merged.localChangesToPush > 0 || pendingNow) {
+        emit({
+          status: "pushing",
+          lastBackupAt: cfg.lastBackupAt,
+          lastPullAt: now,
+          lastSyncedSha: cfg.lastSyncedSha,
+        });
+        const liveTxCount = merged.db.transactions.filter((t) => !t.deletedAt).length;
+        const liveValCount = merged.db.valuations.filter((v) => !v.deletedAt).length;
+        try {
           finalSha = await commitDbToGitHub(
             merged.db,
             repo,
             branch,
             token,
-            latestHead,
+            head,
             `Sync: ${liveTxCount} tx, ${liveValCount} snapshots`,
             onProgress,
           );
-        } else {
-          throw err;
+        } catch (err) {
+          if ((err as { status?: number }).status === 422) {
+            const latestHead = await getBranchHead(repo, branch, token);
+            if (!latestHead) throw err;
+            finalSha = await commitDbToGitHub(
+              merged.db,
+              repo,
+              branch,
+              token,
+              latestHead,
+              `Sync: ${liveTxCount} tx, ${liveValCount} snapshots`,
+              onProgress,
+            );
+          } else {
+            throw err;
+          }
         }
+        pushed = true;
       }
-      pushed = true;
-    }
 
-    merged.db.settings.github = {
-      ...cfg,
-      lastPullAt: now,
-      lastBackupAt: pushed ? now : cfg.lastBackupAt,
-      lastSyncedSha: finalSha,
-    };
-    await saveDb(merged.db, { markDirty: false });
-    emit({
-      status: "synced",
-      lastBackupAt: merged.db.settings.github.lastBackupAt,
-      lastPullAt: now,
-      lastSyncedSha: finalSha,
-    });
-
-    if (pushed && merged.remoteChanges > 0) {
-      return {
-        status: "merged_and_pushed",
-        remoteChanges: merged.remoteChanges,
-        localPushed: merged.localChangesToPush,
-        sha: finalSha,
-        message: `Pulled ${merged.remoteChanges} update${merged.remoteChanges === 1 ? "" : "s"} & pushed local edits`,
+      const freshLocal = await loadDb();
+      const editedDuringSync = (freshLocal.settings.lastModifiedAt ?? 0) > uploadStart;
+      const finalDb = editedDuringSync ? mergeDb(freshLocal, merged.db).db : merged.db;
+      finalDb.settings.github = {
+        ...cfg,
+        lastPullAt: now,
+        lastBackupAt: pushed ? (editedDuringSync ? uploadStart : Date.now()) : cfg.lastBackupAt,
+        lastSyncedSha: finalSha,
       };
-    }
-    if (pushed) {
-      return {
-        status: "merged_and_pushed",
+      if (editedDuringSync) {
+        finalDb.settings.lastModifiedAt = freshLocal.settings.lastModifiedAt;
+        reschedule = true;
+      }
+      await saveDb(finalDb, { markDirty: false });
+      emit({
+        status: editedDuringSync ? "pending" : "synced",
+        lastBackupAt: finalDb.settings.github.lastBackupAt,
+        lastPullAt: now,
+        lastSyncedSha: finalSha,
+      });
+
+      if (pushed && merged.remoteChanges > 0) {
+        result = {
+          status: "merged_and_pushed",
+          remoteChanges: merged.remoteChanges,
+          localPushed: merged.localChangesToPush,
+          sha: finalSha,
+          message: `Pulled ${merged.remoteChanges} update${merged.remoteChanges === 1 ? "" : "s"} & pushed local edits`,
+        };
+        return;
+      }
+      if (pushed) {
+        result = {
+          status: "merged_and_pushed",
+          remoteChanges: 0,
+          localPushed: merged.localChangesToPush,
+          sha: finalSha,
+          message: "Pushed local changes to GitHub",
+        };
+        return;
+      }
+      if (merged.remoteChanges > 0) {
+        result = {
+          status: "pulled",
+          remoteChanges: merged.remoteChanges,
+          localPushed: 0,
+          sha: finalSha,
+          message: `Pulled ${merged.remoteChanges} update${merged.remoteChanges === 1 ? "" : "s"} from GitHub`,
+        };
+        return;
+      }
+      result = {
+        status: "up_to_date",
         remoteChanges: 0,
-        localPushed: merged.localChangesToPush,
-        sha: finalSha,
-        message: "Pushed local changes to GitHub",
-      };
-    }
-    if (merged.remoteChanges > 0) {
-      return {
-        status: "pulled",
-        remoteChanges: merged.remoteChanges,
         localPushed: 0,
         sha: finalSha,
-        message: `Pulled ${merged.remoteChanges} update${merged.remoteChanges === 1 ? "" : "s"} from GitHub`,
+        message: "Up to date",
       };
+    } catch (err) {
+      thrown = err;
+      const msg = err instanceof Error ? err.message : "GitHub pull failed";
+      if (cfg?.connected) {
+        emit({
+          status: "error",
+          lastBackupAt: cfg.lastBackupAt,
+          lastPullAt: cfg.lastPullAt,
+          lastSyncedSha: cfg.lastSyncedSha,
+          error: msg,
+        });
+      }
+    } finally {
+      inFlight = false;
+      activeSync = null;
     }
-    return {
-      status: "up_to_date",
-      remoteChanges: 0,
-      localPushed: 0,
-      sha: finalSha,
-      message: "Up to date",
-    };
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : "GitHub pull failed";
-    emit({
-      status: "error",
-      lastBackupAt: cfg.lastBackupAt,
-      lastPullAt: cfg.lastPullAt,
-      lastSyncedSha: cfg.lastSyncedSha,
-      error: msg,
-    });
-    throw err;
-  } finally {
-    inFlight = false;
+  })();
+  activeSync = run;
+  await run;
+  if (thrown) throw thrown;
+  if (reschedule) {
+    await scheduleGitHubAutoBackup();
   }
+  return result;
 }
 
 /**
@@ -825,6 +869,19 @@ export async function pullFromGitHub(onProgress?: (p: GitHubProgress) => void): 
  * so a push never overwrites edits made on another device).
  */
 export async function backupToGitHub(onProgress?: (p: GitHubProgress) => void): Promise<PullResult> {
+  if (inFlight && activeSync) {
+    await activeSync.catch(() => undefined);
+    const after = await loadDb();
+    if (!hasPendingGitHubPush(after) && state.status === "synced") {
+      return {
+        status: "up_to_date",
+        remoteChanges: 0,
+        localPushed: 0,
+        sha: after.settings.github?.lastSyncedSha,
+        message: "Up to date",
+      };
+    }
+  }
   return pullFromGitHub(onProgress);
 }
 
@@ -835,49 +892,66 @@ export async function replaceFromGitHub(onProgress?: (p: GitHubProgress) => void
   transactions: number;
   valuations: number;
 }> {
-  clearDebounce();
-  const doc = await loadDb();
-  const cfg = doc.settings.github;
-  if (!cfg?.connected || !cfg.repo) throw new Error("GitHub is not connected");
-  const token = await getToken();
-  if (!token) throw new Error("GitHub token missing: reconnect in Settings");
-
-  const repo = cfg.repo;
-  const branch = cfg.branch || DEFAULT_GITHUB_BRANCH;
-  inFlight = true;
-  emit({ status: "pulling", lastBackupAt: cfg.lastBackupAt, lastPullAt: cfg.lastPullAt, lastSyncedSha: cfg.lastSyncedSha });
-
-  try {
-    onProgress?.({ stage: "pulling" });
-    const head = await getBranchHead(repo, branch, token);
-    if (!head) throw new Error(`Branch '${branch}' not found in ${repo}`);
-    const remoteDb = await fetchRemoteDb(repo, head, token);
-    if (!remoteDb) throw new Error("No Finalyzer backup (meta.json) found in this repository");
-
-    const now = Date.now();
-    remoteDb.settings.theme = doc.settings.theme;
-    remoteDb.settings.github = {
-      ...cfg,
-      lastPullAt: now,
-      lastBackupAt: now,
-      lastSyncedSha: head.commitSha,
-    };
-    await saveDb(remoteDb, { markDirty: false });
-    emit({ status: "synced", lastBackupAt: now, lastPullAt: now, lastSyncedSha: head.commitSha });
-    return {
-      transactions: remoteDb.transactions.filter((t) => !t.deletedAt).length,
-      valuations: remoteDb.valuations.filter((v) => !v.deletedAt).length,
-    };
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : "Restore failed";
-    emit({ status: "error", lastBackupAt: cfg.lastBackupAt, lastPullAt: cfg.lastPullAt, lastSyncedSha: cfg.lastSyncedSha, error: msg });
-    throw err;
-  } finally {
-    inFlight = false;
+  if (inFlight && activeSync) {
+    await activeSync.catch(() => undefined);
   }
+  if (inFlight) throw new Error("Sync already in progress");
+  clearDebounce();
+  inFlight = true;
+
+  let restored = { transactions: 0, valuations: 0 };
+  let thrown: unknown = null;
+  const run = (async () => {
+    let cfg: AppSettings["github"] | undefined;
+    try {
+      const doc = await loadDb();
+      cfg = doc.settings.github;
+      if (!cfg?.connected || !cfg.repo) throw new Error("GitHub is not connected");
+      const token = await getToken();
+      if (!token) throw new Error("GitHub token missing: reconnect in Settings");
+
+      const repo = cfg.repo;
+      const branch = cfg.branch || DEFAULT_GITHUB_BRANCH;
+      emit({ status: "pulling", lastBackupAt: cfg.lastBackupAt, lastPullAt: cfg.lastPullAt, lastSyncedSha: cfg.lastSyncedSha });
+
+      onProgress?.({ stage: "pulling" });
+      const head = await getBranchHead(repo, branch, token);
+      if (!head) throw new Error(`Branch '${branch}' not found in ${repo}`);
+      const remoteDb = await fetchRemoteDb(repo, head, token);
+      if (!remoteDb) throw new Error("No Finalyzer backup (meta.json) found in this repository");
+
+      const now = Date.now();
+      remoteDb.settings.theme = doc.settings.theme;
+      remoteDb.settings.github = {
+        ...cfg,
+        lastPullAt: now,
+        lastBackupAt: now,
+        lastSyncedSha: head.commitSha,
+      };
+      await saveDb(remoteDb, { markDirty: false });
+      emit({ status: "synced", lastBackupAt: now, lastPullAt: now, lastSyncedSha: head.commitSha });
+      restored = {
+        transactions: remoteDb.transactions.filter((t) => !t.deletedAt).length,
+        valuations: remoteDb.valuations.filter((v) => !v.deletedAt).length,
+      };
+    } catch (err) {
+      thrown = err;
+      const msg = err instanceof Error ? err.message : "Restore failed";
+      if (cfg?.connected) {
+        emit({ status: "error", lastBackupAt: cfg.lastBackupAt, lastPullAt: cfg.lastPullAt, lastSyncedSha: cfg.lastSyncedSha, error: msg });
+      }
+    } finally {
+      inFlight = false;
+      activeSync = null;
+    }
+  })();
+  activeSync = run;
+  await run;
+  if (thrown) throw thrown;
+  return restored;
 }
 
-async function runSilentSync(): Promise<void> {
+export async function maybeGitHubAutoBackup(): Promise<void> {
   if (inFlight) return;
   const doc = await loadDb();
   if (!doc.settings.github?.connected) {
@@ -893,11 +967,17 @@ async function runSilentSync(): Promise<void> {
     });
     return;
   }
+  if (inFlight) return;
+  clearDebounce();
   try {
     await pullFromGitHub();
   } catch {
     // Error state already emitted by pullFromGitHub
   }
+}
+
+async function runSilentSync(): Promise<void> {
+  await maybeGitHubAutoBackup();
 }
 
 export async function scheduleGitHubAutoBackup(): Promise<void> {
@@ -939,13 +1019,18 @@ export function initGitHubAutoBackup(): () => void {
   };
 
   const onVisibility = () => {
-    if (typeof document !== "undefined" && !document.hidden) {
+    if (typeof document !== "undefined") {
       void runSilentSync();
     }
   };
 
+  const onPageHide = () => {
+    void runSilentSync();
+  };
+
   if (typeof window !== "undefined") {
     window.addEventListener("online", onOnline);
+    window.addEventListener("pagehide", onPageHide);
   }
   if (typeof document !== "undefined") {
     document.addEventListener("visibilitychange", onVisibility);
@@ -966,7 +1051,10 @@ export function initGitHubAutoBackup(): () => void {
   return () => {
     unsubDirty();
     clearDebounce();
-    if (typeof window !== "undefined") window.removeEventListener("online", onOnline);
+    if (typeof window !== "undefined") {
+      window.removeEventListener("online", onOnline);
+      window.removeEventListener("pagehide", onPageHide);
+    }
     if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onVisibility);
   };
 }

@@ -14,6 +14,7 @@ import {
   DEFAULT_UPDATE_MANIFEST_URL,
   dispatchHardwareBack,
   initPlatform,
+  maybeGitHubAutoBackup,
   type UpdateCheckResult,
   type UpdateProgress,
 } from "@finalyzer/app";
@@ -38,7 +39,9 @@ interface AppUpdaterNativePlugin {
 const AppUpdater = registerPlugin<AppUpdaterNativePlugin>("AppUpdater");
 
 const DB_PATH = "finalyzer-db.json";
+const DB_TMP_PATH = "finalyzer-db.json.tmp";
 const isNative = Capacitor.isNativePlatform();
+let writeQueue: Promise<void> = Promise.resolve();
 
 function base64ToBytes(b64: string): Uint8Array {
   const clean = b64.includes(",") ? b64.split(",").pop()! : b64;
@@ -55,6 +58,7 @@ function bytesToUtf8(bytes: Uint8Array): string {
 initPlatform({
   storage: {
     readRaw: async () => {
+      await writeQueue.catch(() => undefined);
       if (isNative) {
         try {
           const r = await Filesystem.readFile({
@@ -69,17 +73,38 @@ initPlatform({
       }
       return localStorage.getItem(DB_PATH);
     },
-    writeRaw: async (json) => {
-      if (isNative) {
-        await Filesystem.writeFile({
-          path: DB_PATH,
-          data: json,
-          directory: Directory.Data,
-          encoding: Encoding.UTF8,
+    writeRaw: (json) => {
+      const next = writeQueue
+        .catch(() => undefined)
+        .then(async () => {
+          if (isNative) {
+            try {
+              await Filesystem.writeFile({
+                path: DB_TMP_PATH,
+                data: json,
+                directory: Directory.Data,
+                encoding: Encoding.UTF8,
+              });
+              await Filesystem.rename({
+                from: DB_TMP_PATH,
+                to: DB_PATH,
+                directory: Directory.Data,
+                toDirectory: Directory.Data,
+              });
+            } catch {
+              await Filesystem.writeFile({
+                path: DB_PATH,
+                data: json,
+                directory: Directory.Data,
+                encoding: Encoding.UTF8,
+              });
+            }
+          } else {
+            localStorage.setItem(DB_PATH, json);
+          }
         });
-      } else {
-        localStorage.setItem(DB_PATH, json);
-      }
+      writeQueue = next;
+      return next;
     },
   },
   secrets: {
@@ -216,6 +241,10 @@ CapApp.addListener("backButton", () => {
   if (!dispatchHardwareBack()) {
     void CapApp.exitApp();
   }
+});
+
+CapApp.addListener("appStateChange", () => {
+  void maybeGitHubAutoBackup();
 });
 
 ReactDOM.createRoot(document.getElementById("root")!).render(

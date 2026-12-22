@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { DownloadCloud, Sparkles, X } from "lucide-react";
+import { maybeGitHubAutoBackup } from "../data/github";
 import { getPlatform, type UpdateCheckResult, type UpdateProgress } from "../platform";
 import { useBackHandler } from "../utils/backStack";
 
@@ -24,6 +25,7 @@ export function UpdateModal({ info, onClose }: UpdateModalProps) {
     setInstalling(true);
     setProgress({ stage: "downloading", percent: 0 });
     try {
+      await maybeGitHubAutoBackup().catch(() => undefined);
       await updater.installUpdate(info, (p) => setProgress(p));
       // For OTA, WebView reloads automatically; for APK, Android's system update sheet takes over
       if (info.mode === "apk") {
