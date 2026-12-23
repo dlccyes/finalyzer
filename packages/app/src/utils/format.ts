@@ -14,6 +14,17 @@ export function shortMoney(v: number, symbol = "$"): string {
   return `${s}${symbol}${Math.round(a)}`;
 }
 
+/** Amount with an explicit + or minus sign */
+export function signed(v: number, fmt: (n: number) => string): string {
+  return v === 0 ? fmt(0) : `${v > 0 ? "+" : "−"}${fmt(Math.abs(v))}`;
+}
+
+export function fmtUsDate(iso: string): string {
+  const [y, m, d] = iso.split("-");
+  if (!y || !m || !d) return iso;
+  return `${Number(m)}/${Number(d)}/${y}`;
+}
+
 export function pct(a: number, b: number): number {
   return b ? (a / b) * 100 : 0;
 }

@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { Plus, Trash2, Edit2, CalendarCheck, X, Layers, Users, ChevronDown, ChevronRight, GripVertical, ArrowUpDown, Check, SlidersHorizontal } from "lucide-react";
 import {
+  accountBalanceSeries,
   computeAccountRunningBalances,
   computeBalances,
   equityAccountIds,
@@ -30,6 +31,7 @@ import { PickerField, PickerSheet, PillSelector } from "../components/PickerShee
 import { AccountPickerSheet, ASSET_GROUP_TYPES, groupTypeIcon } from "../components/AccountPickerSheet";
 import { AccountGroupManagerSheet } from "../components/AccountGroupManagerSheet";
 import { OwnerManagerSheet } from "../components/OwnerManagerSheet";
+import { AccountTrends, type ChartWindow } from "../components/AccountTrends";
 import { EquityDetailSheet } from "../components/EquityDetailSheet";
 import { CategoryManagerPanel } from "../components/CategoryManagerSheet";
 import { TransactionSheet } from "../components/TransactionSheet";
@@ -72,6 +74,7 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
   const [accOwnerFilter, setAccOwnerFilter] = useState<string>("all");
   const [inspectAccountId, setInspectAccountId] = useState<string | null>(null);
   const [inspectTxLimit, setInspectTxLimit] = useState(120);
+  const [inspectWindow, setInspectWindow] = useState<ChartWindow>("MAX");
   const [editingTx, setEditingTx] = useState<Transaction | "new" | null>(null);
 
   // Account editing modal
@@ -313,6 +316,13 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
     if (!inspectAccountId) return [];
     return computeAccountRunningBalances(db, inspectAccountId);
   }, [db, inspectAccountId]);
+  // A linked debit card has no money of its own: chart the account behind it, like the balance shown
+  const inspectedChartId =
+    (inspectedItem?.isDebitRolled && inspectedItem.account.linkedAccountId) || inspectAccountId;
+  const inspectedPoints = useMemo(
+    () => (inspectedChartId ? accountBalanceSeries(db, inspectedChartId) : []),
+    [db, inspectedChartId],
+  );
   const visibleInspectedRows = useMemo(
     () => inspectedRows.slice(0, inspectTxLimit),
     [inspectedRows, inspectTxLimit],
@@ -490,6 +500,7 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
                           onClick={() => {
                             if (!reorderAccountsMode) {
                               setInspectTxLimit(120);
+                              setInspectWindow("MAX");
                               setInspectAccountId(item.account.id);
                             }
                           }}
@@ -744,6 +755,17 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
               </button>
             </div>
             <div className="modal-body">
+              <AccountTrends
+                key={inspectedItem.account.id}
+                db={db}
+                account={inspectedItem.account}
+                points={inspectedPoints}
+                rateToMain={inspectedItem.isDebitRolled ? inspectedItem.linkedCurrency?.rateToMain : undefined}
+                label="Balance"
+                emptyText="No balance history yet."
+                windowKey={inspectWindow}
+                onWindowChange={setInspectWindow}
+              />
               {inspectedRows.length === 0 ? (
                 <p className="muted-sm" style={{ textAlign: "center", padding: 20 }}>
                   No transactions on this account yet.

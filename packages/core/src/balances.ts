@@ -174,6 +174,15 @@ export function computeBalances(db: FinDb, includeAll = false): BalancesSummary 
   };
 }
 
+/** Balance of one account at the end of each day it changed, oldest first, in its own currency. */
+export function accountBalanceSeries(db: FinDb, accountId: string): Array<{ date: string; value: number }> {
+  const byDay = new Map<string, number>();
+  for (const { tx, balanceAfter } of computeAccountRunningBalances(db, accountId).reverse()) {
+    byDay.set(tx.date, balanceAfter);
+  }
+  return [...byDay].map(([date, value]) => ({ date, value }));
+}
+
 /**
  * Compute transactions for a single account (including rolled-up linked debit cards
  * for checking/bank accounts) with the exact running balance immediately after each

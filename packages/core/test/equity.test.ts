@@ -1,15 +1,18 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
+  accountBalanceSeries,
+  accountTransferStats,
   buildAccountingDataset,
   buildEquityMoves,
   buildNetWorthSeries,
   computeAccountRunningBalances,
   computeBalances,
   computeEquityPositions,
-  equityTransferStats,
   createEmptyDb,
+  equityGainSince,
   mergeDb,
+  groupValuations,
   migrateEquityAccounts,
   transferKind,
   type FinDb,
@@ -253,7 +256,7 @@ describe("equity accounts", () => {
     tx(db, "2026-02-08", "transfer", 200, { toAccountId: "acc_checking" });
     tx(db, "2026-02-09", "transfer", 700, { accountId: "fid", accountLeg: "equity", toAccountId: "rh", toAccountLeg: "equity" });
     tx(db, "2026-02-10", "income", 99, {}); // not a transfer
-    const stats = (from: string, to: string) => equityTransferStats(db, "rh", buildEquityMoves(db).get("rh")!, from, to);
+    const stats = (from: string, to: string) => accountTransferStats(db, "rh", from, to);
     const s = stats("2026-02-01", "2026-02-28");
     assert.deepEqual(s.in, [
       { accountId: "fid", leg: "equity", amount: 700, count: 1 },
@@ -262,6 +265,46 @@ describe("equity accounts", () => {
     assert.deepEqual(s.out, [{ accountId: "acc_checking", leg: "cash", amount: 200, count: 1 }]);
     assert.deepEqual([s.totalIn, s.totalOut, s.bought, s.sold], [1250, 200, { amount: 400, count: 1 }, { amount: 120, count: 1 }]);
     assert.equal(stats("", "2026-12-31").totalIn, 2250);
+  });
+
+  it("limits the gain to a period", () => {
+    const db = baseDb();
+    deposit(db, "2026-01-02", 1000);
+    buy(db, "2026-01-03", 1000);
+    snap(db, "rh", "2026-01-31", 1100);
+    deposit(db, "2026-02-10", 500);
+    buy(db, "2026-02-11", 500);
+    snap(db, "rh", "2026-02-28", 1650);
+    const moves = buildEquityMoves(db).get("rh")!;
+    const since = (start: string | null) => equityGainSince(0, moves, groupValuations(db.valuations).get("rh")!, start);
+    assert.equal(since(null), 150);
+    assert.equal(since("2026-01-01"), 150);
+    assert.equal(since("2026-01-31"), 50); // money added in February is not a gain
+    assert.equal(since("2026-02-15"), 50);
+    assert.equal(since("2026-02-28"), null); // no snapshot since then
+  });
+
+  it("tracks balance and transfers of regular accounts and their debit cards", () => {
+    const db = baseDb();
+    db.accounts.push({ id: "dc", groupId: "grp_debit", name: "Card", currencyId: "cur_usd", openingBalance: 0, linkedAccountId: "acc_checking", status: "active", order: 9, updatedAt: 1000 });
+    const opening = db.accounts.find((a) => a.id === "acc_checking")!.openingBalance;
+    deposit(db, "2026-01-05", 100);
+    deposit(db, "2026-01-05", 40);
+    tx(db, "2026-01-07", "transfer", 25, { accountId: "dc", toAccountId: "rh" });
+    tx(db, "2026-01-08", "transfer", 60, { accountId: "rh", toAccountId: "acc_checking" });
+    tx(db, "2026-01-09", "transfer", 5, { accountId: "acc_checking", toAccountId: "dc" }); // stays in the account
+    assert.deepEqual(accountBalanceSeries(db, "acc_checking"), [
+      { date: "2026-01-05", value: opening - 140 },
+      { date: "2026-01-07", value: opening - 165 },
+      { date: "2026-01-08", value: opening - 105 },
+      { date: "2026-01-09", value: opening - 105 },
+    ]);
+    const bank = accountTransferStats(db, "acc_checking", "", "2026-12-31");
+    assert.deepEqual(bank.out, [{ accountId: "rh", leg: "cash", amount: 165, count: 3 }]);
+    assert.deepEqual(bank.in, [{ accountId: "rh", leg: "cash", amount: 60, count: 1 }]);
+    const card = accountTransferStats(db, "dc", "", "2026-12-31");
+    assert.deepEqual(card.out, [{ accountId: "rh", leg: "cash", amount: 25, count: 1 }]);
+    assert.deepEqual(card.in, [{ accountId: "acc_checking", leg: "cash", amount: 5, count: 1 }]);
   });
 
   it("counts a debit card linked to an equity account as its cash", () => {

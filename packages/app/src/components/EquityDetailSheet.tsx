@@ -1,17 +1,14 @@
 import { useMemo, useState } from "react";
-import type { EChartsCoreOption } from "echarts";
 import { ArrowLeft, Pencil, Plus, PlusCircle, Settings, SlidersHorizontal, Trash2, X } from "lucide-react";
 import {
-  addDaysIso,
   buildEquityMoves,
   computeAccountRunningBalances,
   equityGains,
+  equityGainSince,
   equityPositionAt,
-  equityTransferStats,
   groupValuations,
   openingBalances,
   resolveEquityKind,
-  shiftMonths,
   todayIso,
   TRANSFER_KIND_LABELS,
   transferKind,
@@ -19,16 +16,12 @@ import {
   type Account,
   type FinDb,
   type Transaction,
-  type TransferLine,
   type Valuation,
 } from "@finalyzer/core";
 import { deleteValuation, upsertValuation } from "../data/db";
-import { EChart, cssVar } from "./EChart";
-import { shortMoney, usd } from "../utils/format";
+import { AccountTrends, periodEnd, windowStart, type ChartWindow } from "./AccountTrends";
+import { fmtUsDate, signed, usd } from "../utils/format";
 import { useBackHandler } from "../utils/backStack";
-
-type ChartWindow = "1W" | "1M" | "MTD" | "6M" | "YTD" | "1Y" | "3Y" | "5Y" | "MAX";
-const CHART_WINDOWS: ChartWindow[] = ["1W", "1M", "MTD", "6M", "YTD", "1Y", "3Y", "5Y", "MAX"];
 
 interface EquityDetailSheetProps {
   db: FinDb;
@@ -39,40 +32,6 @@ interface EquityDetailSheetProps {
   onAddTx: () => void;
   onEditTx: (tx: Transaction) => void;
   onClose: () => void;
-}
-
-function fmtUsDate(iso: string): string {
-  const [y, m, d] = iso.split("-");
-  if (!y || !m || !d) return iso;
-  return `${Number(m)}/${Number(d)}/${y}`;
-}
-
-function fmtAxisDate(iso: string, spanDays: number): string {
-  const dt = new Date(`${iso}T00:00:00Z`);
-  if (Number.isNaN(dt.getTime())) return iso;
-  if (spanDays > 500) {
-    return dt.toLocaleString("en-US", { timeZone: "UTC", month: "short", year: "2-digit" });
-  }
-  return dt.toLocaleString("en-US", { timeZone: "UTC", month: "short", day: "numeric" });
-}
-
-/** First day of a chart period; null for the whole history. */
-function windowStart(key: ChartWindow, endDate: string): string | null {
-  switch (key) {
-    case "1W": return addDaysIso(endDate, -7);
-    case "1M": return shiftMonths(endDate, -1);
-    case "MTD": return `${endDate.slice(0, 7)}-01`;
-    case "6M": return shiftMonths(endDate, -6);
-    case "YTD": return `${endDate.slice(0, 4)}-01-01`;
-    case "1Y": return shiftMonths(endDate, -12);
-    case "3Y": return shiftMonths(endDate, -36);
-    case "5Y": return shiftMonths(endDate, -60);
-    default: return null;
-  }
-}
-
-function signed(v: number, fmt: (n: number) => string): string {
-  return v === 0 ? fmt(0) : `${v > 0 ? "+" : "−"}${fmt(Math.abs(v))}`;
 }
 
 export function EquityDetailSheet({
@@ -129,16 +88,13 @@ export function EquityDetailSheet({
   const catById = useMemo(() => new Map(db.categories.map((x) => [x.id, x])), [db.categories]);
   const accById = useMemo(() => new Map(db.accounts.map((x) => [x.id, x])), [db.accounts]);
   const latest = ascVals[ascVals.length - 1] ?? null;
-  const today = todayIso();
-  const endDate = latest && latest.date > today ? latest.date : today;
-  // Same period as the chart, so changing it updates both
-  const periodStart = windowStart(windowKey, endDate);
-  const transfers = useMemo(
-    () => equityTransferStats(db, account.id, moves, periodStart ?? "", endDate),
-    [db, account.id, moves, periodStart, endDate],
+  // Same period as the chart and transfers below
+  const periodStart = windowStart(windowKey, periodEnd(latest?.date));
+  const gain = useMemo(
+    () => equityGainSince(opening, moves, ascVals, periodStart),
+    [opening, moves, ascVals, periodStart],
   );
-  const transferCount = [...transfers.in, ...transfers.out].reduce((n, l) => n + l.count, 0);
-  const internalCount = transfers.bought.count + transfers.sold.count;
+  const points = useMemo(() => ascVals.map((v) => ({ date: v.date, value: valuationNet(v) })), [ascVals]);
 
   const txLabel = (tx: Transaction): string => {
     if (tx.type === "transfer") {
@@ -153,106 +109,6 @@ export function EquityDetailSheet({
     if (!cat) return tx.type === "adjust_in" || tx.type === "adjust_out" ? "Adjust" : "(None)";
     return parent ? `${parent.name} › ${cat.name}` : cat.name;
   };
-
-  const chartOption: EChartsCoreOption | null = useMemo(() => {
-    if (ascVals.length === 0) return null;
-    const startDate = windowStart(windowKey, endDate) ?? ascVals[0].date;
-
-    const pts: Array<[number, number]> = [];
-    // Baseline point before/at startDate
-    let baseline: number | null = null;
-    for (const v of ascVals) {
-      if (v.date <= startDate) {
-        baseline = Math.round(valuationNet(v) * rate * 100) / 100;
-      } else {
-        break;
-      }
-    }
-    if (baseline !== null) {
-      pts.push([Date.parse(`${startDate}T00:00:00Z`), baseline]);
-    }
-    for (const v of ascVals) {
-      if (v.date > startDate || (windowKey === "MAX" && pts.length === 0)) {
-        const net = Math.round(valuationNet(v) * rate * 100) / 100;
-        pts.push([Date.parse(`${v.date}T00:00:00Z`), net]);
-      }
-    }
-    if (pts.length === 0 && latest) {
-      pts.push([Date.parse(`${latest.date}T00:00:00Z`), Math.round(valuationNet(latest) * rate * 100) / 100]);
-    }
-    // Extend final step horizontally to endDate
-    const endTs = Date.parse(`${endDate}T00:00:00Z`);
-    if (pts.length > 0 && pts[pts.length - 1][0] < endTs) {
-      pts.push([endTs, pts[pts.length - 1][1]]);
-    }
-
-    const spanDays = pts.length >= 2 ? (pts[pts.length - 1][0] - pts[0][0]) / 86_400_000 : 30;
-    const muted = cssVar("--muted") || "#8f9db0";
-    const ink = cssVar("--ink") || "#ecf1f8";
-    const surface = cssVar("--surface") || "#171d26";
-    const rule = cssVar("--rule") || "#283242";
-    const grid = cssVar("--grid") || "rgba(255,255,255,0.08)";
-
-    return {
-      grid: { left: 8, right: 12, top: 14, bottom: 4, containLabel: true },
-      tooltip: {
-        trigger: "axis",
-        confine: true,
-        backgroundColor: surface,
-        borderColor: rule,
-        textStyle: { color: ink, fontSize: 12 },
-        formatter: (ps: Array<{ value: [number, number] }>) => {
-          const item = ps[0]?.value;
-          if (!item) return "";
-          const iso = new Date(item[0]).toISOString().slice(0, 10);
-          return `<b>${fmtUsDate(iso)}</b><br/>Value: ${usd(item[1])}`;
-        },
-      },
-      xAxis: {
-        type: "time",
-        axisLine: { lineStyle: { color: rule } },
-        axisTick: { show: true, lineStyle: { color: rule } },
-        axisLabel: {
-          color: muted,
-          fontSize: 10.5,
-          formatter: (val: number) => fmtAxisDate(new Date(val).toISOString().slice(0, 10), spanDays),
-        },
-        splitLine: { show: false },
-      },
-      yAxis: {
-        type: "value",
-        axisLine: { show: true, lineStyle: { color: rule } },
-        axisLabel: { color: muted, fontSize: 10.5, formatter: (v: number) => shortMoney(v) },
-        splitLine: { lineStyle: { color: grid } },
-      },
-      series: [
-        {
-          type: "line",
-          step: "end",
-          showSymbol: false,
-          symbolSize: 6,
-          lineStyle: { color: "#74b2d4", width: 1.75 },
-          itemStyle: { color: "#74b2d4" },
-          areaStyle: { color: "rgba(116, 178, 212, 0.22)" },
-          data: pts,
-        },
-      ],
-    };
-  }, [ascVals, windowKey, endDate, latest, rate]);
-
-  const flowRow = (key: string, prefix: "From" | "To", l: TransferLine) => (
-    <div key={key} className="snap-flow-row">
-      <div>
-        {prefix} {accById.get(l.accountId)?.name ?? "?"}
-        <div className="muted-sm">
-          {l.leg} · {l.count}×
-        </div>
-      </div>
-      <span className={`mono ${prefix === "From" ? "amt-inc" : "amt-exp"}`}>
-        {signed(prefix === "From" ? l.amount : -l.amount, (n) => money(n, 2))}
-      </span>
-    </div>
-  );
 
   const openChangeModal = () => {
     setValModal({
@@ -347,11 +203,11 @@ export function EquityDetailSheet({
                 <span className="val">{money(position.equity)}</span>
               </div>
               <div className="strip-cell">
-                <span className="eyebrow">Gain</span>
+                <span className="eyebrow">Gain{windowKey !== "MAX" && ` (${windowKey})`}</span>
                 <span
-                  className={`val ${position.gain === null ? "" : position.gain < 0 ? "amt-exp" : "amt-inc"}`}
+                  className={`val ${gain === null || gain === 0 ? "" : gain < 0 ? "amt-exp" : "amt-inc"}`}
                 >
-                  {position.gain === null ? "Needs snapshot" : signed(position.gain, money)}
+                  {gain === null ? (latest ? "No snapshot" : "Needs snapshot") : signed(gain, money)}
                 </span>
               </div>
             </div>
@@ -372,82 +228,14 @@ export function EquityDetailSheet({
             )}
           </div>
 
-          {/* Step-area chart + period selector */}
-          <div className="card snap-chart-card">
-            {chartOption ? (
-              <EChart option={chartOption} height={210} />
-            ) : (
-              <p className="muted-sm" style={{ textAlign: "center", padding: "28px 8px" }}>
-                No snapshots yet. Tap <strong>UPDATE</strong> to record the market value.
-              </p>
-            )}
-            <div className="snap-win-bar">
-              {CHART_WINDOWS.map((w) => (
-                <button
-                  key={w}
-                  type="button"
-                  className={windowKey === w ? "active" : ""}
-                  onClick={() => setWindowKey(w)}
-                >
-                  {w}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="card snap-flow-card">
-            <div className="snap-flow-head">
-              <h4 className="section-mini-title">Transfers</h4>
-              <span className="muted-sm tabular">
-                {periodStart ? `${fmtUsDate(periodStart)} – ${fmtUsDate(endDate)}` : "All time"}
-              </span>
-            </div>
-            {transferCount === 0 ? (
-              <p className="muted-sm">No transfers with other accounts in this period.</p>
-            ) : (
-              <>
-                <div className="summary-strip">
-                  <div className="strip-cell">
-                    <span className="eyebrow">In</span>
-                    <span className="val amt-inc">{money(transfers.totalIn)}</span>
-                  </div>
-                  <div className="strip-cell">
-                    <span className="eyebrow">Out</span>
-                    <span className="val amt-exp">{money(transfers.totalOut)}</span>
-                  </div>
-                  <div className="strip-cell">
-                    <span className="eyebrow">Net</span>
-                    <span className="val">{signed(transfers.totalIn - transfers.totalOut, money)}</span>
-                  </div>
-                </div>
-                {transfers.in.map((l) => flowRow(`in-${l.accountId}-${l.leg}`, "From", l))}
-                {transfers.out.map((l) => flowRow(`out-${l.accountId}-${l.leg}`, "To", l))}
-              </>
-            )}
-            <h4 className="section-mini-title snap-flow-sub">Internal (cash ↔ equity)</h4>
-            {internalCount === 0 ? (
-              <p className="muted-sm">No buys or sells in this period.</p>
-            ) : (
-              <>
-                {(
-                  [
-                    ["Bought", "cash to equity", transfers.bought],
-                    ["Sold", "equity to cash", transfers.sold],
-                  ] as const
-                ).map(([label, detail, side]) => (
-                  <div key={label} className="snap-flow-row">
-                    <div>
-                      {label}
-                      <div className="muted-sm">
-                        {detail} · {side.count}×
-                      </div>
-                    </div>
-                    <span className="mono">{money(side.amount, 2)}</span>
-                  </div>
-                ))}
-              </>
-            )}
-          </div>
+          <AccountTrends
+            db={db}
+            account={account}
+            points={points}
+            emptyText="No snapshots yet. Tap UPDATE to record the market value."
+            windowKey={windowKey}
+            onWindowChange={setWindowKey}
+          />
 
           <div className="snap-hist-head">
             <div className="seg-tabs">

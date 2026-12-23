@@ -113,12 +113,18 @@ export function openingBalances(db: Pick<FinDb, "accounts" | "assetGroups">): Ma
 
 /** Every cash and equity move per equity account (linked debit cards included), oldest first. */
 export function buildEquityMoves(db: FinDb): Map<string, EquityMove[]> {
-  const equityIds = equityAccountIds(db);
+  return collectMoves(db, equityAccountIds(db), debitTargets(db));
+}
+
+function collectMoves(
+  db: FinDb,
+  accountIds: Iterable<string>,
+  debitTarget: Map<string, string>,
+): Map<string, EquityMove[]> {
   const curById = new Map(db.currencies.filter((c) => !c.deletedAt).map((c) => [c.id, c]));
   const accById = new Map(db.accounts.filter((a) => !a.deletedAt).map((a) => [a.id, a]));
   const out = new Map<string, EquityMove[]>();
-  for (const id of equityIds) out.set(id, []);
-  const debitTarget = debitTargets(db);
+  for (const id of accountIds) out.set(id, []);
 
   const push = (accountId: string, tx: Transaction, leg: EquityLeg, amount: number) =>
     out.get(debitTarget.get(accountId) ?? accountId)?.push({ tx, date: tx.date, leg, amount });
@@ -237,6 +243,22 @@ export function equityPositionAt(
   };
 }
 
+/**
+ * Gain made after `start` (null = since the beginning), in the account's currency.
+ * Null when no snapshot falls in the period, since only snapshots show what the market did.
+ */
+export function equityGainSince(
+  openingBalance: number,
+  moves: EquityMove[],
+  valuations: Valuation[],
+  start: string | null,
+): number | null {
+  const now = equityPositionAt(openingBalance, moves, valuations);
+  if (start === null || now.gain === null) return now.gain;
+  if (now.asOf! <= start) return null;
+  return r2(now.gain - (equityPositionAt(openingBalance, moves, valuations, start).gain ?? 0));
+}
+
 /** Current position of every equity account, in each account's currency. */
 export function computeEquityPositions(db: FinDb, date?: string): Map<string, EquityPosition> {
   const moves = buildEquityMoves(db);
@@ -305,15 +327,12 @@ export interface TransferStats {
   sold: { amount: number; count: number };
 }
 
-/** Transfers of one equity account from `from` to `to` (inclusive), in the account's currency. */
-export function equityTransferStats(
-  db: FinDb,
-  accountId: string,
-  moves: EquityMove[],
-  from: string,
-  to: string,
-): TransferStats {
+/** Transfers of any account from `from` to `to` (inclusive), in the account's currency. */
+export function accountTransferStats(db: FinDb, accountId: string, from: string, to: string): TransferStats {
   const debit = debitTargets(db);
+  // A debit card's own page counts what went through the card, not all of the account behind it
+  debit.delete(accountId);
+  const moves = collectMoves(db, [accountId], debit).get(accountId) ?? [];
   const ways = { in: new Map<string, TransferLine>(), out: new Map<string, TransferLine>() };
   const bought = { amount: 0, count: 0 };
   const sold = { amount: 0, count: 0 };
