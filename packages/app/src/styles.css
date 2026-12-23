@@ -2841,6 +2841,26 @@ textarea {
   text-overflow: ellipsis;
 }
 
+/* The full account name always shows; the Cash/Equity switch drops below when both don't fit */
+.mm-acc-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+}
+
+.mm-acc-main > :first-child {
+  flex: 1 1 auto;
+}
+
+.mm-acc-main .mm-field-text,
+.leg-row .picker-row-label {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .mm-acc-line {
   justify-content: space-between;
 }
@@ -3756,9 +3776,7 @@ body.is-reordering {
 }
 
 .snap-detail-title {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
 }
 
 .snap-gear-btn {
@@ -4778,7 +4796,6 @@ input.no-native-clear::-webkit-search-decoration {
 .leg-toggle {
   display: inline-flex;
   flex-shrink: 0;
-  margin-left: auto;
   padding: 2px;
   border-radius: 8px;
   background: var(--surface-2);

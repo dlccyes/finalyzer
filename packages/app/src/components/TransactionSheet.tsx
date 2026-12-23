@@ -640,10 +640,12 @@ export function TransactionSheet({
           >
             <span className="mm-form-label">{type === "transfer" ? "From" : "Account"}</span>
             <div className="mm-form-field mm-acc-line">
-              <span className={selectedAccount ? "mm-field-text" : "mm-field-placeholder"}>
-                {selectedAccount?.name || "Select account"}
+              <span className="mm-acc-main">
+                <span className={selectedAccount ? "mm-field-text" : "mm-field-placeholder"}>
+                  {selectedAccount?.name || "Select account"}
+                </span>
+                {equityIds.has(accountId) && <LegToggle leg={fromLeg} onChange={setAccountLeg} />}
               </span>
-              {equityIds.has(accountId) && <LegToggle leg={fromLeg} onChange={setAccountLeg} />}
               {selectedCurrency && selectedCurrency.iso !== mainIso && (
                 <span className="badge">{selectedCurrency.iso}</span>
               )}
@@ -661,10 +663,12 @@ export function TransactionSheet({
             >
               <span className="mm-form-label">To</span>
               <div className="mm-form-field mm-acc-line">
-                <span className={selectedToAccount ? "mm-field-text" : "mm-field-placeholder"}>
-                  {selectedToAccount?.name || "Select account"}
+                <span className="mm-acc-main">
+                  <span className={selectedToAccount ? "mm-field-text" : "mm-field-placeholder"}>
+                    {selectedToAccount?.name || "Select account"}
+                  </span>
+                  {equityIds.has(toAccountId) && <LegToggle leg={toLeg} onChange={setToAccountLeg} />}
                 </span>
-                {equityIds.has(toAccountId) && <LegToggle leg={toLeg} onChange={setToAccountLeg} />}
                 {accountId && toAccountId && (
                   <button
                     type="button"
