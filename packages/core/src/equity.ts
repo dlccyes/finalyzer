@@ -186,7 +186,7 @@ export function groupValuations(valuations: Valuation[]): Map<string, Valuation[
   return out;
 }
 
-/** Total market value recorded by a snapshot: cash + equity, less margin debt. */
+/** Market value recorded by a snapshot: cash + equity (old snapshots kept margin debt separately). */
 export function valuationNet(v: Valuation): number {
   return r2(v.quantity - (v.debt || 0));
 }
@@ -199,13 +199,13 @@ function isAfterSnapshot(m: EquityMove, v: Valuation): boolean {
 export interface EquityPosition {
   /** Uninvested cash (negative = margin) */
   cash: number;
-  /** Market value of shares: last snapshot less its cash, rolled forward by later buys, sells and transfers */
+  /** Value of the shares: last snapshot's market value less its cash, rolled forward by later buys, sells and transfers */
   equity: number;
-  /** cash + equity */
+  /** Market value: cash + equity */
   total: number;
   /** Cost basis of the shares still held */
   basis: number;
-  /** equity - basis; null until the first snapshot gives a market value */
+  /** equity - basis; null until the first snapshot */
   unrealized: number | null;
   /** Gain locked in by sales with a recorded cost basis */
   realized: number;
@@ -323,7 +323,7 @@ export function averageCostBasis(
 
 export interface EquityGain {
   valuation: Valuation;
-  /** Total value at the previous snapshot (null for the first one) */
+  /** Market value at the previous snapshot (null for the first one) */
   prev: number | null;
   net: number;
   /** Net money and shares moved in since the previous snapshot */

@@ -42,7 +42,7 @@ export const ASSET_GROUP_TYPES: Array<{ value: AssetGroupType; label: string; de
   { value: "credit", label: "Credit Card", desc: "Credit cards" },
   { value: "debit", label: "Debit Card", desc: "Rolls into linked bank" },
   { value: "bank", label: "Bank", desc: "Checking & savings" },
-  { value: "equity", label: "Equity", desc: "Cash + market value (brokerage, 401k)" },
+  { value: "equity", label: "Equity", desc: "Cash + equity (brokerage, 401k)" },
   { value: "loan", label: "Loan", desc: "Loans & credit lines" },
   { value: "other", label: "Other", desc: "Virtual / gift / misc" },
 ];

@@ -1249,7 +1249,7 @@ textarea {
 
 .batch-row {
   display: grid;
-  grid-template-columns: 1.4fr 1fr 0.8fr;
+  grid-template-columns: 1.4fr 1fr;
   align-items: center;
   gap: 8px;
 }
@@ -3747,34 +3747,6 @@ body.is-reordering {
 }
 
 /* ---------- Brokerage Snapshot List & Detail View (Screenshots 1 & 2) ---------- */
-.snap-list-row {
-  width: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 9px 4px;
-  border: none;
-  border-bottom: 1px solid var(--rule);
-  background: transparent;
-  color: var(--ink);
-  text-align: left;
-  cursor: pointer;
-}
-
-.snap-list-row:last-child {
-  border-bottom: none;
-}
-
-.snap-list-row:active {
-  background: var(--surface-2);
-}
-
-.snap-list-right {
-  text-align: right;
-  flex-shrink: 0;
-}
-
 .snap-detail-sheet {
   background: var(--bg);
 }

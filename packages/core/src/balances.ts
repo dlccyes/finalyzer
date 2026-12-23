@@ -31,7 +31,7 @@ export interface AccountBalance {
   /** Cash balance */
   balance: number;
   balanceMain: number;
-  /** Cash, market value and gain of an equity account (native currency) */
+  /** Cash, equity and gain of an equity account (native currency) */
   equity?: EquityPosition;
   /** What the account is worth: the cash balance, plus shares for equity accounts */
   totalMain: number;

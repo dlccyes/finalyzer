@@ -75,8 +75,7 @@ export function EquityDetailSheet({
     mode: "change" | "add" | "edit";
     id?: string;
     date: string;
-    qty: string;
-    debt: string;
+    value: string;
     note: string;
   } | null>(null);
 
@@ -230,8 +229,7 @@ export function EquityDetailSheet({
       mode: "change",
       date: todayIso(),
       // Start from today's estimate, which already includes money moved since the last snapshot
-      qty: String(Math.round((position.total + (latest?.debt || 0)) * 100) / 100),
-      debt: String(latest?.debt || 0),
+      value: String(position.total),
       note: "",
     });
   };
@@ -240,8 +238,7 @@ export function EquityDetailSheet({
     setValModal({
       mode: "add",
       date: todayIso(),
-      qty: "",
-      debt: "0",
+      value: "",
       note: "",
     });
   };
@@ -251,23 +248,21 @@ export function EquityDetailSheet({
       mode: "edit",
       id: v.id,
       date: v.date,
-      qty: String(v.quantity),
-      debt: String(v.debt || 0),
+      value: String(valuationNet(v)),
       note: v.note ?? "",
     });
   };
 
   const saveModal = async () => {
-    if (!valModal || !valModal.date || valModal.qty.trim() === "") return;
-    const qty = Number(valModal.qty);
-    const debt = Number(valModal.debt) || 0;
-    if (!Number.isFinite(qty)) return;
+    if (!valModal || !valModal.date || valModal.value.trim() === "") return;
+    const value = Number(valModal.value);
+    if (!Number.isFinite(value)) return;
     await upsertValuation({
       id: valModal.id,
       assetId: account.id,
       date: valModal.date,
-      quantity: qty,
-      debt,
+      quantity: value,
+      debt: 0,
       note: valModal.note.trim() || undefined,
     });
     setValModal(null);
@@ -303,7 +298,7 @@ export function EquityDetailSheet({
           <div className="card snap-hero-card">
             <div className="snap-hero-row">
               <div className="snap-hero-label">
-                <span>Total</span>
+                <span>Market</span>
                 <span>Value</span>
               </div>
               <div className="snap-hero-val tabular">{compact(position.total)}</div>
@@ -465,7 +460,7 @@ export function EquityDetailSheet({
                     <tr>
                       <th>Date</th>
                       <th className="num">Market gain</th>
-                      <th className="num">Total value</th>
+                      <th className="num">Market value</th>
                       <th className="num">Actions</th>
                     </tr>
                   </thead>
@@ -485,7 +480,6 @@ export function EquityDetailSheet({
                         </td>
                         <td className="num tabular snap-amt-cell">
                           <div>{compact(net)}</div>
-                          {v.debt > 0 && <div className="snap-sub-debt">debt {money(v.debt)}</div>}
                         </td>
                         <td className="num snap-act-cell">
                           <button
@@ -536,7 +530,7 @@ export function EquityDetailSheet({
                 {valModal.mode === "edit"
                   ? "Edit Snapshot"
                   : valModal.mode === "change"
-                    ? "Update Total Value"
+                    ? "Update Market Value"
                     : "Add Snapshot"}
               </h3>
               <button type="button" className="icon-btn" onClick={() => setValModal(null)} aria-label="Close">
@@ -553,27 +547,17 @@ export function EquityDetailSheet({
                 />
               </div>
               <div className="field-row">
-                <label>Total Value ({currency?.iso ?? "USD"}, cash + equity)</label>
+                <label>Market Value ({currency?.iso ?? "USD"}, cash + equity)</label>
                 <input
                   type="number"
                   step="0.01"
                   autoFocus
                   placeholder="0.00"
-                  value={valModal.qty}
-                  onChange={(e) => setValModal((cur) => (cur ? { ...cur, qty: e.target.value } : null))}
+                  value={valModal.value}
+                  onChange={(e) => setValModal((cur) => (cur ? { ...cur, value: e.target.value } : null))}
                   onKeyDown={(e) => {
                     if (e.key === "Enter") void saveModal();
                   }}
-                />
-              </div>
-              <div className="field-row">
-                <label>Margin Debt (optional, subtracted)</label>
-                <input
-                  type="number"
-                  step="0.01"
-                  placeholder="0"
-                  value={valModal.debt}
-                  onChange={(e) => setValModal((cur) => (cur ? { ...cur, debt: e.target.value } : null))}
                 />
               </div>
               <div className="field-row">

@@ -161,15 +161,15 @@ export interface TrackedAsset extends SyncEntity {
   migratedTo?: string | null;
 }
 
-/** Dated snapshot of an equity account's total market value */
+/** Dated snapshot of an equity account's market value (cash + equity) */
 export interface Valuation extends SyncEntity {
   /** Equity Account ID */
   assetId: string;
   /** YYYY-MM-DD */
   date: string;
-  /** Total value (cash + shares), before margin debt */
+  /** Market value: cash + equity (old snapshots: before margin debt) */
   quantity: number;
-  /** Margin debt subtracted from the total value */
+  /** Margin debt, only in old snapshots; new ones save 0 because margin is negative cash */
   debt: number;
   /** Epoch ms when recorded, set only on the snapshot's own day. Later moves that day are not in it. */
   at?: number;

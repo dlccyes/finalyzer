@@ -4,7 +4,6 @@ import {
   computeAccountRunningBalances,
   computeBalances,
   equityAccountIds,
-  groupValuations,
   isEquityGroup,
   resolveAccountOwner,
   resolveCreditCardCatalog,
@@ -23,7 +22,6 @@ import {
   reorderAssetGroups,
   upsertAccount,
   upsertCurrency,
-  upsertAssetGroup,
   upsertTransaction,
   upsertValuationsBatch,
 } from "../data/db";
@@ -42,7 +40,7 @@ interface AccountsScreenProps {
   db: FinDb;
 }
 
-type SubTab = "accounts" | "equity" | "categories";
+type SubTab = "accounts" | "categories";
 
 const EQUITY_KIND_OPTIONS: Array<{ value: EquityKind; label: string }> = [
   { value: "brokerage", label: "Brokerage" },
@@ -99,13 +97,10 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
   const [newCurIso, setNewCurIso] = useState("");
   const [newCurRate, setNewCurRate] = useState("1");
 
-  // Equity accounts tab
-  const [equityOwnerFilter, setEquityOwnerFilter] = useState<string>("all");
-
   // Quick Month-End Snapshot Batch modal
   const [batchOpen, setBatchOpen] = useState(false);
   const [batchDate, setBatchDate] = useState(() => todayIso());
-  const [batchValues, setBatchValues] = useState<Record<string, { qty: string; debt: string }>>({});
+  const [batchValues, setBatchValues] = useState<Record<string, string>>({});
 
   const equityIds = useMemo(() => equityAccountIds(db), [db]);
 
@@ -135,7 +130,6 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
   );
   const liveOwners = useMemo(() => resolveOwners(db), [db]);
   const primaryOwner = liveOwners[0];
-  const valsByAccount = useMemo(() => groupValuations(db.valuations), [db.valuations]);
   const catById = useMemo(() => new Map(db.categories.map((c) => [c.id, c])), [db.categories]);
 
   const groupedBalances = useMemo(() => {
@@ -274,46 +268,19 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
     setAdjustTarget(null);
   };
 
-  const equityItems = useMemo(
-    () =>
-      balances.items.filter(
-        (i) =>
-          i.equity &&
-          (equityOwnerFilter === "all" || resolveAccountOwner(i.account, liveOwners).id === equityOwnerFilter),
-      ),
-    [balances, equityOwnerFilter, liveOwners],
-  );
-  const equityTotals = useMemo(() => {
-    let brokerage = 0;
-    let retirement = 0;
-    for (const i of equityItems) {
-      if (resolveEquityKind(i.account) === "retirement") retirement += i.totalMain;
-      else brokerage += i.totalMain;
-    }
-    return { brokerage, retirement, total: brokerage + retirement };
-  }, [equityItems]);
   // Month-end updates cover every open equity account, whatever the current filter
   const batchItems = useMemo(
     () => balances.items.filter((i) => i.equity && i.account.status === "active"),
     [balances],
   );
 
-  const openNewEquityAccount = async () => {
-    const group =
-      liveGroups.find((g) => isEquityGroup(g)) ??
-      (await upsertAssetGroup({ name: "Equity", type: "equity", order: liveGroups.length }));
-    openAccountEditor("new", group.id);
-    if (equityOwnerFilter !== "all") setAccOwnerId(equityOwnerFilter);
-  };
+  const batchGroupId = groupedBalances.find((g) => g.items.some((i) => i.equity && i.account.status === "active"))?.groupId;
 
   const openBatchModal = () => {
-    const init: Record<string, { qty: string; debt: string }> = {};
+    const init: Record<string, string> = {};
     for (const i of batchItems) {
-      const vals = valsByAccount.get(i.account.id) ?? [];
-      const debt = vals[vals.length - 1]?.debt || 0;
       // Start from today's estimate, which already includes money moved since the last snapshot
-      const total = Math.round((i.equity!.total + debt) * 100) / 100;
-      init[i.account.id] = { qty: i.equity!.asOf ? String(total) : "", debt: String(debt) };
+      init[i.account.id] = i.equity!.asOf ? String(i.equity!.total) : "";
     }
     setBatchValues(init);
     setBatchDate(todayIso());
@@ -323,12 +290,9 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
   const saveBatchSnapshots = async () => {
     const entries: Array<{ assetId: string; date: string; quantity: number; debt: number }> = [];
     for (const { account: a } of batchItems) {
-      const row = batchValues[a.id];
-      if (!row || row.qty.trim() === "") continue;
-      const qty = Number(row.qty);
-      const debt = Number(row.debt) || 0;
-      if (!Number.isFinite(qty)) continue;
-      entries.push({ assetId: a.id, date: batchDate, quantity: qty, debt });
+      const value = batchValues[a.id]?.trim();
+      if (!value || !Number.isFinite(Number(value))) continue;
+      entries.push({ assetId: a.id, date: batchDate, quantity: Number(value), debt: 0 });
     }
     if (entries.length > 0) await upsertValuationsBatch(entries);
     setBatchOpen(false);
@@ -370,16 +334,6 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
           }}
         >
           Accounts
-        </button>
-        <button
-          type="button"
-          className={subTab === "equity" ? "active" : ""}
-          onClick={() => {
-            setSubTab("equity");
-            setReorderAccountsMode(false);
-          }}
-        >
-          Equity
         </button>
         <button
           type="button"
@@ -515,6 +469,11 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
                     )}
                   </div>
                 </div>
+                {!isCollapsed && !reorderAccountsMode && grp.groupId === batchGroupId && (
+                  <button type="button" className="btn btn-sm" onClick={openBatchModal}>
+                    <CalendarCheck size={15} /> Month-End Update
+                  </button>
+                )}
                 {!isCollapsed &&
                   (orderedItems.length === 0 ? (
                     <p className="muted-sm" style={{ padding: "2px 2px" }}>
@@ -574,6 +533,11 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
                                 Cash {usd(item.balanceMain, 0)} · Equity {usd(item.totalMain - item.balanceMain, 0)}
                               </div>
                             )}
+                            {item.equity && (
+                              <div className="muted-sm tabular">
+                                {item.equity.asOf ? `As of ${item.equity.asOf}` : "No snapshot yet, equity at cost"}
+                              </div>
+                            )}
                           </div>
                           {(() => {
                             const useLinked = item.isDebitRolled && item.linkedBalance !== undefined && item.linkedBalanceMain !== undefined;
@@ -588,6 +552,16 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
                                 {dispCur && dispCur.iso !== db.settings.mainCurrencyIso && (
                                   <div className="muted-sm">
                                     {dispBal.toLocaleString("en-US")} {dispCur.iso}
+                                  </div>
+                                )}
+                                {item.equity?.unrealized != null && item.equity.unrealized !== 0 && (
+                                  <div
+                                    className={`muted-sm tabular ${item.equity.unrealized > 0 ? "amt-inc" : "amt-exp"}`}
+                                    title="Unrealized gain"
+                                    aria-label="Unrealized gain"
+                                  >
+                                    {item.equity.unrealized > 0 ? "+" : "−"}
+                                    {usd(Math.abs(item.equity.unrealized) * (item.currency?.rateToMain || 1), 0)}
                                   </div>
                                 )}
                               </div>
@@ -674,109 +648,6 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
               </button>
             </div>
           </div>
-        </>
-      )}
-
-      {subTab === "equity" && (
-        <>
-          <div className="summary-strip">
-            <div className="strip-cell">
-              <span className="eyebrow">Brokerage</span>
-              <span className="val">{usd(equityTotals.brokerage, 0)}</span>
-            </div>
-            <div className="strip-cell">
-              <span className="eyebrow">Retirement</span>
-              <span className="val">{usd(equityTotals.retirement, 0)}</span>
-            </div>
-            <div className="strip-cell">
-              <span className="eyebrow">Total</span>
-              <span className="val amt-inc">{usd(equityTotals.total, 0)}</span>
-            </div>
-          </div>
-
-          <div className="action-bar wrap">
-            {liveOwners.length > 1 && (
-              <PillSelector
-                value={equityOwnerFilter}
-                onChange={setEquityOwnerFilter}
-                options={[
-                  { value: "all", label: "All" },
-                  ...liveOwners.map((o) => ({ value: o.id, label: o.name })),
-                ]}
-              />
-            )}
-            <label className="inline-check">
-              <input type="checkbox" checked={showHidden} onChange={(e) => setShowHidden(e.target.checked)} />
-              Show hidden
-            </label>
-            <div className="row-actions">
-              <button type="button" className="btn btn-sm" onClick={openBatchModal} disabled={batchItems.length === 0}>
-                <CalendarCheck size={15} /> Month-End
-              </button>
-              <button type="button" className="btn btn-sm btn-primary" onClick={() => void openNewEquityAccount()}>
-                <Plus size={15} /> Add Account
-              </button>
-            </div>
-          </div>
-
-          {equityItems.length === 0 ? (
-            <div className="card empty-card">
-              <p>No equity accounts yet.</p>
-              <p className="muted-sm">
-                Add a brokerage, 401k, IRA, stock plan or crypto account. Each one holds cash plus equity at market value.
-              </p>
-            </div>
-          ) : (
-            <div className="card">
-              <div className="acc-list">
-                {equityItems.map((item) => {
-                  const pos = item.equity!;
-                  const rate = item.currency?.rateToMain || 1;
-                  const owner = resolveAccountOwner(item.account, liveOwners);
-                  return (
-                    <button
-                      key={item.account.id}
-                      type="button"
-                      className="snap-list-row"
-                      onClick={() => setInspectAccountId(item.account.id)}
-                    >
-                      <div className="acc-info">
-                        <div className="acc-name">
-                          {item.account.name}
-                          {owner.id !== primaryOwner.id && <span className="badge">{owner.name}</span>}
-                          <span className="badge">{resolveEquityKind(item.account)}</span>
-                          {item.account.status !== "active" && <span className="badge">{item.account.status}</span>}
-                        </div>
-                        <div className="muted-sm tabular">
-                          Cash {usd(pos.cash * rate, 0)} · Equity {usd(pos.equity * rate, 0)}
-                        </div>
-                        <div className="muted-sm">{pos.asOf ? `As of ${pos.asOf}` : "No snapshot yet, shares at cost"}
-                          {pos.missingBasis > 0 && " · cost basis missing"}</div>
-                      </div>
-                      <div className="snap-list-right">
-                        <div className="acc-bal tabular">{usd(item.totalMain, 0)}</div>
-                        {pos.unrealized !== null && (
-                          <div
-                            className={`muted-sm tabular ${pos.unrealized >= 0 ? "amt-inc" : "amt-exp"}`}
-                            title="Unrealized gain"
-                          >
-                            {pos.unrealized >= 0 ? "+" : "−"}
-                            {usd(Math.abs(pos.unrealized) * rate, 0)}
-                          </div>
-                        )}
-                      </div>
-                      <ChevronRight size={16} className="muted-text" style={{ flexShrink: 0 }} />
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-
-          <p className="muted-sm" style={{ padding: "0 4px" }}>
-            Cash comes from transactions. Equity comes from the latest snapshot plus later buys, sells and stock transfers.
-            The colored number is the unrealized gain over cost basis.
-          </p>
         </>
       )}
 
@@ -1241,11 +1112,9 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
                 <label>Snapshot Date</label>
                 <input type="date" value={batchDate} onChange={(e) => setBatchDate(e.target.value)} />
               </div>
-              <p className="muted-sm">Total value (cash + equity), then margin debt. Clear a value to skip that account.</p>
+              <p className="muted-sm">Market value of each account (cash + equity). Clear one to skip that account.</p>
               <div className="batch-list">
-                {batchItems.map(({ account: a }) => {
-                  const row = batchValues[a.id] ?? { qty: "", debt: "0" };
-                  return (
+                {batchItems.map(({ account: a }) => (
                     <div key={a.id} className="batch-row">
                       <div className="batch-label">
                         <strong>{a.name}</strong>
@@ -1254,32 +1123,18 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
                       <input
                         type="number"
                         step="0.01"
-                        placeholder="Total value"
-                        aria-label={`${a.name} total value`}
-                        value={row.qty}
+                        placeholder="Market value"
+                        aria-label={`${a.name} market value`}
+                        value={batchValues[a.id] ?? ""}
                         onChange={(e) =>
                           setBatchValues((prev) => ({
                             ...prev,
-                            [a.id]: { ...row, qty: e.target.value },
-                          }))
-                        }
-                      />
-                      <input
-                        type="number"
-                        step="0.01"
-                        placeholder="Margin debt"
-                        aria-label={`${a.name} margin debt`}
-                        value={row.debt}
-                        onChange={(e) =>
-                          setBatchValues((prev) => ({
-                            ...prev,
-                            [a.id]: { ...row, debt: e.target.value },
+                            [a.id]: e.target.value,
                           }))
                         }
                       />
                     </div>
-                  );
-                })}
+                ))}
               </div>
             </div>
             <div className="modal-footer">
