@@ -1,6 +1,7 @@
 export * from "./model";
 export * from "./id";
 export * from "./defaults";
+export * from "./equity";
 export * from "./balances";
 export * from "./card-catalog";
 export * from "./credits";

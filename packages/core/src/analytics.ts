@@ -1,3 +1,14 @@
+import {
+  buildEquityMoves,
+  equityAccountIds,
+  equityGains,
+  transferKind,
+  equityPositionAt,
+  groupValuations,
+  openingBalances,
+  resolveEquityKind,
+  transferDestAmount,
+} from "./equity";
 import type {
   Account,
   Category,
@@ -7,7 +18,6 @@ import type {
   Owner,
   Portfolio,
   SmoothingRule,
-  TrackedAsset,
   Transaction,
   TxGroup,
 } from "./model";
@@ -300,8 +310,6 @@ export function clipAccountingTimeline(
 
 /* ---------- Classification ---------- */
 
-const RETIREMENT_RE = /\b(IRA|401k|HSA)\b/i;
-const STOCK_RE = /\bstock$/i;
 
 export const DEFAULT_GROUP_ID: TxGroup = "personal";
 
@@ -447,15 +455,6 @@ export function resolveAccountOwner(
   return owners.find((o) => o.id === acc.ownerId) ?? fallback;
 }
 
-/** Effective Owner of a snapshot TrackedAsset (defaults to the primary owner if its portfolio was removed). */
-export function resolveAssetOwner(
-  asset: Pick<TrackedAsset, "portfolioId">,
-  owners: Owner[],
-): Owner {
-  const fallback = owners[0] ?? FALLBACK_PRIMARY_OWNER;
-  return owners.find((o) => o.id === asset.portfolioId) ?? fallback;
-}
-
 /**
  * Classify a transaction for Stats using the explicit ordered protocol:
  *   0. Per-transaction override (`tx.groupId`), if valid -> that group (including fallback default).
@@ -513,39 +512,22 @@ export function classifyTransaction(
   return DEFAULT_GROUP_ID;
 }
 
-export function classifyTrackedAsset(
-  portfolio: Portfolio,
-  asset: TrackedAsset,
-  customGroups: CustomGroup[] = [],
-): { group: TxGroup; category: string } | null {
-  if (asset.isCash || asset.kind === "cash") return null;
-  for (const g of customGroups) {
-    if (
-      g.portfolioIds.includes(portfolio.id) ||
-      (asset.mmAccountId != null && g.accountIds.includes(asset.mmAccountId))
-    ) {
-      return { group: g.id, category: "📈 Investment gains" };
-    }
-  }
-  if (asset.kind === "retirement" || RETIREMENT_RE.test(asset.name)) {
-    return { group: "personal", category: "🏦 Retirement" };
-  }
-  if (asset.kind === "stock" || STOCK_RE.test(asset.name)) {
-    return { group: "personal", category: "📊 Stock" };
-  }
-  return { group: "personal", category: "📈 Investment gains" };
+/** Income category that market gains belong to, so group rules treat them like dividends and trades. */
+export function resolveInvestingCategory(categories: Category[]): Category | undefined {
+  return categories.find(
+    (c) => !c.deletedAt && c.type === "income" && !c.parentId && /invest/i.test(c.name),
+  );
 }
 
-export function trackedAssetLabel(nonPrimaryOwnerName: string | null, assetName: string): string {
-  return nonPrimaryOwnerName ? `${assetName} (${nonPrimaryOwnerName})` : assetName;
+export const MARKET_GAIN_CATEGORY = "📈 Market gains";
+
+export function ownerLabel(nonPrimaryOwnerName: string | null, name: string): string {
+  return nonPrimaryOwnerName ? `${name} (${nonPrimaryOwnerName})` : name;
 }
 
-export function netWorthGroup(nonPrimaryOwnerName: string | null, asset: TrackedAsset): string {
-  const isRet = asset.kind === "retirement" || RETIREMENT_RE.test(asset.name);
-  if (nonPrimaryOwnerName) {
-    return `${nonPrimaryOwnerName} ${isRet ? "Retirement" : "Brokerage"}`;
-  }
-  return isRet ? "Retirement" : "Brokerage";
+export function netWorthGroup(nonPrimaryOwnerName: string | null, acc: Account): string {
+  const kind = resolveEquityKind(acc) === "retirement" ? "Retirement" : "Brokerage";
+  return nonPrimaryOwnerName ? `${nonPrimaryOwnerName} ${kind}` : kind;
 }
 
 /* ---------- Tree & Period Aggregation ---------- */
@@ -615,11 +597,9 @@ export function buildAccountingDataset(
   const accMap = new Map(db.accounts.filter((a) => !a.deletedAt).map((a) => [a.id, a]));
   const catMap = new Map(db.categories.filter((c) => !c.deletedAt).map((c) => [c.id, c]));
   const owners = resolveOwners(db);
-  const pfMap = new Map<string, Portfolio>(owners.map((p) => [p.id, p]));
   const customGroupDefs = resolveCustomGroups(db);
 
-  // Build TrackMyStats derived rows & replaced Money Manager account IDs
-  const replacedAccIds = new Set<string>();
+  // Market gains of equity accounts (snapshot change less everything moved in or out) and deposits
   const tmsRows: LedgerRow[] = [];
   const deposits: DepositRow[] = [];
   const customDepositsByGroup = new Map<string, DepositRow[]>();
@@ -629,109 +609,76 @@ export function buildAccountingDataset(
   const liveTxs = db.transactions.filter((t) => !t.deletedAt);
 
   if (includeTms) {
-    const liveAssets = db.trackedAssets.filter((a) => !a.deletedAt);
-    const liveVals = db.valuations.filter((v) => !v.deletedAt);
+    const curById = new Map(db.currencies.filter((c) => !c.deletedAt).map((c) => [c.id, c]));
+    const movesByAcc = buildEquityMoves(db);
+    const valsByAcc = groupValuations(db.valuations);
+    const openingByAcc = openingBalances(db);
+    const gainCategoryId = resolveInvestingCategory(db.categories)?.id ?? null;
+    const mainSymbol = db.currencies.find((c) => !c.deletedAt && c.isMain)?.symbol ?? "$";
+    const money = (v: number) => `${mainSymbol}${v.toLocaleString("en-US", { minimumFractionDigits: 2 })}`;
 
-    for (const asset of liveAssets) {
-      const pf = pfMap.get(asset.portfolioId);
-      if (!pf) continue;
-      const role = classifyTrackedAsset(pf, asset, customGroupDefs);
-      if (!role) continue;
-      if (asset.mmAccountId) replacedAccIds.add(asset.mmAccountId);
+    for (const [accId, moves] of movesByAcc) {
+      const acc = accMap.get(accId)!;
+      const rate = curById.get(acc.currencyId)?.rateToMain || 1;
+      const owner = resolveAccountOwner(acc, owners);
+      const label = ownerLabel(owner.id === owners[0].id ? null : owner.name, acc.name.trim());
+      const classify = (categoryId: string | null) =>
+        classifyTransaction(
+          { accountId: accId, categoryId } as Transaction,
+          accMap,
+          catMap,
+          db.settings.groupRules,
+          customGroupDefs,
+          owners,
+        );
 
-      const customGrp =
-        role.group === DEFAULT_GROUP_ID
-          ? null
-          : (customGroupDefs.find((g) => g.id === role.group) ?? null);
-      const label = trackedAssetLabel(customGrp?.name ?? null, asset.name);
-      const share = (pf.ownership ?? 100) / 100;
-
-      // Transfers into (+) or out of (-) the linked Money Manager brokerage account
-      const moves: Array<{ date: string; amount: number; other: string; note: string }> = [];
-      if (asset.mmAccountId) {
-        for (const tx of liveTxs) {
-          if (tx.type !== "transfer") continue;
-          if (tx.accountId === tx.toAccountId) continue;
-          if (tx.toAccountId === asset.mmAccountId) {
-            moves.push({
-              date: tx.date,
-              amount: r2(tx.amountMain),
-              other: accMap.get(tx.accountId)?.name ?? "",
-              note: tx.note,
-            });
-          } else if (tx.accountId === asset.mmAccountId) {
-            moves.push({
-              date: tx.date,
-              amount: r2(-tx.amountMain),
-              other: (tx.toAccountId && accMap.get(tx.toAccountId)?.name) || "",
-              note: tx.note,
-            });
-          }
-        }
-        moves.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
-        for (const m of moves) {
-          const dep: DepositRow = {
-            date: m.date,
-            amount: m.amount,
-            account: label,
-            from: m.other,
-            note: m.note,
-            group: role.group,
-          };
-          if (role.group === "personal") {
-            deposits.push(dep);
-          } else {
-            const arr = customDepositsByGroup.get(role.group) ?? [];
-            arr.push(dep);
-            customDepositsByGroup.set(role.group, arr);
-          }
+      // Deposits: transfers between this account and one that is not an equity account
+      const depositGroup = classify(null);
+      for (const { tx, amount } of moves) {
+        if (tx.type !== "transfer" || transferKind(tx) === "equity_transfer") continue;
+        const otherId = amount < 0 ? tx.toAccountId : tx.accountId;
+        if (!otherId || movesByAcc.has(otherId)) continue;
+        const dep: DepositRow = {
+          date: tx.date,
+          amount: r2(amount >= 0 ? tx.amountMain : -tx.amountMain),
+          account: label,
+          from: accMap.get(otherId)?.name ?? "",
+          note: tx.note,
+          group: depositGroup,
+        };
+        if (depositGroup === DEFAULT_GROUP_ID) {
+          deposits.push(dep);
+        } else {
+          const arr = customDepositsByGroup.get(depositGroup) ?? [];
+          arr.push(dep);
+          customDepositsByGroup.set(depositGroup, arr);
         }
       }
 
-      const vals = liveVals
-        .filter((v) => v.assetId === asset.id)
-        .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
-
-      let prev: number | null = null;
-      let prevDate = "";
-      for (const v of vals) {
-        const netVal = r2((v.quantity - (v.debt || 0)) * share);
+      const gainGroup = classify(gainCategoryId);
+      for (const g of equityGains(openingByAcc.get(accId) ?? 0, moves, valsByAcc.get(accId) ?? [])) {
+        const v = g.valuation;
         if (v.date > tmsThrough) tmsThrough = v.date;
-        const moved = r2(
-          moves
-            .filter((m) => m.date > prevDate && m.date <= v.date)
-            .reduce((s, m) => s + m.amount, 0),
-        );
-        const delta = r2(netVal - (prev ?? 0) - moved);
-        const opening = prev === null && netVal !== 0;
-        if (delta !== 0) {
-          let note =
-            prev === null
-              ? `First snapshot: $${netVal.toLocaleString("en-US", { minimumFractionDigits: 2 })}`
-              : `Snapshot $${prev.toLocaleString("en-US", { minimumFractionDigits: 2 })} → $${netVal.toLocaleString("en-US", { minimumFractionDigits: 2 })}`;
-          if (asset.mmAccountId) {
-            note +=
-              moved >= 0
-                ? `, less $${moved.toLocaleString("en-US", { minimumFractionDigits: 2 })} deposited`
-                : `, plus $${(-moved).toLocaleString("en-US", { minimumFractionDigits: 2 })} withdrawn`;
-          }
-          tmsRows.push({
-            id: `tms_${v.id}`,
-            source: "tms",
-            date: v.date,
-            kind: "i",
-            amount: delta,
-            category: role.category,
-            subcategory: label,
-            account: label,
-            note,
-            group: role.group,
-            opening,
-          });
-          if (opening) openings.push({ acc: label, d: v.date, a: delta });
-        }
-        prev = netVal;
-        prevDate = v.date;
+        const amount = r2(g.gain * rate);
+        if (amount === 0) continue;
+        const opening = g.prev === null && g.net !== 0;
+        let note = g.prev === null ? `First snapshot: ${money(r2(g.net * rate))}` : `Snapshot ${money(r2(g.prev * rate))} → ${money(r2(g.net * rate))}`;
+        if (g.moved > 0) note += `, less ${money(r2(g.moved * rate))} moved in`;
+        else if (g.moved < 0) note += `, plus ${money(r2(-g.moved * rate))} moved out`;
+        tmsRows.push({
+          id: `tms_${v.id}`,
+          source: "tms",
+          date: v.date,
+          kind: "i",
+          amount,
+          category: MARKET_GAIN_CATEGORY,
+          subcategory: label,
+          account: label,
+          note,
+          group: gainGroup,
+          opening,
+        });
+        if (opening) openings.push({ acc: label, d: v.date, a: amount });
       }
     }
   }
@@ -741,7 +688,7 @@ export function buildAccountingDataset(
     arr.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
   }
 
-  // Build Money Manager income/expense rows (skipping accounts replaced by TrackMyStats)
+  // Ledger income/expense rows (buys, sells and rollovers are transfers, so they never count here)
   const mmRows: LedgerRow[] = [];
   let maxMmDate = "";
   let minDate = "";
@@ -749,7 +696,6 @@ export function buildAccountingDataset(
   for (const tx of liveTxs) {
     if (tx.date > maxMmDate) maxMmDate = tx.date;
     if (tx.type !== "income" && tx.type !== "expense") continue;
-    if (replacedAccIds.has(tx.accountId)) continue;
     if (!minDate || tx.date < minDate) minDate = tx.date;
 
     const group = classifyTransaction(tx, accMap, catMap, db.settings.groupRules, customGroupDefs, owners);
@@ -930,37 +876,22 @@ export function buildAccountingDataset(
 /* ---------- Net Worth Monthly Series ---------- */
 
 export function buildNetWorthSeries(db: FinDb): NetWorthSeries | null {
-  const pfMap = new Map(db.portfolios.filter((p) => !p.deletedAt).map((p) => [p.id, p]));
-  // Only brokerage/investment/retirement/stock/crypto snapshots are used here;
-  // cash & savings accounts come live from transaction balances.
-  const liveAssets = db.trackedAssets.filter(
-    (a) => !a.deletedAt && !a.isCash && a.kind !== "cash",
-  );
-  const liveVals = db.valuations.filter((v) => !v.deletedAt);
-
   const curById = new Map(db.currencies.filter((c) => !c.deletedAt).map((c) => [c.id, c]));
   const grpById = new Map(db.assetGroups.filter((g) => !g.deletedAt).map((g) => [g.id, g]));
   const liveLedgerAccs = db.accounts.filter((a) => !a.deletedAt);
   const accById = new Map(liveLedgerAccs.map((a) => [a.id, a]));
 
-  // Ledger accounts excluded from Net Worth cash because brokerage snapshots include cash + holdings
-  const excludedLedgerIds = new Set<string>();
-  for (const a of liveAssets) {
-    if (a.mmAccountId) excludedLedgerIds.add(a.mmAccountId);
-  }
-  for (const a of liveLedgerAccs) {
-    const g = grpById.get(a.groupId);
-    if (g?.type === "investment") excludedLedgerIds.add(a.id);
-  }
+  // Equity accounts are valued by snapshots below, not by their cash balance alone
+  const equityIds = equityAccountIds(db);
 
   const isDebitRolled = (a: Account): boolean => {
     const g = grpById.get(a.groupId);
     return g?.type === "debit" && Boolean(a.linkedAccountId);
   };
 
-  // Eligible active non-investment, non-debit-rolled ledger accounts
+  // Eligible active non-equity, non-debit-rolled ledger accounts
   const includedLedgerAccs = liveLedgerAccs.filter(
-    (a) => a.status === "active" && grpById.has(a.groupId) && !excludedLedgerIds.has(a.id) && !isDebitRolled(a),
+    (a) => a.status === "active" && grpById.has(a.groupId) && !equityIds.has(a.id) && !isDebitRolled(a),
   );
   const includedLedgerSet = new Set(includedLedgerAccs.map((a) => a.id));
 
@@ -976,54 +907,24 @@ export function buildNetWorthSeries(db: FinDb): NetWorthSeries | null {
   const owners = resolveOwners(db);
   const primaryOwner = owners[0];
 
-  interface TempAcct {
-    id: string;
-    ownerId: string;
-    ownerName: string;
-    group: string;
-    name: string;
-    label: string;
-    currencyIso: string;
-    first: string;
-    last: string;
-    pts: Array<{ d: string; v: number }>;
-  }
-
   const mainIso = (db.settings.mainCurrencyIso || "USD").toUpperCase();
-  const snapAccts: TempAcct[] = [];
+  const movesByAcc = buildEquityMoves(db);
+  const valsByAcc = groupValuations(db.valuations);
+  const openingByAcc = openingBalances(db);
   let firstSnap = "9999-99-99";
+  let firstMove = "9999-99-99";
   let through = "";
-
-  for (const asset of liveAssets) {
-    const owner = pfMap.get(asset.portfolioId);
-    if (!owner) continue;
-    const share = (owner.ownership ?? 100) / 100;
-    const pts = liveVals
-      .filter((v) => v.assetId === asset.id)
-      .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0))
-      .map((v) => ({ d: v.date, v: r2((v.quantity - (v.debt || 0)) * share) }));
-
-    if (pts.length === 0) continue;
-    if (pts[0].d < firstSnap) firstSnap = pts[0].d;
-    const lastDate = pts[pts.length - 1].d;
-    if (lastDate > through) through = lastDate;
-
-    const linkedAcc = asset.mmAccountId ? accById.get(asset.mmAccountId) : undefined;
-    const snapCurIso = (linkedAcc ? curById.get(linkedAcc.currencyId)?.iso : undefined) || mainIso;
-    const nonPrimaryName = owner.id === primaryOwner.id ? null : owner.name;
-
-    snapAccts.push({
-      id: asset.id,
-      ownerId: owner.id,
-      ownerName: owner.name,
-      group: netWorthGroup(nonPrimaryName, asset),
-      name: asset.name,
-      label: trackedAssetLabel(nonPrimaryName, asset.name),
-      currencyIso: snapCurIso.toUpperCase(),
-      first: pts[0].d,
-      last: lastDate,
-      pts,
-    });
+  for (const id of equityIds) {
+    const vals = valsByAcc.get(id) ?? [];
+    if (vals.length > 0) {
+      if (vals[0].date < firstSnap) firstSnap = vals[0].date;
+      if (vals[vals.length - 1].date > through) through = vals[vals.length - 1].date;
+    }
+    const moves = movesByAcc.get(id) ?? [];
+    if (moves.length > 0) {
+      if (moves[0].date < firstMove) firstMove = moves[0].date;
+      if (moves[moves.length - 1].date > through) through = moves[moves.length - 1].date;
+    }
   }
 
   // Chronological non-deleted transactions for ledger cash balances
@@ -1056,9 +957,9 @@ export function buildNetWorthSeries(db: FinDb): NetWorthSeries | null {
   }
 
   if (lastLedgerTx > through) through = lastLedgerTx;
-  // Start timeline at the earliest brokerage snapshot if snapshots exist (so pre-snapshot years
-  // don't show a fake jump when brokerage tracking begins), otherwise at earliest ledger tx.
-  const first = firstSnap !== "9999-99-99" ? firstSnap : firstLedgerTx;
+  // Start timeline at the earliest snapshot if snapshots exist (so pre-snapshot years
+  // don't show a fake jump when snapshots begin), otherwise at earliest ledger tx.
+  const first = firstSnap !== "9999-99-99" ? firstSnap : firstLedgerTx < firstMove ? firstLedgerTx : firstMove;
 
   if (!through || first === "9999-99-99") return null;
 
@@ -1077,44 +978,38 @@ export function buildNetWorthSeries(db: FinDb): NetWorthSeries | null {
     }
   }
 
-  // 1) Brokerage snapshot series (carry forward latest valuation <= month end)
-  const accounts: NetWorthAccountSeries[] = snapAccts.map((a) => {
-    const values: number[] = [];
-    const asof: Array<string | null> = [];
-    for (const mo of months) {
-      let found: { d: string; v: number } | null = null;
-      for (let i = a.pts.length - 1; i >= 0; i--) {
-        if (a.pts[i].d <= mo.d) {
-          found = a.pts[i];
-          break;
-        }
-      }
-      values.push(found ? found.v : 0);
-      asof.push(found ? found.d : null);
-    }
-    return {
+  // 1) Equity accounts: live cash + shares at the latest snapshot <= month end, rolled forward by
+  //    later trades and transfers (shares count at cost until the first snapshot)
+  const accounts: NetWorthAccountSeries[] = [];
+  for (const a of liveLedgerAccs) {
+    if (!equityIds.has(a.id)) continue;
+    const moves = movesByAcc.get(a.id) ?? [];
+    const vals = valsByAcc.get(a.id) ?? [];
+    const rate = curById.get(a.currencyId)?.rateToMain || 1;
+    const positions = months.map((mo) => equityPositionAt(openingByAcc.get(a.id) ?? 0, moves, vals, mo.d));
+    const values = positions.map((p) => r2(p.total * rate));
+    if (values.every((v) => Math.abs(v) < 0.01)) continue;
+    const owner = resolveAccountOwner(a, owners);
+    const nonPrimaryName = owner.id === primaryOwner.id ? null : owner.name;
+    const name = a.name.trim();
+    accounts.push({
       id: a.id,
-      ownerId: a.ownerId,
-      ownerName: a.ownerName,
-      group: a.group,
-      name: a.name,
-      label: a.label,
-      currencyIso: a.currencyIso,
+      ownerId: owner.id,
+      ownerName: owner.name,
+      group: netWorthGroup(nonPrimaryName, a),
+      name,
+      label: ownerLabel(nonPrimaryName, name),
+      currencyIso: (curById.get(a.currencyId)?.iso || mainIso).toUpperCase(),
       source: "snapshot",
-      first: a.first,
-      last: a.last,
+      first: vals[0]?.date ?? moves[0]?.date ?? first,
+      last: vals[vals.length - 1]?.date ?? moves[moves.length - 1]?.date ?? first,
       values,
-      asof,
-    };
-  });
+      asof: positions.map((p) => p.asOf),
+    });
+  }
 
   // 2) Live cash / bank / card / virtual account series from ledger transactions
   if (includedLedgerAccs.length > 0) {
-    const rateOf = (acc: Account | undefined): number => {
-      if (!acc) return 1;
-      return curById.get(acc.currencyId)?.rateToMain || 1;
-    };
-
     const runningBal = new Map<string, number>();
     for (const a of liveLedgerAccs) {
       const target = resolveTargetAcc(a.id);
@@ -1145,14 +1040,7 @@ export function buildNetWorthSeries(db: FinDb): NetWorthSeries | null {
           if (tx.toAccountId) {
             const dst = resolveTargetAcc(tx.toAccountId);
             if (includedLedgerSet.has(dst)) latestTxSeenByAcc.set(dst, tx.date);
-            const destAcc = accById.get(tx.toAccountId);
-            const destRate = rateOf(destAcc);
-            const destAmount =
-              destAcc && curById.get(destAcc.currencyId)?.iso === tx.currencyIso
-                ? tx.amount
-                : destRate > 0
-                  ? tx.amountMain / destRate
-                  : tx.amount;
+            const destAmount = transferDestAmount(tx, accById.get(tx.toAccountId), curById);
             runningBal.set(dst, (runningBal.get(dst) ?? 0) + destAmount);
           }
         }
@@ -1180,7 +1068,7 @@ export function buildNetWorthSeries(db: FinDb): NetWorthSeries | null {
         ownerName: owner.name,
         group,
         name: a.name,
-        label: trackedAssetLabel(nonPrimaryName, a.name),
+        label: ownerLabel(nonPrimaryName, a.name),
         currencyIso: curIso,
         source: "ledger",
         first: ledgerFirstByAcc.get(a.id) ?? first,

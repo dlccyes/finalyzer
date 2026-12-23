@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { ArrowUpDown, Check, ChevronRight, Edit2, GripVertical, Plus, Trash2, User, X } from "lucide-react";
-import { resolveAccountOwner, resolveAssetOwner, resolveOwners, type FinDb, type Owner } from "@finalyzer/core";
+import { resolveAccountOwner, resolveOwners, type FinDb, type Owner } from "@finalyzer/core";
 import { assignOwnerItems, deletePortfolio, reorderPortfolios, upsertPortfolio } from "../data/db";
 import { AccountPickerSheet } from "./AccountPickerSheet";
 import { useBackHandler } from "../utils/backStack";
@@ -19,9 +19,8 @@ export function OwnerManagerSheet({ db, onClose }: OwnerManagerSheetProps) {
   const [editingOwner, setEditingOwner] = useState<Owner | "new" | null>(null);
   const [ownerName, setOwnerName] = useState("");
   const [selectedAccIds, setSelectedAccIds] = useState<string[]>([]);
-  const [selectedAssetIds, setSelectedAssetIds] = useState<string[]>([]);
   const [fallbackName, setFallbackName] = useState(fallbackOwner.name);
-  const [picker, setPicker] = useState<"accounts" | "snapshots" | null>(null);
+  const [picker, setPicker] = useState<"accounts" | null>(null);
   const [reorderMode, setReorderMode] = useState(false);
   const dnd = useDragReorder();
 
@@ -38,30 +37,16 @@ export function OwnerManagerSheet({ db, onClose }: OwnerManagerSheetProps) {
     () => db.accounts.filter((a) => !a.deletedAt && a.status !== "deleted").sort((a, b) => a.order - b.order),
     [db.accounts],
   );
-  const liveAssets = useMemo(
-    () =>
-      db.trackedAssets
-        .filter((a) => !a.deletedAt && !a.isCash && a.kind !== "cash")
-        .sort((a, b) => a.order - b.order),
-    [db.trackedAssets],
-  );
-
   const accById = useMemo(() => new Map(liveAccounts.map((a) => [a.id, a])), [liveAccounts]);
-  const assetById = useMemo(() => new Map(liveAssets.map((a) => [a.id, a])), [liveAssets]);
 
-  const countsByOwner = useMemo(() => {
-    const accCounts = new Map<string, number>();
-    const assetCounts = new Map<string, number>();
+  const accCounts = useMemo(() => {
+    const counts = new Map<string, number>();
     for (const a of liveAccounts) {
       const o = resolveAccountOwner(a, owners);
-      accCounts.set(o.id, (accCounts.get(o.id) ?? 0) + 1);
+      counts.set(o.id, (counts.get(o.id) ?? 0) + 1);
     }
-    for (const ta of liveAssets) {
-      const o = resolveAssetOwner(ta, owners);
-      assetCounts.set(o.id, (assetCounts.get(o.id) ?? 0) + 1);
-    }
-    return { accCounts, assetCounts };
-  }, [liveAccounts, liveAssets, owners]);
+    return counts;
+  }, [liveAccounts, owners]);
 
   const openEditor = (o: Owner | "new") => {
     setReorderMode(false);
@@ -70,21 +55,13 @@ export function OwnerManagerSheet({ db, onClose }: OwnerManagerSheetProps) {
       setEditingOwner("new");
       setOwnerName("");
       setSelectedAccIds([]);
-      setSelectedAssetIds([]);
     } else {
       setEditingOwner(o);
       setOwnerName(o.name);
       setSelectedAccIds(
         liveAccounts.filter((a) => resolveAccountOwner(a, owners).id === o.id).map((a) => a.id),
       );
-      setSelectedAssetIds(
-        liveAssets.filter((ta) => resolveAssetOwner(ta, owners).id === o.id).map((ta) => ta.id),
-      );
     }
-  };
-
-  const toggleAsset = (id: string) => {
-    setSelectedAssetIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
   };
 
   const saveOwner = async () => {
@@ -96,11 +73,10 @@ export function OwnerManagerSheet({ db, onClose }: OwnerManagerSheetProps) {
       ownership: 100,
       order: editingOwner === "new" ? owners.length : (editingOwner?.order ?? owners.length),
     });
-    await assignOwnerItems(saved.id, selectedAccIds, selectedAssetIds);
+    await assignOwnerItems(saved.id, selectedAccIds);
     setEditingOwner(null);
     setOwnerName("");
     setSelectedAccIds([]);
-    setSelectedAssetIds([]);
   };
 
   const saveFallbackName = async () => {
@@ -115,12 +91,10 @@ export function OwnerManagerSheet({ db, onClose }: OwnerManagerSheetProps) {
   };
 
   const handleDelete = async (o: Owner) => {
-    const accCount = countsByOwner.accCounts.get(o.id) ?? 0;
-    const assetCount = countsByOwner.assetCounts.get(o.id) ?? 0;
-    const total = accCount + assetCount;
+    const accCount = accCounts.get(o.id) ?? 0;
     const msg =
-      total > 0
-        ? `Delete owner "${o.name}"? Its ${accCount} account${accCount === 1 ? "" : "s"} and ${assetCount} snapshot${assetCount === 1 ? "" : "s"} will return to "${fallbackOwner.name}".`
+      accCount > 0
+        ? `Delete owner "${o.name}"? Its ${accCount} account${accCount === 1 ? "" : "s"} will return to "${fallbackOwner.name}".`
         : `Delete owner "${o.name}"?`;
     if (!confirm(msg)) return;
     await deletePortfolio(o.id);
@@ -136,15 +110,7 @@ export function OwnerManagerSheet({ db, onClose }: OwnerManagerSheetProps) {
     return `${names.slice(0, 2).join(", ")} +${names.length - 2}`;
   }, [selectedAccIds, accById]);
 
-  const snapshotsSummary = useMemo(() => {
-    if (selectedAssetIds.length === 0) return "";
-    const names = selectedAssetIds.map((id) => assetById.get(id)?.name).filter(Boolean) as string[];
-    if (names.length <= 2) return names.join(", ");
-    return `${names.slice(0, 2).join(", ")} +${names.length - 2}`;
-  }, [selectedAssetIds, assetById]);
-
-  const fallbackAccCount = countsByOwner.accCounts.get(fallbackOwner.id) ?? 0;
-  const fallbackAssetCount = countsByOwner.assetCounts.get(fallbackOwner.id) ?? 0;
+  const fallbackAccCount = accCounts.get(fallbackOwner.id) ?? 0;
 
   return (
     <div
@@ -193,7 +159,7 @@ export function OwnerManagerSheet({ db, onClose }: OwnerManagerSheetProps) {
 
         <div className="modal-body stack-form">
           <div className="grp-algo-note">
-            <strong>Net Worth ownership:</strong> accounts and snapshots assigned to conditioned owners{" "}
+            <strong>Net Worth ownership:</strong> accounts assigned to conditioned owners{" "}
             <strong>#1 (if)</strong>, <strong>#2 (else if)</strong>, … belong to them; everything else lands in the{" "}
             <strong>fallback (else)</strong> owner below.
           </div>
@@ -239,24 +205,6 @@ export function OwnerManagerSheet({ db, onClose }: OwnerManagerSheetProps) {
                       <ChevronRight size={16} className="muted-icon" />
                     </div>
                   </div>
-
-                  <div
-                    className="mm-form-row clickable"
-                    role="button"
-                    tabIndex={0}
-                    onClick={() => setPicker("snapshots")}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" || e.key === " ") setPicker("snapshots");
-                    }}
-                  >
-                    <span className="mm-form-label">Snapshots</span>
-                    <div className="mm-form-field">
-                      <span className={snapshotsSummary ? "mm-field-text" : "mm-field-placeholder"}>
-                        {snapshotsSummary || "None assigned"}
-                      </span>
-                      <ChevronRight size={16} className="muted-icon" />
-                    </div>
-                  </div>
                 </div>
 
                 <div className="btn-row" style={{ justifyContent: "flex-end", marginTop: 4 }}>
@@ -278,13 +226,12 @@ export function OwnerManagerSheet({ db, onClose }: OwnerManagerSheetProps) {
 
           {conditionedOwners.length === 0 ? (
             <p className="muted-sm" style={{ padding: "8px 4px", textAlign: "center" }}>
-              No conditioned owners yet. All accounts and snapshots belong to <strong>{fallbackOwner.name}</strong>.
+              No conditioned owners yet. All accounts belong to <strong>{fallbackOwner.name}</strong>.
             </p>
           ) : (
             <div className="cat-mgr-list">
               {dnd.getOrdered("mgr-owners", conditionedOwners, (o) => o.id).map((o, idx) => {
-                const accCount = countsByOwner.accCounts.get(o.id) ?? 0;
-                const assetCount = countsByOwner.assetCounts.get(o.id) ?? 0;
+                const accCount = accCounts.get(o.id) ?? 0;
                 return (
                   <div
                     key={o.id}
@@ -326,7 +273,7 @@ export function OwnerManagerSheet({ db, onClose }: OwnerManagerSheetProps) {
                       <div className="cat-mgr-title" style={{ flex: 1 }}>
                         <strong>{o.name}</strong>
                         <span className="muted-sm">
-                          {accCount} account{accCount === 1 ? "" : "s"} · {assetCount} snapshot{assetCount === 1 ? "" : "s"}
+                          {accCount} account{accCount === 1 ? "" : "s"}
                         </span>
                       </div>
                       {!reorderMode && (
@@ -357,9 +304,8 @@ export function OwnerManagerSheet({ db, onClose }: OwnerManagerSheetProps) {
               <strong>Fallback Default Owner</strong>
             </div>
             <p className="muted-sm">
-              Every account and snapshot not assigned to owners #1..{conditionedOwners.length || "N"} lands here (
-              {fallbackAccCount} account{fallbackAccCount === 1 ? "" : "s"} · {fallbackAssetCount} snapshot
-              {fallbackAssetCount === 1 ? "" : "s"}).
+              Every account not assigned to owners #1..{conditionedOwners.length || "N"} lands here (
+              {fallbackAccCount} account{fallbackAccCount === 1 ? "" : "s"}).
             </p>
             <div className="inline-form">
               <input
@@ -394,59 +340,6 @@ export function OwnerManagerSheet({ db, onClose }: OwnerManagerSheetProps) {
           }
           onClose={() => setPicker(null)}
         />
-      )}
-
-      {picker === "snapshots" && (
-        <div
-          className="modal-backdrop picker-backdrop"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setPicker(null);
-          }}
-        >
-          <div className="modal-sheet tall">
-            <div className="sheet-handle-wrap">
-              <span className="sheet-handle" />
-            </div>
-            <div className="split-picker-bar">
-              <strong>Snapshots ({ownerName.trim() || "Owner"})</strong>
-              <div className="modal-header-actions">
-                <button type="button" className="btn btn-sm btn-primary" onClick={() => setPicker(null)}>
-                  Done ({selectedAssetIds.length})
-                </button>
-              </div>
-            </div>
-            <div className="modal-body">
-              {liveAssets.length === 0 ? (
-                <p className="muted-sm" style={{ padding: "8px 4px" }}>
-                  No brokerage or retirement snapshots yet.
-                </p>
-              ) : (
-                <div className="picker-list">
-                  {liveAssets.map((ta) => {
-                    const isSel = selectedAssetIds.includes(ta.id);
-                    const curOwner = resolveAssetOwner(ta, owners);
-                    return (
-                      <button
-                        key={ta.id}
-                        type="button"
-                        className={`picker-row ${isSel ? "selected" : ""}`}
-                        onClick={() => toggleAsset(ta.id)}
-                      >
-                        <span className="picker-row-main">
-                          <span className="picker-row-label">{ta.name}</span>
-                          <span className="picker-row-sub">
-                            {ta.kind} · currently {curOwner.name}
-                          </span>
-                        </span>
-                        {isSel && <Check size={16} className="picker-check" />}
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
       )}
     </div>
   );

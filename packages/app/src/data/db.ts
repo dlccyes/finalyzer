@@ -4,7 +4,9 @@ import {
   DEFAULT_GROUP_RULES,
   DEFAULT_SIMULATOR_PROFILE,
   getBuiltInCreditCard,
+  migrateEquityAccounts,
   newId,
+  todayIso,
   type Account,
   type AppSettings,
   type AssetGroup,
@@ -13,7 +15,6 @@ import {
   type Currency,
   type FinDb,
   type Portfolio,
-  type TrackedAsset,
   type Transaction,
   type Valuation,
 } from "@finalyzer/core";
@@ -83,7 +84,7 @@ function normalizeDb(raw: Partial<FinDb> | null | undefined): FinDb {
           defaultGroupName: rawRules.defaultGroupName ?? DEFAULT_GROUP_RULES.defaultGroupName,
         }
     : { defaultGroupName: DEFAULT_GROUP_RULES.defaultGroupName, customGroups: [] };
-  return {
+  return migrateEquityAccounts({
     version: 1,
     currencies: Array.isArray(raw.currencies) && raw.currencies.length ? raw.currencies : empty.currencies,
     assetGroups: Array.isArray(raw.assetGroups) && raw.assetGroups.length ? raw.assetGroups : empty.assetGroups,
@@ -107,7 +108,7 @@ function normalizeDb(raw: Partial<FinDb> | null | undefined): FinDb {
       lastModifiedAt: raw.settings?.lastModifiedAt ?? 0,
       updatedAt: raw.settings?.updatedAt ?? Date.now(),
     },
-  };
+  });
 }
 
 export async function loadDb(): Promise<FinDb> {
@@ -133,7 +134,8 @@ export async function saveDb(
 ): Promise<FinDb> {
   const now = Date.now();
   const next: FinDb = {
-    ...doc,
+    // Imports and merges can bring back snapshot assets from older versions
+    ...migrateEquityAccounts(doc),
     settings: {
       ...doc.settings,
       lastModifiedAt: opts.markDirty ? now : doc.settings.lastModifiedAt,
@@ -398,12 +400,6 @@ export async function deletePortfolio(id: string): Promise<void> {
           a.updatedAt = now;
         }
       }
-      for (const ta of db.trackedAssets) {
-        if (!ta.deletedAt && ta.portfolioId === id) {
-          ta.portfolioId = fallbackId;
-          ta.updatedAt = now;
-        }
-      }
     }
     if (db.settings.groupRules.customGroups) {
       for (const g of db.settings.groupRules.customGroups) {
@@ -421,7 +417,6 @@ export async function deletePortfolio(id: string): Promise<void> {
 export async function assignOwnerItems(
   ownerId: string,
   selectedAccountIds: string[],
-  selectedAssetIds: string[],
 ): Promise<void> {
   await updateDb((db, now) => {
     const liveOwners = db.portfolios
@@ -430,7 +425,6 @@ export async function assignOwnerItems(
     const primaryId = liveOwners[0]?.id;
     if (!primaryId || ownerId === primaryId) return;
     const accSet = new Set(selectedAccountIds);
-    const assetSet = new Set(selectedAssetIds);
 
     for (const a of db.accounts) {
       if (a.deletedAt || a.status === "deleted") continue;
@@ -442,19 +436,6 @@ export async function assignOwnerItems(
       } else if (a.ownerId === ownerId) {
         a.ownerId = null;
         a.updatedAt = now;
-      }
-    }
-
-    for (const ta of db.trackedAssets) {
-      if (ta.deletedAt || ta.isCash || ta.kind === "cash") continue;
-      if (assetSet.has(ta.id)) {
-        if (ta.portfolioId !== ownerId) {
-          ta.portfolioId = ownerId;
-          ta.updatedAt = now;
-        }
-      } else if (ta.portfolioId === ownerId) {
-        ta.portfolioId = primaryId;
-        ta.updatedAt = now;
       }
     }
   });
@@ -472,41 +453,18 @@ export async function reorderPortfolios(orderedIds: string[]): Promise<void> {
   });
 }
 
-export async function upsertTrackedAsset(
-  input: Omit<TrackedAsset, "id" | "updatedAt"> & { id?: string },
-): Promise<TrackedAsset> {
-  let saved!: TrackedAsset;
-  await updateDb((db, now) => {
-    const id = input.id || newId("tms");
-    saved = { ...input, id, updatedAt: now, deletedAt: null };
-    const idx = db.trackedAssets.findIndex((a) => a.id === id);
-    if (idx >= 0) db.trackedAssets[idx] = saved;
-    else db.trackedAssets.push(saved);
-  });
-  return saved;
-}
-
-export async function deleteTrackedAsset(id: string): Promise<void> {
-  await updateDb((db, now) => {
-    const a = db.trackedAssets.find((x) => x.id === id);
-    if (a) {
-      a.deletedAt = now;
-      a.updatedAt = now;
-    }
-  });
-}
-
-export async function reorderTrackedAssets(orderedIds: string[]): Promise<void> {
-  await updateDb((db, now) => {
-    orderedIds.forEach((id, idx) => {
-      const a = db.trackedAssets.find((x) => x.id === id);
-      if (a && a.order !== idx) {
-        a.order = idx;
-        a.updatedAt = now;
-      }
-    });
-  });
-}
+/** Snapshots taken today remember the time, so money moved later the same day is not swallowed. */
+/** When a snapshot was taken: set when it is saved on its own date, kept when only its note is edited. */
+const snapshotTime = (
+  input: Pick<Valuation, "date" | "quantity" | "debt"> & { id?: string },
+  now: number,
+  old?: Valuation,
+): number | undefined => {
+  const prev = old && old.date === input.date ? old : undefined;
+  const sameValue = prev?.quantity === input.quantity && (prev?.debt || 0) === (input.debt || 0);
+  const noteOnly = Boolean(input.id) && sameValue;
+  return input.date === todayIso() && !noteOnly ? now : prev?.at;
+};
 
 export async function upsertValuation(
   input: Omit<Valuation, "id" | "updatedAt"> & { id?: string },
@@ -518,8 +476,8 @@ export async function upsertValuation(
       ? db.valuations.find((v) => v.assetId === input.assetId && v.date === input.date)
       : undefined;
     const id = input.id || existingSameDay?.id || newId("val");
-    saved = { ...input, id, updatedAt: now, deletedAt: null };
     const idx = db.valuations.findIndex((v) => v.id === id);
+    saved = { ...input, id, at: snapshotTime(input, now, db.valuations[idx]), updatedAt: now, deletedAt: null };
     if (idx >= 0) db.valuations[idx] = saved;
     else db.valuations.push(saved);
   });
@@ -533,6 +491,7 @@ export async function upsertValuationsBatch(
     for (const e of entries) {
       const existing = db.valuations.find((v) => v.assetId === e.assetId && v.date === e.date);
       if (existing) {
+        existing.at = snapshotTime(e, now, existing);
         existing.quantity = e.quantity;
         existing.debt = e.debt;
         existing.note = e.note;
@@ -546,6 +505,7 @@ export async function upsertValuationsBatch(
           quantity: e.quantity,
           debt: e.debt,
           note: e.note,
+          at: snapshotTime(e, now),
           updatedAt: now,
           deletedAt: null,
         });

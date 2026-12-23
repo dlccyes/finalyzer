@@ -3,26 +3,27 @@ import { Plus, Trash2, Edit2, CalendarCheck, X, Layers, Users, ChevronDown, Chev
 import {
   computeAccountRunningBalances,
   computeBalances,
+  equityAccountIds,
+  groupValuations,
+  isEquityGroup,
   resolveAccountOwner,
   resolveCreditCardCatalog,
+  resolveEquityKind,
   resolveOwners,
   todayIso,
   type Account,
+  type EquityKind,
   type FinDb,
-  type TrackedAsset,
-  type TrackedAssetKind,
   type Transaction,
 } from "@finalyzer/core";
 import {
   deleteAccount,
   deleteCurrency,
-  deleteTrackedAsset,
   reorderAccounts,
   reorderAssetGroups,
-  reorderTrackedAssets,
   upsertAccount,
   upsertCurrency,
-  upsertTrackedAsset,
+  upsertAssetGroup,
   upsertTransaction,
   upsertValuationsBatch,
 } from "../data/db";
@@ -31,7 +32,7 @@ import { PickerField, PickerSheet, PillSelector } from "../components/PickerShee
 import { AccountPickerSheet, ASSET_GROUP_TYPES, groupTypeIcon } from "../components/AccountPickerSheet";
 import { AccountGroupManagerSheet } from "../components/AccountGroupManagerSheet";
 import { OwnerManagerSheet } from "../components/OwnerManagerSheet";
-import { BrokerageDetailSheet } from "../components/BrokerageDetailSheet";
+import { EquityDetailSheet } from "../components/EquityDetailSheet";
 import { CategoryManagerPanel } from "../components/CategoryManagerSheet";
 import { TransactionSheet } from "../components/TransactionSheet";
 import { useBackHandler } from "../utils/backStack";
@@ -41,9 +42,9 @@ interface AccountsScreenProps {
   db: FinDb;
 }
 
-type SubTab = "accounts" | "snapshots" | "categories";
+type SubTab = "accounts" | "equity" | "categories";
 
-const ASSET_KIND_OPTIONS: Array<{ value: TrackedAssetKind; label: string }> = [
+const EQUITY_KIND_OPTIONS: Array<{ value: EquityKind; label: string }> = [
   { value: "brokerage", label: "Brokerage" },
   { value: "retirement", label: "Retirement" },
   { value: "stock", label: "Stock" },
@@ -56,7 +57,6 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
   const [showHidden, setShowHidden] = useState(false);
   const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(() => new Set());
   const [reorderAccountsMode, setReorderAccountsMode] = useState(false);
-  const [reorderSnapshotsMode, setReorderSnapshotsMode] = useState(false);
   const dnd = useDragReorder();
 
   const toggleGroupCollapse = (groupId: string) => {
@@ -83,6 +83,7 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
   const [accCurId, setAccCurId] = useState("");
   const [accOwnerId, setAccOwnerId] = useState("");
   const [accStatus, setAccStatus] = useState<"active" | "hidden" | "deleted">("active");
+  const [accEquityKind, setAccEquityKind] = useState<EquityKind>("brokerage");
   const [accLinkedId, setAccLinkedId] = useState("");
   const [accCreditCardId, setAccCreditCardId] = useState("");
   const [accStartDate, setAccStartDate] = useState("");
@@ -98,28 +99,21 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
   const [newCurIso, setNewCurIso] = useState("");
   const [newCurRate, setNewCurRate] = useState("1");
 
-  // Brokerage Snapshots (Portfolio + Accounts)
-  const [pfFilter, setPfFilter] = useState<string>("all");
-  const [selectedAssetId, setSelectedAssetId] = useState<string | null>(null);
-  const [editingAsset, setEditingAsset] = useState<TrackedAsset | "new" | null>(null);
-  const [taName, setTaName] = useState("");
-  const [taPfId, setTaPfId] = useState("");
-  const [taKind, setTaKind] = useState<TrackedAssetKind>("brokerage");
-  const [taMmAccountId, setTaMmAccountId] = useState("");
-  const [taMmPickerOpen, setTaMmPickerOpen] = useState(false);
+  // Equity accounts tab
+  const [equityOwnerFilter, setEquityOwnerFilter] = useState<string>("all");
 
   // Quick Month-End Snapshot Batch modal
   const [batchOpen, setBatchOpen] = useState(false);
   const [batchDate, setBatchDate] = useState(() => todayIso());
   const [batchValues, setBatchValues] = useState<Record<string, { qty: string; debt: string }>>({});
 
+  const equityIds = useMemo(() => equityAccountIds(db), [db]);
+
   useBackHandler(() => setReorderAccountsMode(false), reorderAccountsMode);
-  useBackHandler(() => setReorderSnapshotsMode(false), reorderSnapshotsMode);
-  useBackHandler(() => setInspectAccountId(null), Boolean(inspectAccountId));
+  useBackHandler(() => setInspectAccountId(null), Boolean(inspectAccountId) && !equityIds.has(inspectAccountId!));
   useBackHandler(() => setEditingAccount(null), Boolean(editingAccount));
   useBackHandler(() => setAdjustTarget(null), Boolean(adjustTarget));
   useBackHandler(() => setManageOwnersOpen(false), manageOwnersOpen);
-  useBackHandler(() => setEditingAsset(null), Boolean(editingAsset));
   useBackHandler(() => setBatchOpen(false), batchOpen);
 
   const balances = useMemo(() => computeBalances(db, showHidden), [db, showHidden]);
@@ -141,14 +135,7 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
   );
   const liveOwners = useMemo(() => resolveOwners(db), [db]);
   const primaryOwner = liveOwners[0];
-  const liveAssets = useMemo(
-    () =>
-      db.trackedAssets
-        .filter((a) => !a.deletedAt && !a.isCash && a.kind !== "cash")
-        .sort((a, b) => a.order - b.order),
-    [db.trackedAssets],
-  );
-  const liveVals = useMemo(() => db.valuations.filter((v) => !v.deletedAt), [db.valuations]);
+  const valsByAccount = useMemo(() => groupValuations(db.valuations), [db.valuations]);
   const catById = useMemo(() => new Map(db.categories.map((c) => [c.id, c])), [db.categories]);
 
   const groupedBalances = useMemo(() => {
@@ -177,7 +164,7 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
         map.set(gId, entry);
       }
       entry.items.push(item);
-      if (!item.isDebitRolled) entry.totalMain += item.balanceMain;
+      if (!item.isDebitRolled) entry.totalMain += item.totalMain;
     }
     return [...map.values()].filter((g) => accOwnerFilter === "all" || g.items.length > 0);
   }, [balances, liveGroups, accOwnerFilter, liveOwners]);
@@ -195,8 +182,8 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
     for (const grp of groupedBalances) {
       for (const item of grp.items) {
         if (item.isDebitRolled) continue;
-        if (item.balanceMain >= 0) assets += item.balanceMain;
-        else liabilities += Math.abs(item.balanceMain);
+        if (item.totalMain >= 0) assets += item.totalMain;
+        else liabilities += Math.abs(item.totalMain);
       }
     }
     return { assets, liabilities, net: assets - liabilities };
@@ -210,6 +197,7 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
       setAccCurId(liveCurrencies[0]?.id ?? "");
       setAccOwnerId(accOwnerFilter !== "all" ? accOwnerFilter : primaryOwner.id);
       setAccStatus("active");
+      setAccEquityKind("brokerage");
       setAccLinkedId("");
       setAccCreditCardId("");
       setAccStartDate("");
@@ -222,6 +210,7 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
       setAccCurId(acc.currencyId);
       setAccOwnerId(resolveAccountOwner(acc, liveOwners).id);
       setAccStatus(acc.status);
+      setAccEquityKind(resolveEquityKind(acc));
       setAccLinkedId(acc.linkedAccountId ?? "");
       setAccCreditCardId(acc.creditCardId ?? "");
       setAccStartDate(acc.startDate ?? "");
@@ -241,6 +230,7 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
       status: accStatus,
       linkedAccountId: accLinkedId || null,
       creditCardId: accCreditCardId || null,
+      equityKind: isEquityGroup(liveGroups.find((g) => g.id === accGroupId)) ? accEquityKind : undefined,
       startDate: accStartDate.trim() || null,
       openingBalance: Number(accOpening) || 0,
       memo: accMemo.trim(),
@@ -284,46 +274,46 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
     setAdjustTarget(null);
   };
 
-  const openAssetEditor = (asset: TrackedAsset | "new") => {
-    if (asset === "new") {
-      setEditingAsset("new");
-      setTaName("");
-      setTaPfId(pfFilter !== "all" ? pfFilter : primaryOwner.id);
-      setTaKind("brokerage");
-      setTaMmAccountId("");
-    } else {
-      setEditingAsset(asset);
-      setTaName(asset.name);
-      setTaPfId(asset.portfolioId);
-      setTaKind(asset.kind === "cash" ? "brokerage" : asset.kind);
-      setTaMmAccountId(asset.mmAccountId ?? "");
+  const equityItems = useMemo(
+    () =>
+      balances.items.filter(
+        (i) =>
+          i.equity &&
+          (equityOwnerFilter === "all" || resolveAccountOwner(i.account, liveOwners).id === equityOwnerFilter),
+      ),
+    [balances, equityOwnerFilter, liveOwners],
+  );
+  const equityTotals = useMemo(() => {
+    let brokerage = 0;
+    let retirement = 0;
+    for (const i of equityItems) {
+      if (resolveEquityKind(i.account) === "retirement") retirement += i.totalMain;
+      else brokerage += i.totalMain;
     }
-  };
+    return { brokerage, retirement, total: brokerage + retirement };
+  }, [equityItems]);
+  // Month-end updates cover every open equity account, whatever the current filter
+  const batchItems = useMemo(
+    () => balances.items.filter((i) => i.equity && i.account.status === "active"),
+    [balances],
+  );
 
-  const saveTrackedAsset = async () => {
-    if (!taName.trim() || !taPfId) return;
-    await upsertTrackedAsset({
-      id: editingAsset === "new" ? undefined : editingAsset?.id,
-      portfolioId: taPfId,
-      name: taName.trim(),
-      kind: taKind,
-      isCash: false,
-      mmAccountId: taMmAccountId || null,
-      order: editingAsset === "new" ? liveAssets.length : (editingAsset?.order ?? 0),
-    });
-    setEditingAsset(null);
+  const openNewEquityAccount = async () => {
+    const group =
+      liveGroups.find((g) => isEquityGroup(g)) ??
+      (await upsertAssetGroup({ name: "Equity", type: "equity", order: liveGroups.length }));
+    openAccountEditor("new", group.id);
+    if (equityOwnerFilter !== "all") setAccOwnerId(equityOwnerFilter);
   };
 
   const openBatchModal = () => {
     const init: Record<string, { qty: string; debt: string }> = {};
-    for (const a of liveAssets) {
-      const latest = liveVals
-        .filter((v) => v.assetId === a.id)
-        .sort((x, y) => (x.date > y.date ? -1 : 1))[0];
-      init[a.id] = {
-        qty: latest ? String(latest.quantity) : "",
-        debt: latest ? String(latest.debt || 0) : "0",
-      };
+    for (const i of batchItems) {
+      const vals = valsByAccount.get(i.account.id) ?? [];
+      const debt = vals[vals.length - 1]?.debt || 0;
+      // Start from today's estimate, which already includes money moved since the last snapshot
+      const total = Math.round((i.equity!.total + debt) * 100) / 100;
+      init[i.account.id] = { qty: i.equity!.asOf ? String(total) : "", debt: String(debt) };
     }
     setBatchValues(init);
     setBatchDate(todayIso());
@@ -332,7 +322,7 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
 
   const saveBatchSnapshots = async () => {
     const entries: Array<{ assetId: string; date: string; quantity: number; debt: number }> = [];
-    for (const a of liveAssets) {
+    for (const { account: a } of batchItems) {
       const row = batchValues[a.id];
       if (!row || row.qty.trim() === "") continue;
       const qty = Number(row.qty);
@@ -344,22 +334,6 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
     setBatchOpen(false);
   };
 
-  const filteredAssets = useMemo(() => {
-    if (pfFilter === "all") return liveAssets;
-    return liveAssets.filter((a) => a.portfolioId === pfFilter);
-  }, [liveAssets, pfFilter]);
-
-  const commitSnapshotReorder = (orderedFilteredIds: string[]) => {
-    if (pfFilter === "all") {
-      void reorderTrackedAssets(orderedFilteredIds);
-      return;
-    }
-    const filteredSet = new Set(orderedFilteredIds);
-    let idx = 0;
-    const merged = liveAssets.map((a) => (filteredSet.has(a.id) ? orderedFilteredIds[idx++] : a.id));
-    void reorderTrackedAssets(merged);
-  };
-
   const commitGroupAccountReorder = (groupId: string, orderedVisibleIds: string[]) => {
     const visibleSet = new Set(orderedVisibleIds);
     const allInGroup = liveAccounts.filter((a) => a.groupId === groupId);
@@ -367,28 +341,6 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
     const merged = allInGroup.map((a) => (visibleSet.has(a.id) ? orderedVisibleIds[idx++] : a.id));
     void reorderAccounts(merged);
   };
-
-  const snapshotTotals = useMemo(() => {
-    let brokerage = 0;
-    let retirement = 0;
-    for (const a of filteredAssets) {
-      const latest = liveVals
-        .filter((v) => v.assetId === a.id)
-        .sort((x, y) => (x.date > y.date ? -1 : 1))[0];
-      const net = latest ? latest.quantity - (latest.debt || 0) : 0;
-      if (a.kind === "retirement") retirement += net;
-      else brokerage += net;
-    }
-    return { brokerage, retirement, total: brokerage + retirement };
-  }, [filteredAssets, liveVals]);
-
-  const selectedAsset = liveAssets.find((a) => a.id === selectedAssetId) ?? null;
-  const selectedAssetVals = useMemo(() => {
-    if (!selectedAsset) return [];
-    return liveVals
-      .filter((v) => v.assetId === selectedAsset.id)
-      .sort((a, b) => (a.date > b.date ? -1 : 1));
-  }, [selectedAsset, liveVals]);
 
   const inspectedItem = inspectAccountId
     ? balances.items.find((i) => i.account.id === inspectAccountId) ?? null
@@ -406,7 +358,6 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
   const selectedAccCurrency = liveCurrencies.find((c) => c.id === accCurId);
   const selectedLinkedAccount = liveAccounts.find((a) => a.id === accLinkedId);
   const selectedCreditCard = liveCreditCards.find((c) => c.id === accCreditCardId);
-  const selectedTaMmAccount = liveAccounts.find((a) => a.id === taMmAccountId);
 
   return (
     <div className="page-pad accounts-pad">
@@ -416,20 +367,19 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
           className={subTab === "accounts" ? "active" : ""}
           onClick={() => {
             setSubTab("accounts");
-            setReorderSnapshotsMode(false);
           }}
         >
           Accounts
         </button>
         <button
           type="button"
-          className={subTab === "snapshots" ? "active" : ""}
+          className={subTab === "equity" ? "active" : ""}
           onClick={() => {
-            setSubTab("snapshots");
+            setSubTab("equity");
             setReorderAccountsMode(false);
           }}
         >
-          Snapshots
+          Equity
         </button>
         <button
           type="button"
@@ -437,7 +387,6 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
           onClick={() => {
             setSubTab("categories");
             setReorderAccountsMode(false);
-            setReorderSnapshotsMode(false);
           }}
         >
           Categories
@@ -620,11 +569,16 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
                                 Debit → {item.linkedAccountName ?? "?"}
                               </div>
                             )}
+                            {item.equity && (
+                              <div className="muted-sm tabular">
+                                Cash {usd(item.balanceMain, 0)} · Equity {usd(item.totalMain - item.balanceMain, 0)}
+                              </div>
+                            )}
                           </div>
                           {(() => {
                             const useLinked = item.isDebitRolled && item.linkedBalance !== undefined && item.linkedBalanceMain !== undefined;
-                            const dispBal = useLinked ? item.linkedBalance! : item.balance;
-                            const dispBalMain = useLinked ? item.linkedBalanceMain! : item.balanceMain;
+                            const dispBal = useLinked ? item.linkedBalance! : (item.equity?.total ?? item.balance);
+                            const dispBalMain = useLinked ? item.linkedBalanceMain! : item.totalMain;
                             const dispCur = useLinked ? (item.linkedCurrency ?? item.currency) : item.currency;
                             return (
                               <div className="acc-right">
@@ -723,138 +677,96 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
         </>
       )}
 
-      {subTab === "snapshots" && (
+      {subTab === "equity" && (
         <>
           <div className="summary-strip">
             <div className="strip-cell">
               <span className="eyebrow">Brokerage</span>
-              <span className="val">{usd(snapshotTotals.brokerage, 0)}</span>
+              <span className="val">{usd(equityTotals.brokerage, 0)}</span>
             </div>
             <div className="strip-cell">
               <span className="eyebrow">Retirement</span>
-              <span className="val">{usd(snapshotTotals.retirement, 0)}</span>
+              <span className="val">{usd(equityTotals.retirement, 0)}</span>
             </div>
             <div className="strip-cell">
               <span className="eyebrow">Total</span>
-              <span className="val amt-inc">{usd(snapshotTotals.total, 0)}</span>
+              <span className="val amt-inc">{usd(equityTotals.total, 0)}</span>
             </div>
           </div>
 
           <div className="action-bar wrap">
-            <PillSelector
-              value={pfFilter}
-              onChange={setPfFilter}
-              options={[
-                { value: "all", label: "All" },
-                ...liveOwners.map((o) => ({ value: o.id, label: o.name })),
-              ]}
-            />
+            {liveOwners.length > 1 && (
+              <PillSelector
+                value={equityOwnerFilter}
+                onChange={setEquityOwnerFilter}
+                options={[
+                  { value: "all", label: "All" },
+                  ...liveOwners.map((o) => ({ value: o.id, label: o.name })),
+                ]}
+              />
+            )}
+            <label className="inline-check">
+              <input type="checkbox" checked={showHidden} onChange={(e) => setShowHidden(e.target.checked)} />
+              Show hidden
+            </label>
             <div className="row-actions">
-              {filteredAssets.length > 1 && (
-                <button
-                  type="button"
-                  className={`btn btn-sm ${reorderSnapshotsMode ? "btn-primary" : ""}`}
-                  onClick={() => setReorderSnapshotsMode((v) => !v)}
-                >
-                  {reorderSnapshotsMode ? <><Check size={14} /> Done</> : <><ArrowUpDown size={14} /> Reorder</>}
-                </button>
-              )}
-              <button type="button" className="btn btn-sm" onClick={() => setManageOwnersOpen(true)}>
-                <Users size={14} /> Owners
-              </button>
-              <button type="button" className="btn btn-sm" onClick={openBatchModal} disabled={liveAssets.length === 0}>
+              <button type="button" className="btn btn-sm" onClick={openBatchModal} disabled={batchItems.length === 0}>
                 <CalendarCheck size={15} /> Month-End
               </button>
-              <button type="button" className="btn btn-sm btn-primary" onClick={() => openAssetEditor("new")}>
-                <Plus size={15} /> Add Brokerage
+              <button type="button" className="btn btn-sm btn-primary" onClick={() => void openNewEquityAccount()}>
+                <Plus size={15} /> Add Account
               </button>
             </div>
           </div>
 
-          {filteredAssets.length === 0 ? (
+          {equityItems.length === 0 ? (
             <div className="card empty-card">
-              <p>No brokerage snapshot accounts yet.</p>
+              <p>No equity accounts yet.</p>
               <p className="muted-sm">
-                Add your brokerage, retirement, stock, or crypto accounts here (cash &amp; savings accounts are tracked live from Ledger transactions).
+                Add a brokerage, 401k, IRA, stock plan or crypto account. Each one holds cash plus equity at market value.
               </p>
             </div>
           ) : (
             <div className="card">
               <div className="acc-list">
-                {dnd.getOrdered(`snapshots:${pfFilter}`, filteredAssets, (a) => a.id).map((asset) => {
-                  const snapListKey = `snapshots:${pfFilter}`;
-                  const pf = liveOwners.find((p) => p.id === asset.portfolioId);
-                  const vals = liveVals
-                    .filter((v) => v.assetId === asset.id)
-                    .sort((a, b) => (a.date > b.date ? -1 : 1));
-                  const latest = vals[0];
-                  const prev = vals[1];
-                  const netVal = latest ? latest.quantity - (latest.debt || 0) : 0;
-                  const prevVal = prev ? prev.quantity - (prev.debt || 0) : null;
-                  const diff = prevVal !== null ? netVal - prevVal : null;
-                  const linkedMm = asset.mmAccountId
-                    ? liveAccounts.find((a) => a.id === asset.mmAccountId)?.name
-                    : null;
-
+                {equityItems.map((item) => {
+                  const pos = item.equity!;
+                  const rate = item.currency?.rateToMain || 1;
+                  const owner = resolveAccountOwner(item.account, liveOwners);
                   return (
-                    <div
-                      key={asset.id}
-                      ref={dnd.itemRef(snapListKey, asset.id)}
-                      role={reorderSnapshotsMode ? undefined : "button"}
-                      tabIndex={reorderSnapshotsMode ? undefined : 0}
-                      className={`snap-list-row ${dnd.isDragging(snapListKey, asset.id) ? "is-dragging" : ""}`}
-                      style={dnd.itemStyle(snapListKey, asset.id)}
-                      onClick={() => {
-                        if (!reorderSnapshotsMode) setSelectedAssetId(asset.id);
-                      }}
-                      onKeyDown={(e) => {
-                        if (!reorderSnapshotsMode && (e.key === "Enter" || e.key === " ")) {
-                          e.preventDefault();
-                          setSelectedAssetId(asset.id);
-                        }
-                      }}
+                    <button
+                      key={item.account.id}
+                      type="button"
+                      className="snap-list-row"
+                      onClick={() => setInspectAccountId(item.account.id)}
                     >
-                      {reorderSnapshotsMode && filteredAssets.length > 1 && (
-                        <button
-                          type="button"
-                          className="drag-handle"
-                          aria-label={`Drag to reorder ${asset.name}`}
-                          onClick={(e) => e.stopPropagation()}
-                          onPointerDown={(e) =>
-                            dnd.startDrag(
-                              snapListKey,
-                              asset.id,
-                              filteredAssets.map((x) => x.id),
-                              commitSnapshotReorder,
-                              e,
-                            )
-                          }
-                        >
-                          <GripVertical size={16} />
-                        </button>
-                      )}
                       <div className="acc-info">
                         <div className="acc-name">
-                          {asset.name}
-                          {pf && <span className="badge">{pf.name}</span>}
-                          <span className="badge">{asset.kind}</span>
+                          {item.account.name}
+                          {owner.id !== primaryOwner.id && <span className="badge">{owner.name}</span>}
+                          <span className="badge">{resolveEquityKind(item.account)}</span>
+                          {item.account.status !== "active" && <span className="badge">{item.account.status}</span>}
                         </div>
-                        <div className="muted-sm">
-                          {latest ? `As of ${latest.date} · ${vals.length} snapshots` : "No snapshots yet"}
-                          {linkedMm ? ` · replaces ${linkedMm}` : ""}
+                        <div className="muted-sm tabular">
+                          Cash {usd(pos.cash * rate, 0)} · Equity {usd(pos.equity * rate, 0)}
                         </div>
+                        <div className="muted-sm">{pos.asOf ? `As of ${pos.asOf}` : "No snapshot yet, shares at cost"}
+                          {pos.missingBasis > 0 && " · cost basis missing"}</div>
                       </div>
                       <div className="snap-list-right">
-                        <div className="acc-bal tabular">{usd(netVal, 0)}</div>
-                        {diff !== null && (
-                          <div className={`muted-sm tabular ${diff >= 0 ? "amt-inc" : "amt-exp"}`}>
-                            {diff >= 0 ? "+" : "−"}
-                            {usd(Math.abs(diff), 0)}
+                        <div className="acc-bal tabular">{usd(item.totalMain, 0)}</div>
+                        {pos.unrealized !== null && (
+                          <div
+                            className={`muted-sm tabular ${pos.unrealized >= 0 ? "amt-inc" : "amt-exp"}`}
+                            title="Unrealized gain"
+                          >
+                            {pos.unrealized >= 0 ? "+" : "−"}
+                            {usd(Math.abs(pos.unrealized) * rate, 0)}
                           </div>
                         )}
                       </div>
                       <ChevronRight size={16} className="muted-text" style={{ flexShrink: 0 }} />
-                    </div>
+                    </button>
                   );
                 })}
               </div>
@@ -862,23 +774,25 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
           )}
 
           <p className="muted-sm" style={{ padding: "0 4px" }}>
-            Net Worth combines your live ledger cash &amp; bank accounts (excluding brokerage cash) with these brokerage snapshots (cash + holdings).
+            Cash comes from transactions. Equity comes from the latest snapshot plus later buys, sells and stock transfers.
+            The colored number is the unrealized gain over cost basis.
           </p>
         </>
       )}
 
-      {selectedAsset && (
-        <BrokerageDetailSheet
-          asset={selectedAsset}
-          portfolio={liveOwners.find((p) => p.id === selectedAsset.portfolioId)}
-          linkedAccountName={
-            selectedAsset.mmAccountId
-              ? liveAccounts.find((a) => a.id === selectedAsset.mmAccountId)?.name ?? null
-              : null
-          }
-          valuations={selectedAssetVals}
-          onEditAccount={() => openAssetEditor(selectedAsset)}
-          onClose={() => setSelectedAssetId(null)}
+      {inspectedItem?.equity && (
+        <EquityDetailSheet
+          db={db}
+          account={inspectedItem.account}
+          ownerName={resolveAccountOwner(inspectedItem.account, liveOwners).name}
+          onEditAccount={() => openAccountEditor(inspectedItem.account)}
+          onAdjustCash={(cash) => {
+            setAdjustTarget({ account: inspectedItem.account, currentBal: cash });
+            setTargetBalStr(String(cash));
+          }}
+          onAddTx={() => setEditingTx("new")}
+          onEditTx={setEditingTx}
+          onClose={() => setInspectAccountId(null)}
         />
       )}
 
@@ -890,7 +804,7 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
       )}
 
       {/* Account Transactions Drill-Down Sheet */}
-      {inspectedItem && (
+      {inspectedItem && !inspectedItem.equity && (
         <div
           className="modal-backdrop"
           onClick={(e) => {
@@ -1120,8 +1034,15 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
                 />
               </div>
 
+              {isEquityGroup(selectedAccGroup) && (
+                <div className="field-row">
+                  <label>Kind</label>
+                  <PillSelector value={accEquityKind} onChange={setAccEquityKind} options={EQUITY_KIND_OPTIONS} />
+                </div>
+              )}
+
               <div className="field-row">
-                <label>Opening Balance</label>
+                <label>{isEquityGroup(selectedAccGroup) ? "Opening Cash Balance" : "Opening Balance"}</label>
                 <input
                   type="number"
                   step="0.01"
@@ -1162,12 +1083,14 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
                 </>
               )}
 
-              <PickerField
-                label="Linked Bank Account (for debit/credit cards)"
-                valueLabel={selectedLinkedAccount?.name ?? ""}
-                placeholder="None"
-                onClick={() => setAccPicker("linked")}
-              />
+              {!isEquityGroup(selectedAccGroup) && (
+                <PickerField
+                  label="Linked Bank Account (for debit/credit cards)"
+                  valueLabel={selectedLinkedAccount?.name ?? ""}
+                  placeholder="None"
+                  onClick={() => setAccPicker("linked")}
+                />
+              )}
 
               <div className="field-row">
                 <label>Memo</label>
@@ -1297,100 +1220,6 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
         <OwnerManagerSheet db={db} onClose={() => setManageOwnersOpen(false)} />
       )}
 
-      {/* Brokerage Account Editor Modal */}
-      {editingAsset && (
-        <div
-          className="modal-backdrop picker-backdrop"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setEditingAsset(null);
-          }}
-        >
-          <div className="modal-sheet">
-            <div className="sheet-handle-wrap"><span className="sheet-handle" /></div>
-            <div className="modal-header">
-              <h3>{editingAsset === "new" ? "Add Brokerage Account" : "Edit Brokerage Account"}</h3>
-              <div className="modal-header-actions">
-                {editingAsset !== "new" && (
-                  <button
-                    type="button"
-                    className="icon-btn danger"
-                    aria-label="Delete brokerage account"
-                    onClick={async () => {
-                      if (!confirm(`Delete brokerage account "${editingAsset.name}"?`)) return;
-                      await deleteTrackedAsset(editingAsset.id);
-                      if (selectedAssetId === editingAsset.id) setSelectedAssetId(null);
-                      setEditingAsset(null);
-                    }}
-                  >
-                    <Trash2 size={18} />
-                  </button>
-                )}
-                <button type="button" className="icon-btn" onClick={() => setEditingAsset(null)}>
-                  <X size={20} />
-                </button>
-              </div>
-            </div>
-            <div className="modal-body">
-              <div className="field-row">
-                <label>Account Name</label>
-                <input
-                  type="text"
-                  placeholder="e.g. Robinhood Individual"
-                  value={taName}
-                  onChange={(e) => setTaName(e.target.value)}
-                />
-              </div>
-
-              <div className="field-row">
-                <label>Owner</label>
-                <PillSelector
-                  value={taPfId}
-                  onChange={setTaPfId}
-                  options={liveOwners.map((p) => ({
-                    value: p.id,
-                    label: p.name,
-                  }))}
-                />
-              </div>
-
-              <div className="field-row">
-                <label>Account Kind</label>
-                <PillSelector value={taKind} onChange={setTaKind} options={ASSET_KIND_OPTIONS} />
-              </div>
-
-              <PickerField
-                label="Linked Ledger Brokerage Account (optional)"
-                valueLabel={selectedTaMmAccount?.name ?? ""}
-                placeholder="None"
-                onClick={() => setTaMmPickerOpen(true)}
-              />
-              <span className="muted-sm">
-                Snapshots record total value (cash + stocks). When linked, transfers into this ledger account count as deposits and snapshot change minus transfers counts as investment gain.
-              </span>
-            </div>
-            <div className="modal-footer">
-              <button type="button" className="btn btn-ghost" onClick={() => setEditingAsset(null)}>
-                Cancel
-              </button>
-              <button type="button" className="btn btn-primary" onClick={saveTrackedAsset}>
-                Save
-              </button>
-            </div>
-          </div>
-
-          {taMmPickerOpen && (
-            <AccountPickerSheet
-              db={db}
-              title="Link Ledger Brokerage Account"
-              value={taMmAccountId}
-              allowClear={{ label: "None (not linked)" }}
-              onSelect={setTaMmAccountId}
-              onClose={() => setTaMmPickerOpen(false)}
-            />
-          )}
-        </div>
-      )}
-
       {/* Batch Month-End Update Modal */}
       {batchOpen && (
         <div
@@ -1412,20 +1241,21 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
                 <label>Snapshot Date</label>
                 <input type="date" value={batchDate} onChange={(e) => setBatchDate(e.target.value)} />
               </div>
+              <p className="muted-sm">Total value (cash + equity), then margin debt. Clear a value to skip that account.</p>
               <div className="batch-list">
-                {liveAssets.map((a) => {
-                  const pf = liveOwners.find((p) => p.id === a.portfolioId);
+                {batchItems.map(({ account: a }) => {
                   const row = batchValues[a.id] ?? { qty: "", debt: "0" };
                   return (
                     <div key={a.id} className="batch-row">
                       <div className="batch-label">
                         <strong>{a.name}</strong>
-                        <span className="muted-sm">{pf?.name}</span>
+                        <span className="muted-sm">{resolveAccountOwner(a, liveOwners).name}</span>
                       </div>
                       <input
                         type="number"
                         step="0.01"
-                        placeholder="Holdings"
+                        placeholder="Total value"
+                        aria-label={`${a.name} total value`}
                         value={row.qty}
                         onChange={(e) =>
                           setBatchValues((prev) => ({
@@ -1437,7 +1267,8 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
                       <input
                         type="number"
                         step="0.01"
-                        placeholder="Debt"
+                        placeholder="Margin debt"
+                        aria-label={`${a.name} margin debt`}
                         value={row.debt}
                         onChange={(e) =>
                           setBatchValues((prev) => ({

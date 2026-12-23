@@ -18,6 +18,9 @@ export type AssetGroupType =
   | "bank"
   | "credit"
   | "debit"
+  /** Cash balance plus shares valued by snapshots (brokerage, retirement, employer stock, crypto) */
+  | "equity"
+  /** Legacy name of "equity", rewritten by migrateEquityAccounts */
   | "investment"
   | "loan"
   | "other";
@@ -27,6 +30,11 @@ export interface AssetGroup extends SyncEntity {
   type: AssetGroupType;
   order: number;
 }
+
+export type EquityKind = "brokerage" | "retirement" | "stock" | "crypto" | "other";
+
+/** The side of an equity account a transaction touches */
+export type EquityLeg = "cash" | "equity";
 
 export type AccountStatus = "active" | "hidden" | "deleted";
 
@@ -43,6 +51,8 @@ export interface Account extends SyncEntity {
   creditCardId?: string | null;
   /** For credit card accounts: card open / product-change start date (YYYY-MM-DD) for member-year credits */
   startDate?: string | null;
+  /** For equity accounts: what the account holds */
+  equityKind?: EquityKind | null;
   memo?: string;
   status: AccountStatus;
   order: number;
@@ -72,6 +82,12 @@ export interface Transaction extends SyncEntity {
   currencyIso: string;
   accountId: string;
   toAccountId?: string | null;
+  /** Side of `accountId` for equity accounts (null/undefined = cash) */
+  accountLeg?: EquityLeg | null;
+  /** Side of `toAccountId` for equity accounts (null/undefined = cash) */
+  toAccountLeg?: EquityLeg | null;
+  /** Cost basis of the shares leaving `accountId` (sales and stock transfers), in the transaction currency */
+  costBasis?: number | null;
   categoryId?: string | null;
   /** Optional explicit per-transaction group override (null/undefined = auto from GroupRules) */
   groupId?: string | null;
@@ -131,6 +147,7 @@ export type TrackedAssetKind =
   | "cash"
   | "other";
 
+/** Legacy TrackMyStats asset, converted into an equity Account by migrateEquityAccounts. */
 export interface TrackedAsset extends SyncEntity {
   portfolioId: string;
   name: string;
@@ -140,16 +157,22 @@ export interface TrackedAsset extends SyncEntity {
   /** If true, included in Net Worth but skipped in Accounting income (Money Manager tracks cash) */
   isCash: boolean;
   order: number;
+  /** Set once converted: the equity account that took over its snapshots */
+  migratedTo?: string | null;
 }
 
+/** Dated snapshot of an equity account's total market value */
 export interface Valuation extends SyncEntity {
+  /** Equity Account ID */
   assetId: string;
   /** YYYY-MM-DD */
   date: string;
-  /** Holdings value */
+  /** Total value (cash + shares), before margin debt */
   quantity: number;
-  /** Margin or linked debt subtracted from holdings */
+  /** Margin debt subtracted from the total value */
   debt: number;
+  /** Epoch ms when recorded, set only on the snapshot's own day. Later moves that day are not in it. */
+  at?: number;
   note?: string;
 }
 

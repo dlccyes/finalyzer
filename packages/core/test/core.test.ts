@@ -17,6 +17,7 @@ import {
   isCardFeeCategory,
   isCashbackCreditCategory,
   mergeDb,
+  migrateEquityAccounts,
   parseMmbakDatabase,
   parseTrackMyStatsJson,
   projectFire,
@@ -209,7 +210,8 @@ describe("TrackMyStats gains, deposits, net worth, and smoothing", () => {
       enabled: true,
     });
 
-    const ds = buildAccountingDataset(db, { applySmoothing: true, includeTms: true });
+    const mdb = migrateEquityAccounts(db);
+    const ds = buildAccountingDataset(mdb, { applySmoothing: true, includeTms: true });
     // Robinhood Feb net value = 12500 - 500 = 12000; prev = 10000; deposit = 1500 -> gain = 500
     const febGain = ds.personalRows.find((r) => r.id === "tms_v2");
     assert.equal(febGain?.amount, 500);
@@ -224,14 +226,14 @@ describe("TrackMyStats gains, deposits, net worth, and smoothing", () => {
     assert.equal(marAgg.expense, 200);
 
     // Net Worth uses live ledger cash accounts (excluding brokerage cash like acc_rh)
-    // plus non-cash brokerage snapshots (ignoring cash/HYSA snapshots so savings aren't double-counted)
-    db.accounts.find((a) => a.id === "acc_checking")!.openingBalance = 25000;
-    const nw = buildNetWorthSeries(db);
+    // plus equity accounts (ignoring cash/HYSA snapshots so savings aren't double-counted)
+    mdb.accounts.find((a) => a.id === "acc_checking")!.openingBalance = 25000;
+    const nw = buildNetWorthSeries(mdb);
     assert.ok(nw);
     assert.equal(nw.months.length, 2);
     const febTotal = nw.accounts.reduce((s, a) => s + a.values[1], 0);
     // Checking: 25000 - 600 (Jan car) - 1500 (Feb transfer to RH) = 22900
-    // RH ledger cash (acc_rh) is EXCLUDED because brokerage snapshot tms_rh includes cash + holdings!
+    // RH ledger cash (acc_rh) is EXCLUDED because its snapshots include cash + holdings!
     // Brokerage snapshots: 12000 (RH) + 50000 (401k carried) = 62000; tms_hysa (isCash) is EXCLUDED!
     // Total = 22900 + 62000 = 84900
     assert.equal(febTotal, 84900);
@@ -657,14 +659,14 @@ describe("generalized custom transaction groups", () => {
     assert.equal(classifyTransaction(db.transactions[3], accMap, catMap, db.settings.groupRules, customGroups), "grp_biz");
     assert.equal(classifyTransaction(db.transactions[4], accMap, catMap, db.settings.groupRules, customGroups), "personal");
 
-    const ds = buildAccountingDataset(db);
+    const ds = buildAccountingDataset(migrateEquityAccounts(db));
     assert.equal(ds.customGroups.length, 1);
     assert.equal(ds.customGroups[0].id, "grp_biz");
     assert.equal(ds.customGroups[0].expense, 205); // 100 + 50 + 25 + 30
     assert.equal(ds.customGroups[0].income, 5000); // portfolio snapshot gain
     assert.equal(ds.groups.personal.expense, 40);
 
-    const nw = buildNetWorthSeries(db);
+    const nw = buildNetWorthSeries(migrateEquityAccounts(db));
     assert.ok(nw);
     const bizCash = nw.accounts.find((a) => a.id === "ledger_acc_biz");
     assert.ok(bizCash);
@@ -764,7 +766,7 @@ describe("generalized custom transaction groups", () => {
     // Matches neither -> fallback "personal" (displayed as "Household")
     const fallbackTx = { ...bothTx, id: "t_fb", accountId: "acc_cash", categoryId: "cat_food" };
     assert.equal(classifyTransaction(fallbackTx, accMap, catMap, db.settings.groupRules, groups), "personal");
-    const ds = buildAccountingDataset(db);
+    const ds = buildAccountingDataset(migrateEquityAccounts(db));
     assert.equal(ds.defaultGroupName, "Household");
   });
 
@@ -850,7 +852,7 @@ describe("generalized custom transaction groups", () => {
       ],
     };
 
-    const nw = buildNetWorthSeries(db);
+    const nw = buildNetWorthSeries(migrateEquityAccounts(db));
     assert.ok(nw);
     assert.deepEqual(nw.owners, [
       { id: db.portfolios[0].id, name: "Household" },
@@ -879,14 +881,14 @@ describe("generalized custom transaction groups", () => {
     assert.equal(jointSnap.label, "Joint Roth IRA (Joint)");
 
     // Stats: tx on Joint Checking matches grp_joint purely via Owner (portfolioIds: ["pf_joint"])!
-    const ds = buildAccountingDataset(db);
+    const ds = buildAccountingDataset(migrateEquityAccounts(db));
     const jointGrp = ds.customGroups.find((g) => g.id === "grp_joint");
     assert.ok(jointGrp);
     assert.equal(jointGrp.expense, 200);
     assert.equal(jointGrp.income, 5_000);
 
     // FIRE live prefill uses primary owner (Household: 10,000 Robinhood + 2,000 Checking)
-    const liveInfo = currentInfoFromDb(db, "USD");
+    const liveInfo = currentInfoFromDb(migrateEquityAccounts(db), "USD");
     assert.equal(liveInfo.netWorth?.value, 12_000);
   });
 });

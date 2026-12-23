@@ -1,6 +1,7 @@
 import {
   createEmptyDb,
   mergeDb,
+  migrateEquityAccounts,
   type Account,
   type AppSettings,
   type AssetGroup,
@@ -446,7 +447,7 @@ async function fetchRemoteDb(
     }
   }
 
-  return {
+  return migrateEquityAccounts({
     version: 1,
     currencies: meta.currencies ?? empty.currencies,
     assetGroups: accountsData.assetGroups ?? empty.assetGroups,
@@ -462,7 +463,7 @@ async function fetchRemoteDb(
       ...meta.settings,
       lastModifiedAt: meta.exportedAt ?? Date.now(),
     },
-  };
+  });
 }
 
 async function commitDbToGitHub(

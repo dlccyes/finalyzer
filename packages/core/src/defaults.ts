@@ -33,7 +33,7 @@ export function createEmptyDb(now = Date.now()): FinDb {
       { id: "grp_bank", name: "Bank Accounts", type: "bank", order: 1, updatedAt: now },
       { id: "grp_credit", name: "Credit Cards", type: "credit", order: 2, updatedAt: now },
       { id: "grp_debit", name: "Debit Cards", type: "debit", order: 3, updatedAt: now },
-      { id: "grp_invest", name: "Investments", type: "investment", order: 4, updatedAt: now },
+      { id: "grp_invest", name: "Investments", type: "equity", order: 4, updatedAt: now },
     ],
     accounts: [
       { id: "acc_cash", groupId: "grp_cash", name: "Cash", currencyId: "cur_usd", openingBalance: 0, status: "active", order: 0, updatedAt: now },

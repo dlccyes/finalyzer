@@ -32,7 +32,7 @@ type TabId = "ledger" | "accounts" | "cards" | "accounting" | "networth" | "fire
 
 const TAB_TITLES: Record<TabId, string> = {
   ledger: "Ledger",
-  accounts: "Accounts & Snapshots",
+  accounts: "Accounts",
   cards: "Card Credits",
   accounting: "Stats & Report",
   networth: "Net Worth",

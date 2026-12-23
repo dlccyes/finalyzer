@@ -97,7 +97,7 @@ export function NetWorthScreen({ db }: NetWorthScreenProps) {
         <div className="card empty-card">
           <h3>No Net Worth Snapshots Yet</h3>
           <p className="muted-sm">
-            Add brokerage accounts &amp; valuations under <strong>Accounts → Snapshots</strong> or record cash transactions in the Ledger.
+            Add equity accounts &amp; snapshots under <strong>Accounts → Equity</strong> or record cash transactions in the Ledger.
           </p>
         </div>
       </div>

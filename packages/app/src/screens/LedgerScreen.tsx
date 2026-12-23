@@ -17,12 +17,17 @@ import {
 import {
   classifyTransaction,
   computeBoxPlotStats,
+  destLeg,
+  equityAccountIds,
   DEFAULT_GROUP_ID,
   resolveCustomGroups,
   resolveDefaultGroupName,
   resolveOwners,
   shiftMonths,
+  sourceLeg,
   todayIso,
+  TRANSFER_KIND_LABELS,
+  transferKind,
   type BoxPlotStats,
   type FinDb,
   type Transaction,
@@ -244,8 +249,10 @@ export function LedgerScreen({
   const catMap = useMemo(() => new Map(db.categories.map((c) => [c.id, c])), [db.categories]);
   const curMap = useMemo(() => new Map(db.currencies.map((c) => [c.id, c])), [db.currencies]);
 
+  const equityIds = useMemo(() => equityAccountIds(db), [db]);
+
   const catParts = (tx: Transaction): { primary: string; sub: string } => {
-    if (tx.type === "transfer") return { primary: "Transfer", sub: "" };
+    if (tx.type === "transfer") return { primary: TRANSFER_KIND_LABELS[transferKind(tx)], sub: "" };
     if (tx.type === "adjust_in" || tx.type === "adjust_out") return { primary: "Adjust", sub: "" };
     const c = tx.categoryId ? catMap.get(tx.categoryId) : undefined;
     if (!c) return { primary: "(None)", sub: "" };
@@ -1179,8 +1186,19 @@ export function LedgerScreen({
 
     const ids = selectedList.map((t) => t.id);
     const n = await updateTransactionsBatch(ids, (tx) => {
-      if (tx.type === "transfer" && tx.toAccountId === accountId) return false;
+      const isEquity = equityIds.has(accountId);
+      if (tx.type === "transfer" && tx.toAccountId === tx.accountId) {
+        // A buy or sell moves as a whole; it needs an account with both sides
+        if (!isEquity) return false;
+        tx.toAccountId = accountId;
+      } else if (tx.type === "transfer" && tx.toAccountId === accountId) {
+        return false;
+      }
       tx.accountId = accountId;
+      if (!isEquity) {
+        tx.accountLeg = null;
+        tx.costBasis = null;
+      }
       if (tx.currencyIso !== nextIso) {
         tx.currencyIso = nextIso;
         tx.amountMain = nextIso === mainIso ? tx.amount : Math.round(tx.amount * rate * 100) / 100;
@@ -1209,8 +1227,17 @@ export function LedgerScreen({
   };
 
   const renderMoneyManagerRow = (tx: Transaction, showDate = false) => {
-    const accName = accMap.get(tx.accountId)?.name ?? "?";
-    const toAccName = tx.toAccountId ? accMap.get(tx.toAccountId)?.name ?? "?" : "";
+    const kind = transferKind(tx);
+    const legName = (name: string, leg: "cash" | "equity") => (leg === "equity" ? `${name} · Equity` : name);
+    const accName = legName(accMap.get(tx.accountId)?.name ?? "?", sourceLeg(tx));
+    const toAccName = tx.toAccountId
+      ? legName(accMap.get(tx.toAccountId)?.name ?? "?", destLeg(tx))
+      : "";
+    // A buy or sell inside one account reads better as just the account name
+    const xferName =
+      (kind === "buy" || kind === "sell") && tx.accountId === tx.toAccountId
+        ? (accMap.get(tx.accountId)?.name ?? "?")
+        : `${accName} → ${toAccName}`;
     const { primary, sub } = catParts(tx);
     const isInc = tx.type === "income" || tx.type === "adjust_in";
     const isExp = tx.type === "expense" || tx.type === "adjust_out";
@@ -1264,10 +1291,10 @@ export function LedgerScreen({
         </div>
         <div className="mm-tx-mid-col">
           <div className="mm-tx-note">
-            {tx.note || (isTransfer ? `${accName} → ${toAccName}` : primary)}
+            {tx.note || (isTransfer ? xferName : primary)}
           </div>
           <div className="mm-tx-meta">
-            <span>{isTransfer ? `${accName} → ${toAccName}` : accName}</span>
+            <span>{isTransfer ? xferName : accName}</span>
             {!showDate && timeLabel && <span> · {timeLabel}</span>}
           </div>
         </div>

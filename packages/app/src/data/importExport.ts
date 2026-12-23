@@ -1,6 +1,8 @@
 import initSqlJs from "sql.js";
 import sqlWasmUrl from "sql.js/dist/sql-wasm.wasm?url";
 import {
+  equityAccountIds,
+  isEquityGroup,
   mergeCollection,
   mergeDb,
   parseMmbakDatabase,
@@ -84,6 +86,31 @@ export async function importMmbakBytes(
 
   const cur = await loadDb();
   const next = structuredClone(cur);
+
+  // Money Manager knows nothing about equity accounts, so what Finalyzer records about them wins
+  const equityIds = equityAccountIds(cur);
+  const inBackup = new Set(parsed.accounts.map((a) => a.id));
+  const onlyHere = (id: string | null | undefined) => id != null && equityIds.has(id) && !inBackup.has(id);
+  const txs = cur.transactions.filter(
+    (t) => t.accountLeg === "equity" || t.toAccountLeg === "equity" || onlyHere(t.accountId) || onlyHere(t.toAccountId),
+  );
+  const usedCats = new Set(txs.map((t) => t.categoryId));
+  for (const c of cur.categories) if (usedCats.has(c.id) && c.parentId) usedCats.add(c.parentId);
+  const catsInBackup = new Set(parsed.categories.map((c) => c.id));
+  const keep = {
+    accounts: cur.accounts.filter((a) => equityIds.has(a.id)),
+    groups: cur.assetGroups.filter((g) => !g.deletedAt && isEquityGroup(g)),
+    categories: cur.categories.filter((c) => usedCats.has(c.id) && !catsInBackup.has(c.id)),
+    txs,
+  };
+  const withKept = <T extends { id: string }>(imported: T[], kept: T[]): T[] => {
+    const ids = new Set(kept.map((x) => x.id));
+    return [...imported.filter((x) => !ids.has(x.id)), ...kept];
+  };
+  parsed.accounts = withKept(parsed.accounts, keep.accounts);
+  parsed.assetGroups = withKept(parsed.assetGroups, keep.groups);
+  parsed.categories = withKept(parsed.categories, keep.categories);
+  parsed.transactions = withKept(parsed.transactions, keep.txs);
 
   if (mode === "replace") {
     next.currencies = parsed.currencies;

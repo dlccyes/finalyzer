@@ -1,3 +1,11 @@
+import {
+  computeEquityPositions,
+  destLeg,
+  equityAccountIds,
+  sourceLeg,
+  transferDestAmount,
+  type EquityPosition,
+} from "./equity";
 import type { Account, AssetGroup, Currency, FinDb, Transaction } from "./model";
 
 export interface AccountTxBalanceRow {
@@ -6,6 +14,8 @@ export interface AccountTxBalanceRow {
   delta: number;
   /** Signed balance change in main currency */
   deltaMain: number;
+  /** Signed change of the equity side, in the account's native currency (0 outside equity accounts) */
+  equityDelta: number;
   /** Account balance immediately after this transaction (native currency) */
   balanceAfter: number;
   /** Account balance immediately after this transaction (main currency) */
@@ -18,8 +28,13 @@ export interface AccountBalance {
   account: Account;
   group: AssetGroup | undefined;
   currency: Currency | undefined;
+  /** Cash balance */
   balance: number;
   balanceMain: number;
+  /** Cash, market value and gain of an equity account (native currency) */
+  equity?: EquityPosition;
+  /** What the account is worth: the cash balance, plus shares for equity accounts */
+  totalMain: number;
   isDebitRolled: boolean;
   linkedAccountName?: string;
   linkedBalance?: number;
@@ -38,10 +53,11 @@ export interface BalancesSummary {
 const r2 = (v: number) => Math.round(v * 100) / 100;
 
 /**
- * Compute per-account balances matching Realbyte Money Manager semantics:
+ * Compute per-account cash balances matching Realbyte Money Manager semantics:
  * - income / adjust_in: +amount on accountId
  * - expense / adjust_out: -amount on accountId
  * - transfer: -amount on accountId, +amountInDest on toAccountId
+ * - the equity side of an equity account never touches its cash balance (see equity.ts)
  * - debit cards (group.type === "debit" with linkedAccountId) roll their balance into their linked checking account.
  */
 export function computeBalances(db: FinDb, includeAll = false): BalancesSummary {
@@ -50,10 +66,8 @@ export function computeBalances(db: FinDb, includeAll = false): BalancesSummary 
   const accs = db.accounts.filter((a) => !a.deletedAt);
   const accById = new Map(accs.map((a) => [a.id, a]));
 
-  const rateOf = (acc: Account | undefined): number => {
-    if (!acc) return 1;
-    return curById.get(acc.currencyId)?.rateToMain || 1;
-  };
+  const equityIds = equityAccountIds(db);
+  const positions = equityIds.size > 0 ? computeEquityPositions(db) : new Map<string, EquityPosition>();
 
   const ownBal = new Map<string, number>();
   const lastDate = new Map<string, string>();
@@ -71,23 +85,19 @@ export function computeBalances(db: FinDb, includeAll = false): BalancesSummary 
     const aId = tx.accountId;
     if (aId) touchDate(aId, tx.date);
 
+    const srcCash = sourceLeg(tx) === "cash";
     if (tx.type === "income" || tx.type === "adjust_in") {
-      ownBal.set(aId, (ownBal.get(aId) ?? 0) + tx.amount);
+      if (srcCash) ownBal.set(aId, (ownBal.get(aId) ?? 0) + tx.amount);
     } else if (tx.type === "expense" || tx.type === "adjust_out") {
-      ownBal.set(aId, (ownBal.get(aId) ?? 0) - tx.amount);
+      if (srcCash) ownBal.set(aId, (ownBal.get(aId) ?? 0) - tx.amount);
     } else if (tx.type === "transfer") {
-      ownBal.set(aId, (ownBal.get(aId) ?? 0) - tx.amount);
+      if (srcCash) ownBal.set(aId, (ownBal.get(aId) ?? 0) - tx.amount);
       if (tx.toAccountId) {
         touchDate(tx.toAccountId, tx.date);
-        const destAcc = accById.get(tx.toAccountId);
-        const destRate = rateOf(destAcc);
-        const destAmount =
-          destAcc && curById.get(destAcc.currencyId)?.iso === tx.currencyIso
-            ? tx.amount
-            : destRate > 0
-              ? tx.amountMain / destRate
-              : tx.amount;
-        ownBal.set(tx.toAccountId, (ownBal.get(tx.toAccountId) ?? 0) + destAmount);
+        if (destLeg(tx) === "cash") {
+          const destAmount = transferDestAmount(tx, accById.get(tx.toAccountId), curById);
+          ownBal.set(tx.toAccountId, (ownBal.get(tx.toAccountId) ?? 0) + destAmount);
+        }
       }
     }
   }
@@ -123,10 +133,12 @@ export function computeBalances(db: FinDb, includeAll = false): BalancesSummary 
     const debit = isDebitRolled(a);
     const bal = r2((ownBal.get(a.id) ?? 0) + (debit ? 0 : (rolledInto.get(a.id) ?? 0)));
     const balMain = r2(bal * (cur?.rateToMain ?? 1));
+    const equity = positions.get(a.id);
+    const totalMain = equity ? r2(equity.total * (cur?.rateToMain ?? 1)) : balMain;
 
     if (a.status === "active" && !debit) {
-      if (balMain >= 0) totalAssetsMain += balMain;
-      else totalLiabilitiesMain += Math.abs(balMain);
+      if (totalMain >= 0) totalAssetsMain += totalMain;
+      else totalLiabilitiesMain += Math.abs(totalMain);
     }
 
     const linkedAcc = debit && a.linkedAccountId ? accById.get(a.linkedAccountId) : undefined;
@@ -143,6 +155,8 @@ export function computeBalances(db: FinDb, includeAll = false): BalancesSummary 
       currency: cur,
       balance: bal,
       balanceMain: balMain,
+      equity,
+      totalMain,
       isDebitRolled: debit,
       linkedAccountName: a.linkedAccountId ? accById.get(a.linkedAccountId)?.name : undefined,
       linkedBalance: linkedBal,
@@ -214,23 +228,17 @@ export function computeAccountRunningBalances(db: FinDb, accountId: string): Acc
 
   for (const tx of relevant) {
     let delta = 0;
-    if (tx.type === "income" || tx.type === "adjust_in") {
-      if (includedIds.has(tx.accountId)) delta += tx.amount;
-    } else if (tx.type === "expense" || tx.type === "adjust_out") {
-      if (includedIds.has(tx.accountId)) delta -= tx.amount;
-    } else if (tx.type === "transfer") {
-      if (includedIds.has(tx.accountId)) delta -= tx.amount;
-      if (tx.toAccountId && includedIds.has(tx.toAccountId)) {
-        const destAcc = accById.get(tx.toAccountId);
-        const destRate = rateOf(destAcc);
-        const destAmount =
-          destAcc && curById.get(destAcc.currencyId)?.iso === tx.currencyIso
-            ? tx.amount
-            : destRate > 0
-              ? tx.amountMain / destRate
-              : tx.amount;
-        delta += destAmount;
-      }
+    let equityDelta = 0;
+    const srcCash = sourceLeg(tx) === "cash";
+    if (includedIds.has(tx.accountId)) {
+      const signed = tx.type === "income" || tx.type === "adjust_in" ? tx.amount : -tx.amount;
+      if (srcCash) delta += signed;
+      else equityDelta += signed;
+    }
+    if (tx.type === "transfer" && tx.toAccountId && includedIds.has(tx.toAccountId)) {
+      const destAmount = transferDestAmount(tx, accById.get(tx.toAccountId), curById);
+      if (destLeg(tx) === "cash") delta += destAmount;
+      else equityDelta += destAmount;
     }
 
     running += delta;
@@ -250,6 +258,7 @@ export function computeAccountRunningBalances(db: FinDb, accountId: string): Acc
       tx,
       delta: deltaR,
       deltaMain,
+      equityDelta: r2(equityDelta),
       balanceAfter,
       balanceAfterMain,
       viaDebitAccountName,

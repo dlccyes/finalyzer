@@ -1,13 +1,18 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, Trash2, Calculator, ArrowRightLeft, Delete, X } from "lucide-react";
 import {
+  averageCostBasis,
   buildCreditPeriods,
   cadenceLabel,
+  equityAccountIds,
   evaluateAmountExpression,
   isCardBenefitsCategory,
   isCashbackCreditCategory,
   resolveCreditCardCatalog,
   todayIso,
+  TRANSFER_KIND_LABELS,
+  transferKind,
+  type EquityLeg,
   type FinDb,
   type Transaction,
   type TxType,
@@ -19,6 +24,28 @@ import { CategoryManagerPanel } from "./CategoryManagerSheet";
 import { AccountGroupManagerSheet } from "./AccountGroupManagerSheet";
 import { PickerSheet, type PickerOption } from "./PickerSheet";
 import { useBackHandler } from "../utils/backStack";
+
+/** Flip between the cash and equity side of the chosen account. */
+function LegToggle({ leg, onChange }: { leg: EquityLeg; onChange: (leg: EquityLeg) => void }) {
+  return (
+    <span className="leg-toggle" role="group" aria-label="Cash or equity">
+      {(["cash", "equity"] as const).map((l) => (
+        <button
+          key={l}
+          type="button"
+          className={leg === l ? "active" : ""}
+          aria-pressed={leg === l}
+          onClick={(e) => {
+            e.stopPropagation();
+            onChange(l);
+          }}
+        >
+          {l === "cash" ? "Cash" : "Equity"}
+        </button>
+      ))}
+    </span>
+  );
+}
 
 interface TransactionSheetProps {
   db: FinDb;
@@ -108,6 +135,9 @@ export function TransactionSheet({
   const [amountExpr, setAmountExpr] = useState(initial ? String(initial.amount) : (defaultAmount ?? ""));
   const [accountId, setAccountId] = useState(initial?.accountId ?? defaultAccountId ?? "");
   const [toAccountId, setToAccountId] = useState(initial?.toAccountId ?? "");
+  const [accountLeg, setAccountLeg] = useState<EquityLeg>(initial?.accountLeg ?? "cash");
+  const [toAccountLeg, setToAccountLeg] = useState<EquityLeg>(initial?.toAccountLeg ?? "cash");
+  const [costBasisStr, setCostBasisStr] = useState(initial?.costBasis != null ? String(initial.costBasis) : "");
   const [customMainOverride, setCustomMainOverride] = useState<string>(() => {
     if (!initial) return "";
     if (initial.currencyIso !== db.settings.mainCurrencyIso && initial.amountMain !== initial.amount) {
@@ -213,6 +243,17 @@ export function TransactionSheet({
 
   const selectedAccount = activeAccounts.find((a) => a.id === accountId);
   const selectedToAccount = activeAccounts.find((a) => a.id === toAccountId);
+  const equityIds = useMemo(() => equityAccountIds(db), [db]);
+  // An untouched side stays as recorded, even if its account was deleted or regrouped since
+  const fromLeg: EquityLeg =
+    equityIds.has(accountId) || accountId === initial?.accountId ? accountLeg : "cash";
+  const toLeg: EquityLeg =
+    equityIds.has(toAccountId) || toAccountId === initial?.toAccountId ? toAccountLeg : "cash";
+  const showCostBasis = fromLeg === "equity" && type !== "income";
+  const transferLabel =
+    TRANSFER_KIND_LABELS[
+      transferKind({ type: "transfer", accountLeg: fromLeg, toAccountLeg: toLeg })
+    ];
   const liveCreditCards = useMemo(
     () => resolveCreditCardCatalog(db.creditCards),
     [db.creditCards],
@@ -322,6 +363,14 @@ export function TransactionSheet({
   }, [categoryId, catById]);
 
   const evaluated = useMemo(() => evaluateAmountExpression(amountExpr), [amountExpr]);
+  // Left blank, shares leave at average cost
+  const averageCost = useMemo(
+    () =>
+      showCostBasis && evaluated !== null && evaluated > 0
+        ? averageCostBasis(db, accountId, evaluated, date, editingId)
+        : null,
+    [showCostBasis, evaluated, db, accountId, date, editingId],
+  );
   const evaluatedRealValue = useMemo(
     () => (creditRealValueStr.trim() === "" ? null : evaluateAmountExpression(creditRealValueStr)),
     [creditRealValueStr],
@@ -379,11 +428,26 @@ export function TransactionSheet({
         setActiveField(null);
         return;
       }
-      if (toAccountId === accountId) {
-        setError("From and To accounts must be different");
+      if (toAccountId === accountId && fromLeg === toLeg) {
+        setError(
+          equityIds.has(accountId)
+            ? "From and To must be different: pick Cash on one side and Equity on the other"
+            : "From and To accounts must be different",
+        );
         setActiveField(null);
         return;
       }
+    }
+
+    const costBasis = !showCostBasis
+      ? null
+      : costBasisStr.trim() !== ""
+        ? evaluateAmountExpression(costBasisStr)
+        : averageCost;
+    if (showCostBasis && costBasisStr.trim() !== "" && costBasis === null) {
+      setError("Enter a valid cost basis");
+      setActiveField(null);
+      return;
     }
 
     setSaving(true);
@@ -413,6 +477,9 @@ export function TransactionSheet({
         currencyIso,
         accountId,
         toAccountId: type === "transfer" ? toAccountId : null,
+        accountLeg: fromLeg === "equity" ? "equity" : null,
+        toAccountLeg: type === "transfer" && toLeg === "equity" ? "equity" : null,
+        costBasis,
         categoryId: type === "transfer" ? null : categoryId || null,
         groupId: initial?.groupId ?? null,
         creditBenefitId: showCreditPicker && creditBenefitId ? creditBenefitId : null,
@@ -466,7 +533,7 @@ export function TransactionSheet({
                 : type === "income"
                   ? "Income"
                   : type === "transfer"
-                    ? "Transfer"
+                    ? transferLabel
                     : "Expense"}
             </h3>
           </div>
@@ -599,6 +666,7 @@ export function TransactionSheet({
               <span className={selectedAccount ? "mm-field-text" : "mm-field-placeholder"}>
                 {selectedAccount?.name || "Select account"}
               </span>
+              {equityIds.has(accountId) && <LegToggle leg={fromLeg} onChange={setAccountLeg} />}
               {selectedCurrency && selectedCurrency.iso !== mainIso && (
                 <span className="badge">{selectedCurrency.iso}</span>
               )}
@@ -619,6 +687,7 @@ export function TransactionSheet({
                 <span className={selectedToAccount ? "mm-field-text" : "mm-field-placeholder"}>
                   {selectedToAccount?.name || "Select account"}
                 </span>
+                {equityIds.has(toAccountId) && <LegToggle leg={toLeg} onChange={setToAccountLeg} />}
                 {accountId && toAccountId && (
                   <button
                     type="button"
@@ -629,12 +698,33 @@ export function TransactionSheet({
                       const prev = accountId;
                       setAccountId(toAccountId);
                       setToAccountId(prev);
+                      setAccountLeg(toLeg);
+                      setToAccountLeg(fromLeg);
                       setCustomMainOverride("");
                     }}
                   >
                     <ArrowRightLeft size={15} />
                   </button>
                 )}
+              </div>
+            </div>
+          )}
+
+          {/* Cost basis of shares leaving an equity account: gives the realized gain on a sell */}
+          {showCostBasis && (
+            <div className="mm-form-row">
+              <span className="mm-form-label">Cost Basis</span>
+              <div className="mm-form-field mm-fx-line">
+                <span className="muted-sm">{currencySymbol}</span>
+                <input
+                  type="text"
+                  inputMode="decimal"
+                  className="mm-plain-input mono"
+                  placeholder={averageCost !== null ? `${averageCost.toFixed(2)} (average cost)` : "Unknown"}
+                  value={costBasisStr}
+                  onFocus={() => setActiveField(null)}
+                  onChange={(e) => setCostBasisStr(e.target.value)}
+                />
               </div>
             </div>
           )}
@@ -889,8 +979,11 @@ export function TransactionSheet({
           db={db}
           title={type === "transfer" ? "From Account" : "Accounts"}
           value={accountId}
-          onSelect={(id) => {
+          withLegs
+          valueLeg={fromLeg}
+          onSelect={(id, leg) => {
             setAccountId(id);
+            setAccountLeg(leg);
             setCustomMainOverride("");
           }}
           onClose={() => setPicker(null)}
@@ -904,7 +997,13 @@ export function TransactionSheet({
           title="To Account"
           value={toAccountId}
           excludeId={accountId}
-          onSelect={setToAccountId}
+          withLegs
+          valueLeg={toLeg}
+          excludeLeg={fromLeg}
+          onSelect={(id, leg) => {
+            setToAccountId(id);
+            setToAccountLeg(leg);
+          }}
           onClose={() => setPicker(null)}
           onManage={() => setPicker("manageAccounts")}
         />

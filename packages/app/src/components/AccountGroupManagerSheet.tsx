@@ -119,6 +119,7 @@ export function AccountGroupManagerSheet({
       status: accStatus,
       linkedAccountId: accLinkedId || null,
       creditCardId: accCreditCardId || null,
+      equityKind: editingAcc === "new" ? undefined : editingAcc?.equityKind,
       startDate: accStartDate.trim() || null,
       openingBalance: Number(accOpening) || 0,
       memo: accMemo.trim(),

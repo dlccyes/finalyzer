@@ -112,7 +112,7 @@ export function SettingsScreen({ db, onToast, onOfferUpdate }: SettingsScreenPro
               <span className="muted-sm">
                 {owners.length > 1
                   ? `${owners.slice(1).map((o, i) => `${i + 1}. ${o.name}`).join(" → ")} → else ${owners[0].name}`
-                  : `All accounts & snapshots → ${owners[0].name}`}
+                  : `All accounts → ${owners[0].name}`}
               </span>
             </span>
             <ChevronRight size={17} className="picker-trigger-chev" />
@@ -509,7 +509,7 @@ export function SettingsScreen({ db, onToast, onOfferUpdate }: SettingsScreenPro
         <p className="muted-sm" style={{ marginBottom: 8 }}>
           Local database: {db.transactions.filter((t) => !t.deletedAt).length} transactions ·{" "}
           {db.accounts.filter((a) => !a.deletedAt).length} accounts ·{" "}
-          {db.valuations.filter((v) => !v.deletedAt).length} TrackMyStats snapshots.
+          {db.valuations.filter((v) => !v.deletedAt).length} equity snapshots.
         </p>
         <button
           type="button"
