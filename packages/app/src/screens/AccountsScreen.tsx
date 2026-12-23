@@ -535,7 +535,7 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
                             )}
                             {item.equity && (
                               <div className="muted-sm tabular">
-                                {item.equity.asOf ? `As of ${item.equity.asOf}` : "No snapshot yet, equity at cost"}
+                                {item.equity.asOf ? `As of ${item.equity.asOf}` : "No snapshot yet, equity at the amount invested"}
                               </div>
                             )}
                           </div>
@@ -554,14 +554,14 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
                                     {dispBal.toLocaleString("en-US")} {dispCur.iso}
                                   </div>
                                 )}
-                                {item.equity?.unrealized != null && item.equity.unrealized !== 0 && (
+                                {item.equity?.gain != null && item.equity.gain !== 0 && (
                                   <div
-                                    className={`muted-sm tabular ${item.equity.unrealized > 0 ? "amt-inc" : "amt-exp"}`}
-                                    title="Unrealized gain"
-                                    aria-label="Unrealized gain"
+                                    className={`muted-sm tabular ${item.equity.gain > 0 ? "amt-inc" : "amt-exp"}`}
+                                    title="Gain"
+                                    aria-label="Gain"
                                   >
-                                    {item.equity.unrealized > 0 ? "+" : "−"}
-                                    {usd(Math.abs(item.equity.unrealized) * (item.currency?.rateToMain || 1), 0)}
+                                    {item.equity.gain > 0 ? "+" : "−"}
+                                    {usd(Math.abs(item.equity.gain) * (item.currency?.rateToMain || 1), 0)}
                                   </div>
                                 )}
                               </div>

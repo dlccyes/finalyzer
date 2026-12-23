@@ -979,7 +979,7 @@ export function buildNetWorthSeries(db: FinDb): NetWorthSeries | null {
   }
 
   // 1) Equity accounts: live cash + shares at the latest snapshot <= month end, rolled forward by
-  //    later trades and transfers (shares count at cost until the first snapshot)
+  //    later trades and transfers (shares count at the amounts moved in until the first snapshot)
   const accounts: NetWorthAccountSeries[] = [];
   for (const a of liveLedgerAccs) {
     if (!equityIds.has(a.id)) continue;

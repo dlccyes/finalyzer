@@ -86,8 +86,6 @@ export interface Transaction extends SyncEntity {
   accountLeg?: EquityLeg | null;
   /** Side of `toAccountId` for equity accounts (null/undefined = cash) */
   toAccountLeg?: EquityLeg | null;
-  /** Cost basis of the shares leaving `accountId` (sales and stock transfers), in the transaction currency */
-  costBasis?: number | null;
   categoryId?: string | null;
   /** Optional explicit per-transaction group override (null/undefined = auto from GroupRules) */
   groupId?: string | null;

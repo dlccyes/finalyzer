@@ -1,6 +1,6 @@
 # Finalyzer
 
-A local-first personal finance Android & Web app combining **Money Manager** (transactions, accounts, multi-currency, debit-card roll-ups, categories), **equity accounts** (cash plus shares, monthly market-value snapshots, unrealized gain, margin debt), the **Accounting & Net Worth Dashboard** (drill-down bar charts, spending/income explorers, multi-year comparisons, net worth curves), and the **FIRE Simulator** (US & Taiwan tax brackets), backed by a private **GitHub repository** with swipe-down **git pull** sync.
+A local-first personal finance Android & Web app combining **Money Manager** (transactions, accounts, multi-currency, debit-card roll-ups, categories), **equity accounts** (cash plus shares, monthly market-value snapshots, gain, margin as negative cash), the **Accounting & Net Worth Dashboard** (drill-down bar charts, spending/income explorers, multi-year comparisons, net worth curves), and the **FIRE Simulator** (US & Taiwan tax brackets), backed by a private **GitHub repository** with swipe-down **git pull** sync.
 
 ## Features
 
@@ -8,7 +8,7 @@ A local-first personal finance Android & Web app combining **Money Manager** (tr
 - **Accounts & Equity**:
   - Asset groups, active/hidden accounts, linked debit card roll-ups, quick balance adjustment, exchange rates, and hierarchical categories.
   - Equity accounts (brokerage, retirement, stock, crypto) hold a **cash** side and an **equity** side. Transactions pick a side: buying is cash to equity, selling is equity to cash, a rollover or brokerage transfer is equity to equity, and 401k contributions or stock compensation are income on the equity side.
-  - Market value = cash + equity. A snapshot records only the market value (one account, or all of them with **Month-End Update**); equity is what is left after cash, and later buys, sells and transfers roll it forward. Unrealized gain = equity - cost basis; sales and stock transfers take out the average cost unless you enter one.
+  - Market value = cash + equity. A snapshot records only the market value (one account, or all of them with **Month-End Update**); equity is what is left after cash, and later buys, sells and transfers roll it forward. Gain = equity - net invested (buys, stock income and transfers in, less sells and transfers out), so it includes shares already sold.
   - Owners (`me`, `dad`, custom ownership %) apply to every account. Old TrackMyStats assets are converted to equity accounts automatically on load, sync and import.
 - **Accounting Dashboard**: Period presets (`1M`, `6M`, `YTD`, `1Y`, `ALL`, `CUSTOM`), Year -> Month -> Week (Mon-Sun) -> Day drill-down bar charts, Spending & Income Pie/List explorers by category or subcategory, searchable/sortable transaction drill-down modal (tap any row to edit), multi-year **Compare Years** matrix + CDF/Monthly chart, Investment Deposits, configurable expense smoothing rules, and Personal / Investing / Dad groups.
 - **Net Worth Dashboard**: Portfolio switcher, stock-chart period selector, green/red area curve, Pie/List allocation by Group or Account with period change and carried-forward `as of` badges, tap-to-chart any single group or account, and monthly history table.

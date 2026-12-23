@@ -7,7 +7,6 @@ import {
   computeBalances,
   computeEquityPositions,
   createEmptyDb,
-  averageCostBasis,
   mergeDb,
   migrateEquityAccounts,
   transferKind,
@@ -64,21 +63,21 @@ const deposit = (db: FinDb, date: string, amount: number, acc = "rh") =>
 const at = (db: FinDb, id: string, date?: string) => computeEquityPositions(db, date).get(id)!;
 
 describe("equity accounts", () => {
-  it("derives unrealized gain from cash, equity transactions and the snapshot", () => {
+  it("derives the gain from cash, equity transactions and the snapshot", () => {
     const db = baseDb();
     deposit(db, "2026-01-05", 1000);
     const b = buy(db, "2026-01-06", 600);
     assert.equal(transferKind(b), "buy");
-    // Shares count at cost until a snapshot exists
+    // Shares count at the amount invested until a snapshot exists
     assert.deepEqual(at(db, "rh"), {
-      cash: 400, equity: 600, total: 1000, basis: 600,
-      unrealized: null, realized: 0, missingBasis: 0, basisSince: null, asOf: null,
+      cash: 400, equity: 600, total: 1000, invested: 600,
+      gain: null, heldSince: null, asOf: null,
     });
     snap(db, "rh", "2026-01-31", 1150);
     const p = at(db, "rh");
     assert.equal(p.cash, 400);
     assert.equal(p.equity, 750);
-    assert.equal(p.unrealized, 150);
+    assert.equal(p.gain, 150);
 
     // Later activity rolls the last market value forward without inventing a gain
     deposit(db, "2026-02-02", 500);
@@ -87,25 +86,22 @@ describe("equity accounts", () => {
     assert.equal(q.total, 1650);
     assert.equal(q.cash, 600);
     assert.equal(q.equity, 1050);
-    assert.equal(q.unrealized, 150);
+    assert.equal(q.gain, 150);
     assert.equal(at(db, "rh", "2026-01-31").total, 1150);
   });
 
-  it("moves a sale's gain from unrealized to realized when its cost basis is known", () => {
+  it("keeps one gain that includes shares already sold", () => {
     const db = baseDb();
     deposit(db, "2026-01-05", 1000);
     buy(db, "2026-01-06", 1000);
     snap(db, "rh", "2026-01-31", 1500);
-    const sale = tx(db, "2026-02-10", "transfer", 750, { toAccountId: "rh", accountLeg: "equity", costBasis: 500 });
+    const sale = tx(db, "2026-02-10", "transfer", 750, { toAccountId: "rh", accountLeg: "equity" });
     assert.equal(transferKind(sale), "sell");
     const p = at(db, "rh");
-    assert.deepEqual([p.cash, p.equity, p.basis, p.unrealized, p.realized], [750, 750, 500, 250, 250]);
-
-    sale.costBasis = null;
+    assert.deepEqual([p.cash, p.equity, p.invested, p.gain], [750, 750, 250, 500]);
+    tx(db, "2026-02-11", "transfer", 750, { toAccountId: "rh", accountLeg: "equity" });
     const q = at(db, "rh");
-    assert.equal(q.missingBasis, 1);
-    assert.equal(q.realized, 0);
-    assert.equal(q.unrealized, 500);
+    assert.deepEqual([q.cash, q.equity, q.gain], [1500, 0, 500]);
   });
 
   it("supports margin: negative cash is debt already netted by the snapshot", () => {
@@ -114,22 +110,22 @@ describe("equity accounts", () => {
     buy(db, "2026-01-06", 1500);
     snap(db, "rh", "2026-01-31", 1600, 500);
     const p = at(db, "rh");
-    assert.deepEqual([p.cash, p.equity, p.total, p.unrealized], [-500, 1600, 1100, 100]);
+    assert.deepEqual([p.cash, p.equity, p.total, p.gain], [-500, 1600, 1100, 100]);
   });
 
-  it("keeps the cost basis on a brokerage transfer and leaves cash balances alone", () => {
+  it("leaves each account the gain it made when shares move between accounts", () => {
     const db = baseDb();
     deposit(db, "2026-01-05", 1000, "fid");
     buy(db, "2026-01-06", 1000, "fid");
     snap(db, "fid", "2026-01-31", 1300);
     const move = tx(db, "2026-02-05", "transfer", 1300, {
-      accountId: "fid", accountLeg: "equity", toAccountId: "rh", toAccountLeg: "equity", costBasis: 1000,
+      accountId: "fid", accountLeg: "equity", toAccountId: "rh", toAccountLeg: "equity",
     });
     assert.equal(transferKind(move), "equity_transfer");
     snap(db, "fid", "2026-02-28", 0);
     snap(db, "rh", "2026-02-28", 1350);
-    assert.deepEqual([at(db, "fid").total, at(db, "fid").basis, at(db, "fid").unrealized], [0, 0, 0]);
-    assert.deepEqual([at(db, "rh").cash, at(db, "rh").basis, at(db, "rh").unrealized], [0, 1000, 350]);
+    assert.deepEqual([at(db, "fid").total, at(db, "fid").invested, at(db, "fid").gain], [0, -300, 300]);
+    assert.deepEqual([at(db, "rh").cash, at(db, "rh").invested, at(db, "rh").gain], [0, 1300, 50]);
 
     const ds = buildAccountingDataset(db);
     // 300 earned at Fidelity, 50 at Robinhood; the move itself is neither a gain nor a deposit
@@ -144,18 +140,18 @@ describe("equity accounts", () => {
     tx(db, "2026-02-13", "income", 800, { accountId: "k_pre", accountLeg: "equity", categoryId: "cat_income" });
     snap(db, "k_pre", "2026-02-28", 1650);
     const p = at(db, "k_pre");
-    assert.deepEqual([p.cash, p.total, p.basis, p.unrealized], [0, 1650, 1600, 50]);
+    assert.deepEqual([p.cash, p.total, p.invested, p.gain], [0, 1650, 1600, 50]);
     const ds = buildAccountingDataset(db);
     assert.equal(ds.groups.personal.income, 1650);
     assert.deepEqual(ds.allRows.filter((r) => r.source === "tms").map((r) => r.amount), [10, 40]);
 
-    // Rollover into the next employer's plan carries the contributions as basis
+    // After a rollover the old account keeps its gain and the new one starts at zero
     tx(db, "2026-03-05", "transfer", 1650, {
-      accountId: "k_pre", accountLeg: "equity", toAccountId: "k_new", toAccountLeg: "equity", costBasis: 1600,
+      accountId: "k_pre", accountLeg: "equity", toAccountId: "k_new", toAccountLeg: "equity",
     });
-    assert.deepEqual([at(db, "k_pre").total, at(db, "k_pre").unrealized], [0, 0]);
+    assert.deepEqual([at(db, "k_pre").total, at(db, "k_pre").gain], [0, 50]);
     snap(db, "k_new", "2026-03-31", 1700);
-    assert.equal(at(db, "k_new").unrealized, 100);
+    assert.equal(at(db, "k_new").gain, 50);
   });
 
   it("shows cash as the balance, totals at market value, and both sides in the history", () => {
@@ -178,27 +174,27 @@ describe("equity accounts", () => {
       tx(db, "2026-01-05", "income", 1000, { accountId: "k_pre", accountLeg: "equity" });
       snap(db, "k_pre", "2026-01-31", 1300);
       const move = tx(db, "2026-02-05", "transfer", 1300, {
-        accountId: "k_pre", accountLeg: "equity", toAccountId: "k_new", toAccountLeg: "equity", costBasis: 1000,
+        accountId: "k_pre", accountLeg: "equity", toAccountId: "k_new", toAccountLeg: "equity",
       });
       snap(db, "k_new", "2026-02-28", 1400);
       after(db);
       const p = at(db, "k_new");
-      return [p.basis, p.unrealized, transferKind(move), buildAccountingDataset(db).allDeposits.length];
+      return [p.invested, p.gain, transferKind(move), buildAccountingDataset(db).allDeposits.length];
     };
-    const expected = [1000, 400, "equity_transfer", 0];
+    const expected = [1300, 100, "equity_transfer", 0];
     assert.deepEqual(run(() => {}), expected);
     assert.deepEqual(run((db) => { db.accounts.find((a) => a.id === "k_pre")!.deletedAt = 1; }), expected);
     assert.deepEqual(run((db) => { db.accounts.find((a) => a.id === "k_pre")!.groupId = "grp_bank"; }), expected);
   });
 
-  it("starts the cost basis at the first snapshot when shares were held before any purchase", () => {
+  it("counts the first snapshot as invested when shares were held before any purchase", () => {
     const db = baseDb();
     snap(db, "k_pre", "2026-01-31", 50000);
-    assert.deepEqual([at(db, "k_pre").basis, at(db, "k_pre").unrealized, at(db, "k_pre").basisSince], [50000, 0, "2026-01-31"]);
+    assert.deepEqual([at(db, "k_pre").invested, at(db, "k_pre").gain, at(db, "k_pre").heldSince], [50000, 0, "2026-01-31"]);
     tx(db, "2026-02-05", "income", 800, { accountId: "k_pre", accountLeg: "equity" });
-    assert.deepEqual([at(db, "k_pre").basis, at(db, "k_pre").unrealized], [50800, 0]);
+    assert.deepEqual([at(db, "k_pre").invested, at(db, "k_pre").gain], [50800, 0]);
     snap(db, "k_pre", "2026-02-28", 51000);
-    assert.equal(at(db, "k_pre").unrealized, 200);
+    assert.equal(at(db, "k_pre").gain, 200);
   });
 
   it("treats a cash correction as a new split of the known total, not as money arriving", () => {
@@ -206,7 +202,7 @@ describe("equity accounts", () => {
     snap(db, "rh", "2026-01-31", 10000);
     tx(db, "2026-02-10", "adjust_in", 2000, {});
     const p = at(db, "rh");
-    assert.deepEqual([p.cash, p.equity, p.total, p.unrealized], [2000, 8000, 10000, 0]);
+    assert.deepEqual([p.cash, p.equity, p.total, p.gain], [2000, 8000, 10000, 0]);
     snap(db, "rh", "2026-02-28", 10000);
     assert.equal(buildAccountingDataset(db).allRows.filter((r) => r.date === "2026-02-28").length, 0);
 
@@ -230,33 +226,18 @@ describe("equity accounts", () => {
     assert.deepEqual(buildAccountingDataset(db).allRows.filter((r) => r.date === "2026-02-28").length, 0);
   });
 
-  it("suggests the average cost and flags shares that left without one", () => {
-    const db = baseDb();
-    deposit(db, "2026-01-05", 1000);
-    buy(db, "2026-01-06", 1000);
-    snap(db, "rh", "2026-01-31", 1500);
-    assert.equal(averageCostBasis(db, "rh", 750, "2026-02-01"), 500);
-    assert.equal(averageCostBasis(db, "rh", 9999, "2026-02-01"), 1000);
-    const move = tx(db, "2026-02-05", "transfer", 750, { accountLeg: "equity", toAccountId: "fid", toAccountLeg: "equity" });
-    assert.equal(at(db, "rh").missingBasis, 1);
-    assert.equal(averageCostBasis(db, "rh", 750, "2026-02-05", move.id), 500); // ignores the row being edited
-    snap(db, "rh", "2026-02-05", 750); // taken after the shares left
-    assert.equal(averageCostBasis(db, "rh", 750, "2026-02-05", move.id), 500);
-  });
-
   it("values shares from a rollover at what arrived until the new account's first snapshot", () => {
     const db = baseDb();
-    tx(db, "2026-02-05", "transfer", 1300, { accountId: "k_pre", accountLeg: "equity", toAccountId: "k_new", toAccountLeg: "equity", costBasis: 1000 });
-    assert.deepEqual([at(db, "k_new").total, at(db, "k_new").basis, at(db, "k_new").unrealized], [1300, 1000, null]);
-    tx(db, "2026-02-06", "transfer", 1300, { accountId: "k_new", accountLeg: "equity", toAccountId: "k_new", costBasis: 1000 });
-    assert.deepEqual([at(db, "k_new").equity, at(db, "k_new").cash], [0, 1300]);
+    tx(db, "2026-02-05", "transfer", 1300, { accountId: "k_pre", accountLeg: "equity", toAccountId: "k_new", toAccountLeg: "equity" });
+    assert.deepEqual([at(db, "k_new").total, at(db, "k_new").invested, at(db, "k_new").gain], [1300, 1300, null]);
   });
 
-  it("never pushes the cost basis below zero with a cash correction", () => {
+  it("keeps the gain when the cash balance is corrected on shares held from the start", () => {
     const db = baseDb();
     snap(db, "rh", "2026-01-31", 1000);
-    tx(db, "2026-02-10", "adjust_in", 1500, {});
-    assert.equal(at(db, "rh").basis, 0);
+    snap(db, "rh", "2026-02-05", 1200);
+    tx(db, "2026-02-10", "adjust_in", 300, {});
+    assert.deepEqual([at(db, "rh").equity, at(db, "rh").invested, at(db, "rh").gain], [900, 700, 200]);
   });
 
   it("counts a debit card linked to an equity account as its cash", () => {

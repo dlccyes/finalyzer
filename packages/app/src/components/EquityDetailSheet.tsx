@@ -317,11 +317,11 @@ export function EquityDetailSheet({
                 <span className="val">{money(position.equity)}</span>
               </div>
               <div className="strip-cell">
-                <span className="eyebrow">Unrealized gain</span>
+                <span className="eyebrow">Gain</span>
                 <span
-                  className={`val ${position.unrealized === null ? "" : position.unrealized < 0 ? "amt-exp" : "amt-inc"}`}
+                  className={`val ${position.gain === null ? "" : position.gain < 0 ? "amt-exp" : "amt-inc"}`}
                 >
-                  {position.unrealized === null ? "Needs snapshot" : signed(position.unrealized, money)}
+                  {position.gain === null ? "Needs snapshot" : signed(position.gain, money)}
                 </span>
               </div>
             </div>
@@ -331,20 +331,13 @@ export function EquityDetailSheet({
               <span className="badge">{resolveEquityKind(account)}</span>
               {isForeign && <span className="badge">{currency!.iso}</span>}
               <span className="muted-sm tabular">
-                Cost basis {money(position.basis)}
-                {position.realized !== 0 && ` · Realized ${signed(position.realized, money)}`}
+                Net invested {money(position.invested)}
                 {latest && ` · As of ${latest.date}`}
               </span>
             </div>
-            {position.missingBasis > 0 && (
+            {position.heldSince && (
               <div className="snap-linked-note">
-                {position.missingBasis} {position.missingBasis === 1 ? "sale or transfer has" : "sales or transfers have"}{" "}
-                no cost basis, so any gain on {position.missingBasis === 1 ? "it" : "them"} still counts as unrealized.
-              </div>
-            )}
-            {position.basisSince && (
-              <div className="snap-linked-note">
-                Shares held before {position.basisSince} count at their value on that date, the first snapshot.
+                Shares held before {position.heldSince} count as invested at their value on that date, the first snapshot.
               </div>
             )}
           </div>

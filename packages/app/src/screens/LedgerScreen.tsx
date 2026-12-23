@@ -1195,10 +1195,7 @@ export function LedgerScreen({
         return false;
       }
       tx.accountId = accountId;
-      if (!isEquity) {
-        tx.accountLeg = null;
-        tx.costBasis = null;
-      }
+      if (!isEquity) tx.accountLeg = null;
       if (tx.currencyIso !== nextIso) {
         tx.currencyIso = nextIso;
         tx.amountMain = nextIso === mainIso ? tx.amount : Math.round(tx.amount * rate * 100) / 100;

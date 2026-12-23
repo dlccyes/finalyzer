@@ -85,10 +85,6 @@ export interface EquityMove {
   leg: EquityLeg;
   /** Change in the side's value */
   amount: number;
-  /** Change in the cost basis of the equity held (0 for cash) */
-  basis: number;
-  /** Gain locked in by a sale that has a recorded cost basis */
-  realized: number;
 }
 
 const isAdjust = (tx: Transaction) => tx.type === "adjust_in" || tx.type === "adjust_out";
@@ -124,43 +120,15 @@ export function buildEquityMoves(db: FinDb): Map<string, EquityMove[]> {
   for (const id of equityIds) out.set(id, []);
   const debitTarget = debitTargets(db);
 
-  const push = (
-    accountId: string,
-    tx: Transaction,
-    leg: EquityLeg,
-    amount: number,
-    basis = 0,
-    realized = 0,
-  ) => out.get(debitTarget.get(accountId) ?? accountId)?.push({ tx, date: tx.date, leg, amount, basis, realized });
+  const push = (accountId: string, tx: Transaction, leg: EquityLeg, amount: number) =>
+    out.get(debitTarget.get(accountId) ?? accountId)?.push({ tx, date: tx.date, leg, amount });
 
   for (const tx of db.transactions) {
     if (tx.deletedAt) continue;
-    const from = sourceLeg(tx);
-    if (tx.type === "income" || tx.type === "adjust_in") {
-      push(tx.accountId, tx, from, tx.amount, from === "equity" ? tx.amount : 0);
-      continue;
-    }
-    const leaving = tx.costBasis ?? tx.amount;
-    if (tx.type === "expense" || tx.type === "adjust_out") {
-      push(tx.accountId, tx, from, -tx.amount, from === "equity" ? -leaving : 0);
-      continue;
-    }
-    const to = destLeg(tx);
-    const isSale = from === "equity" && to === "cash";
-    push(
-      tx.accountId,
-      tx,
-      from,
-      -tx.amount,
-      from === "equity" ? -leaving : 0,
-      isSale ? tx.amount - leaving : 0,
-    );
-    if (tx.toAccountId) {
-      const destAmount = transferDestAmount(tx, accById.get(tx.toAccountId), curById);
-      // Shares moved between accounts keep their original cost basis
-      const scale = tx.amount !== 0 ? destAmount / tx.amount : 1;
-      const arriving = from === "equity" ? leaving * scale : destAmount;
-      push(tx.toAccountId, tx, to, destAmount, to === "equity" ? arriving : 0);
+    const arrives = tx.type === "income" || tx.type === "adjust_in";
+    push(tx.accountId, tx, sourceLeg(tx), arrives ? tx.amount : -tx.amount);
+    if (tx.type === "transfer" && tx.toAccountId) {
+      push(tx.toAccountId, tx, destLeg(tx), transferDestAmount(tx, accById.get(tx.toAccountId), curById));
     }
   }
   for (const moves of out.values()) {
@@ -203,16 +171,12 @@ export interface EquityPosition {
   equity: number;
   /** Market value: cash + equity */
   total: number;
-  /** Cost basis of the shares still held */
-  basis: number;
-  /** equity - basis; null until the first snapshot */
-  unrealized: number | null;
-  /** Gain locked in by sales with a recorded cost basis */
-  realized: number;
-  /** Sales and stock transfers out without a cost basis, so their gain is still inside `unrealized` */
-  missingBasis: number;
-  /** Set when shares were already held at the first snapshot: they count at that snapshot's value */
-  basisSince: string | null;
+  /** Net amount moved into equity: buys, stock income and transfers in, less sells and transfers out */
+  invested: number;
+  /** equity - invested, sold shares included; null until the first snapshot */
+  gain: number | null;
+  /** Set when shares were already held at the first snapshot: they count as invested at that value */
+  heldSince: string | null;
   /** Date of the snapshot behind the market value */
   asOf: string | null;
 }
@@ -232,24 +196,18 @@ export function equityPositionAt(
   let cash = openingBalance || 0;
   let cashAtSnap = cash;
   let equitySinceSnap = 0;
-  let basis = 0;
-  let realized = 0;
-  let missingBasis = 0;
-  // Gain that shares brought along from another account; only needed until the first snapshot
-  let carried = 0;
+  let invested = 0;
 
-  // Shares held before any purchase was recorded start at their first known value
-  let basisSince: string | null = null;
-  let openingBasis = 0;
+  // Shares held before any purchase was recorded count as invested at their first known value
+  let heldSince: string | null = null;
   const first = valuations[0];
   if (first && first.date <= date) {
     const before = moves.filter((m) => !isAfterSnapshot(m, first));
     if (!before.some((m) => m.leg === "equity")) {
       const held = valuationNet(first) - before.reduce((sum, m) => sum + m.amount, openingBalance || 0);
       if (r2(held) > 0) {
-        basis = held;
-        openingBasis = held;
-        basisSince = first.date;
+        invested = held;
+        heldSince = first.date;
       }
     }
   }
@@ -261,30 +219,20 @@ export function equityPositionAt(
       cash += m.amount;
       // Correcting the cash balance says how the recorded total was split, not that money arrived
       if (inSnap || isAdjust(m.tx)) cashAtSnap += m.amount;
-      if (basisSince && isAdjust(m.tx) && isAfterSnapshot(m, first)) {
-        const cut = Math.min(m.amount, openingBasis);
-        openingBasis -= cut;
-        basis -= cut;
-      }
+      if (heldSince && isAdjust(m.tx) && isAfterSnapshot(m, first)) invested -= m.amount;
     } else {
-      if (transferKind(m.tx) === "equity_transfer") carried += m.amount - m.basis;
-      else if (m.amount < 0) carried *= basis > 0 ? Math.max(0, 1 + m.basis / basis) : 0;
-      basis += m.basis;
-      realized += m.realized;
+      invested += m.amount;
       if (!inSnap) equitySinceSnap += m.amount;
-      if (m.amount < 0 && m.tx.type === "transfer" && m.tx.costBasis == null) missingBasis++;
     }
   }
-  const equity = snap ? valuationNet(snap) - cashAtSnap + equitySinceSnap : basis + carried;
+  const equity = snap ? valuationNet(snap) - cashAtSnap + equitySinceSnap : invested;
   return {
     cash: r2(cash),
     equity: r2(equity),
     total: r2(cash + equity),
-    basis: r2(basis),
-    unrealized: snap ? r2(equity - basis) : null,
-    realized: r2(realized),
-    missingBasis,
-    basisSince,
+    invested: r2(invested),
+    gain: snap ? r2(equity - invested) : null,
+    heldSince,
     asOf: snap?.date ?? null,
   };
 }
@@ -300,25 +248,6 @@ export function computeEquityPositions(db: FinDb, date?: string): Map<string, Eq
     if (m) out.set(a.id, equityPositionAt(opening.get(a.id) ?? 0, m, vals.get(a.id) ?? [], date));
   }
   return out;
-}
-
-/** Average cost of `amount` worth of shares leaving an account, or null when nothing is known about it. */
-export function averageCostBasis(
-  db: FinDb,
-  accountId: string,
-  amount: number,
-  date: string,
-  excludeTxId?: string,
-): number | null {
-  const acc = db.accounts.find((a) => a.id === accountId);
-  const moves = buildEquityMoves(db).get(accountId)?.filter((m) => m.tx.id !== excludeTxId);
-  if (!acc || !moves) return null;
-  const all = groupValuations(db.valuations).get(accountId) ?? [];
-  // A snapshot from the same day may already leave these shares out, so value them by an earlier one
-  const earlier = all.filter((v) => v.date < date);
-  const p = equityPositionAt(openingBalances(db).get(accountId) ?? 0, moves, earlier.length > 0 ? earlier : all, date);
-  if (p.basis <= 0 || p.equity <= 0) return null;
-  return r2(p.basis * Math.min(1, amount / p.equity));
 }
 
 export interface EquityGain {

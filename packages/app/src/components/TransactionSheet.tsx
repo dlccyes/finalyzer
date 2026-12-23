@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, Trash2, Calculator, ArrowRightLeft, Delete, X } from "lucide-react";
 import {
-  averageCostBasis,
   buildCreditPeriods,
   cadenceLabel,
   equityAccountIds,
@@ -137,7 +136,6 @@ export function TransactionSheet({
   const [toAccountId, setToAccountId] = useState(initial?.toAccountId ?? "");
   const [accountLeg, setAccountLeg] = useState<EquityLeg>(initial?.accountLeg ?? "cash");
   const [toAccountLeg, setToAccountLeg] = useState<EquityLeg>(initial?.toAccountLeg ?? "cash");
-  const [costBasisStr, setCostBasisStr] = useState(initial?.costBasis != null ? String(initial.costBasis) : "");
   const [customMainOverride, setCustomMainOverride] = useState<string>(() => {
     if (!initial) return "";
     if (initial.currencyIso !== db.settings.mainCurrencyIso && initial.amountMain !== initial.amount) {
@@ -249,7 +247,6 @@ export function TransactionSheet({
     equityIds.has(accountId) || accountId === initial?.accountId ? accountLeg : "cash";
   const toLeg: EquityLeg =
     equityIds.has(toAccountId) || toAccountId === initial?.toAccountId ? toAccountLeg : "cash";
-  const showCostBasis = fromLeg === "equity" && type !== "income";
   const transferLabel =
     TRANSFER_KIND_LABELS[
       transferKind({ type: "transfer", accountLeg: fromLeg, toAccountLeg: toLeg })
@@ -363,14 +360,6 @@ export function TransactionSheet({
   }, [categoryId, catById]);
 
   const evaluated = useMemo(() => evaluateAmountExpression(amountExpr), [amountExpr]);
-  // Left blank, shares leave at average cost
-  const averageCost = useMemo(
-    () =>
-      showCostBasis && evaluated !== null && evaluated > 0
-        ? averageCostBasis(db, accountId, evaluated, date, editingId)
-        : null,
-    [showCostBasis, evaluated, db, accountId, date, editingId],
-  );
   const evaluatedRealValue = useMemo(
     () => (creditRealValueStr.trim() === "" ? null : evaluateAmountExpression(creditRealValueStr)),
     [creditRealValueStr],
@@ -439,17 +428,6 @@ export function TransactionSheet({
       }
     }
 
-    const costBasis = !showCostBasis
-      ? null
-      : costBasisStr.trim() !== ""
-        ? evaluateAmountExpression(costBasisStr)
-        : averageCost;
-    if (showCostBasis && costBasisStr.trim() !== "" && costBasis === null) {
-      setError("Enter a valid cost basis");
-      setActiveField(null);
-      return;
-    }
-
     setSaving(true);
     try {
       const ts = combineDateTimeMs(date, timeStr);
@@ -479,7 +457,6 @@ export function TransactionSheet({
         toAccountId: type === "transfer" ? toAccountId : null,
         accountLeg: fromLeg === "equity" ? "equity" : null,
         toAccountLeg: type === "transfer" && toLeg === "equity" ? "equity" : null,
-        costBasis,
         categoryId: type === "transfer" ? null : categoryId || null,
         groupId: initial?.groupId ?? null,
         creditBenefitId: showCreditPicker && creditBenefitId ? creditBenefitId : null,
@@ -706,25 +683,6 @@ export function TransactionSheet({
                     <ArrowRightLeft size={15} />
                   </button>
                 )}
-              </div>
-            </div>
-          )}
-
-          {/* Cost basis of shares leaving an equity account: gives the realized gain on a sell */}
-          {showCostBasis && (
-            <div className="mm-form-row">
-              <span className="mm-form-label">Cost Basis</span>
-              <div className="mm-form-field mm-fx-line">
-                <span className="muted-sm">{currencySymbol}</span>
-                <input
-                  type="text"
-                  inputMode="decimal"
-                  className="mm-plain-input mono"
-                  placeholder={averageCost !== null ? `${averageCost.toFixed(2)} (average cost)` : "Unknown"}
-                  value={costBasisStr}
-                  onFocus={() => setActiveField(null)}
-                  onChange={(e) => setCostBasisStr(e.target.value)}
-                />
               </div>
             </div>
           )}
