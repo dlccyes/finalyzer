@@ -2,10 +2,12 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
   buildAccountingDataset,
+  buildEquityMoves,
   buildNetWorthSeries,
   computeAccountRunningBalances,
   computeBalances,
   computeEquityPositions,
+  equityTransferStats,
   createEmptyDb,
   mergeDb,
   migrateEquityAccounts,
@@ -238,6 +240,28 @@ describe("equity accounts", () => {
     snap(db, "rh", "2026-02-05", 1200);
     tx(db, "2026-02-10", "adjust_in", 300, {});
     assert.deepEqual([at(db, "rh").equity, at(db, "rh").invested, at(db, "rh").gain], [900, 700, 200]);
+  });
+
+  it("sums transfers by account and side, and buys and sells apart, within a period", () => {
+    const db = baseDb();
+    db.accounts.push({ id: "dc", groupId: "grp_debit", name: "Card", currencyId: "cur_usd", openingBalance: 0, linkedAccountId: "rh", status: "active", order: 9, updatedAt: 1000 });
+    deposit(db, "2026-01-05", 1000);
+    deposit(db, "2026-02-05", 500);
+    deposit(db, "2026-02-28", 50, "dc"); // lands in the linked brokerage
+    buy(db, "2026-02-06", 400);
+    tx(db, "2026-02-07", "transfer", 120, { toAccountId: "rh", accountLeg: "equity" });
+    tx(db, "2026-02-08", "transfer", 200, { toAccountId: "acc_checking" });
+    tx(db, "2026-02-09", "transfer", 700, { accountId: "fid", accountLeg: "equity", toAccountId: "rh", toAccountLeg: "equity" });
+    tx(db, "2026-02-10", "income", 99, {}); // not a transfer
+    const stats = (from: string, to: string) => equityTransferStats(db, "rh", buildEquityMoves(db).get("rh")!, from, to);
+    const s = stats("2026-02-01", "2026-02-28");
+    assert.deepEqual(s.in, [
+      { accountId: "fid", leg: "equity", amount: 700, count: 1 },
+      { accountId: "acc_checking", leg: "cash", amount: 550, count: 2 },
+    ]);
+    assert.deepEqual(s.out, [{ accountId: "acc_checking", leg: "cash", amount: 200, count: 1 }]);
+    assert.deepEqual([s.totalIn, s.totalOut, s.bought, s.sold], [1250, 200, { amount: 400, count: 1 }, { amount: 120, count: 1 }]);
+    assert.equal(stats("", "2026-12-31").totalIn, 2250);
   });
 
   it("counts a debit card linked to an equity account as its cash", () => {

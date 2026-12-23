@@ -3867,6 +3867,41 @@ body.is-reordering {
   padding: 8px 8px 10px;
 }
 
+.snap-flow-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.snap-flow-sub {
+  margin-top: 14px;
+}
+
+.snap-flow-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 2px;
+  border-bottom: 1px solid var(--rule);
+  font-size: 13.5px;
+  font-weight: 500;
+}
+
+.snap-flow-row:last-child {
+  border-bottom: none;
+}
+
+.snap-flow-row > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.snap-flow-row > .mono {
+  flex-shrink: 0;
+}
+
 .snap-win-bar {
   display: flex;
   align-items: center;

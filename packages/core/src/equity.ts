@@ -284,6 +284,74 @@ export function equityGains(
   return out;
 }
 
+/** Total and number of transfers one way, e.g. all cash that came in from one account. */
+export interface TransferLine {
+  /** The other account */
+  accountId: string;
+  /** Side of this account the transfer touched */
+  leg: EquityLeg;
+  amount: number;
+  count: number;
+}
+
+export interface TransferStats {
+  in: TransferLine[];
+  out: TransferLine[];
+  totalIn: number;
+  totalOut: number;
+  /** Cash turned into shares inside the account */
+  bought: { amount: number; count: number };
+  /** Shares turned into cash inside the account */
+  sold: { amount: number; count: number };
+}
+
+/** Transfers of one equity account from `from` to `to` (inclusive), in the account's currency. */
+export function equityTransferStats(
+  db: FinDb,
+  accountId: string,
+  moves: EquityMove[],
+  from: string,
+  to: string,
+): TransferStats {
+  const debit = debitTargets(db);
+  const ways = { in: new Map<string, TransferLine>(), out: new Map<string, TransferLine>() };
+  const bought = { amount: 0, count: 0 };
+  const sold = { amount: 0, count: 0 };
+  for (const { tx, date, leg, amount } of moves) {
+    if (tx.type !== "transfer" || !tx.toAccountId || date < from || date > to) continue;
+    const src = debit.get(tx.accountId) ?? tx.accountId;
+    const dst = debit.get(tx.toAccountId) ?? tx.toAccountId;
+    if (src === dst) {
+      // Both sides of a buy or sell are listed; count it once, by its shares
+      if (leg !== "equity" || sourceLeg(tx) === destLeg(tx)) continue;
+      const side = amount >= 0 ? bought : sold;
+      side.amount += Math.abs(amount);
+      side.count++;
+      continue;
+    }
+    const other = src === accountId ? dst : src;
+    const lines = src === accountId ? ways.out : ways.in;
+    const key = `${other}|${leg}`;
+    const line = lines.get(key) ?? { accountId: other, leg, amount: 0, count: 0 };
+    line.amount += Math.abs(amount);
+    line.count++;
+    lines.set(key, line);
+  }
+  const finish = (lines: Map<string, TransferLine>) =>
+    [...lines.values()].map((l) => ({ ...l, amount: r2(l.amount) })).sort((a, b) => b.amount - a.amount);
+  const total = (lines: TransferLine[]) => r2(lines.reduce((sum, l) => sum + l.amount, 0));
+  const inLines = finish(ways.in);
+  const outLines = finish(ways.out);
+  return {
+    in: inLines,
+    out: outLines,
+    totalIn: total(inLines),
+    totalOut: total(outLines),
+    bought: { ...bought, amount: r2(bought.amount) },
+    sold: { ...sold, amount: r2(sold.amount) },
+  };
+}
+
 /* ---------- Migration from linked TrackMyStats assets ---------- */
 
 function needsEquityMigration(db: FinDb): boolean {
