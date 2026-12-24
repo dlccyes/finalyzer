@@ -60,11 +60,16 @@ export interface Account extends SyncEntity {
 
 export type CategoryKind = "income" | "expense";
 
+/** What the app does with a category beyond grouping. Kept on the category, so renaming it is safe. */
+export type CategoryRole = "card_credit" | "card_benefits" | "card_fee" | "travel" | "investing";
+
 export interface Category extends SyncEntity {
   type: CategoryKind;
   parentId?: string | null;
   name: string;
   order: number;
+  /** Null/undefined: matched by name while no category holds the role (see category-roles.ts) */
+  role?: CategoryRole | null;
 }
 
 export type TxType = "income" | "expense" | "transfer" | "adjust_in" | "adjust_out";

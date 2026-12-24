@@ -5,6 +5,7 @@ import {
   DEFAULT_SIMULATOR_PROFILE,
   getBuiltInCreditCard,
   migrateEquityAccounts,
+  pinCategoryRoles,
   newId,
   todayIso,
   type Account,
@@ -340,10 +341,22 @@ export async function upsertCategory(
   let saved!: Category;
   await updateDb((db, now) => {
     const id = input.id || newId("cat");
-    saved = { ...input, id, updatedAt: now, deletedAt: null };
+    // Renaming or moving a category must not change how the app treats it
+    if (input.id) pinCategoryRoles(db.categories, now);
     const idx = db.categories.findIndex((c) => c.id === id);
+    const prev = idx >= 0 ? db.categories[idx] : undefined;
+    saved = { ...input, id, role: input.role ?? prev?.role ?? null, updatedAt: now, deletedAt: null };
     if (idx >= 0) db.categories[idx] = saved;
     else db.categories.push(saved);
+    if (prev?.type === "expense" && prev.name !== saved.name) {
+      // Smoothing rules point at a category by name
+      const old = prev.name.trim().toLowerCase();
+      for (const rule of db.settings.smoothingRules) {
+        if (rule.subcategory.trim().toLowerCase() !== old) continue;
+        rule.subcategory = saved.name;
+        db.settings.updatedAt = now;
+      }
+    }
   });
   return saved;
 }

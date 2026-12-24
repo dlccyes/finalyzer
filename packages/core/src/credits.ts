@@ -8,6 +8,7 @@ import type {
   FinDb,
   Transaction,
 } from "./model";
+import { categoryIdsWithRole } from "./category-roles";
 
 export type CreditPeriodStatus = "before_start" | "used" | "partial" | "unused";
 
@@ -189,79 +190,28 @@ export function shortTimeZoneLabel(timeZone?: string | null): string | null {
   }
 }
 
-function isCreditCardParentName(parentName: string): boolean {
-  return (
-    parentName.includes("credit card") ||
-    parentName.includes("cashback") ||
-    parentName.includes("reward")
-  );
-}
-
-/**
- * Returns true if the given income category represents a credit card statement credit
- * (e.g. "💳 Credit Card / credit" or legacy "💳 Cashback / credit").
- */
+/** Card statement credits, e.g. "💳 Credit Card / credit" */
 export function isCashbackCreditCategory(
   categoryId: string | null | undefined,
   categories: Category[],
 ): boolean {
-  if (!categoryId) return false;
-  const byId = new Map(categories.map((c) => [c.id, c]));
-  const cat = byId.get(categoryId);
-  if (!cat || cat.deletedAt || cat.type !== "income") return false;
-  const name = cat.name.trim().toLowerCase();
-  const parent = cat.parentId ? byId.get(cat.parentId) : undefined;
-  const parentName = parent?.name.trim().toLowerCase() ?? "";
-  if (isCreditCardParentName(parentName) && (name === "credit" || name === "credits")) return true;
-  if (parentName.includes("cashback") && name.includes("credit")) return true;
-  if (name.includes("cashback") && name.includes("credit")) return true;
-  return false;
+  return Boolean(categoryId) && categoryIdsWithRole(categories, "card_credit").has(categoryId!);
 }
 
-/**
- * Returns true if the given income category represents non-credit card benefits
- * (e.g. "💳 Credit Card / benefits"), which support entering a real value.
- */
+/** Non-credit card benefits, e.g. "💳 Credit Card / benefits", which support entering a real value */
 export function isCardBenefitsCategory(
   categoryId: string | null | undefined,
   categories: Category[],
 ): boolean {
-  if (!categoryId) return false;
-  const byId = new Map(categories.map((c) => [c.id, c]));
-  const cat = byId.get(categoryId);
-  if (!cat || cat.deletedAt || cat.type !== "income") return false;
-  const name = cat.name.trim().toLowerCase();
-  const parent = cat.parentId ? byId.get(cat.parentId) : undefined;
-  const parentName = parent?.name.trim().toLowerCase() ?? "";
-  return isCreditCardParentName(parentName) && (name === "benefits" || name === "benefit");
+  return Boolean(categoryId) && categoryIdsWithRole(categories, "card_benefits").has(categoryId!);
 }
 
-/**
- * Returns true if the given category represents a credit card annual fee
- * (e.g. "💳 Credit Card / fee" recorded as negative income, or legacy expense "CC AF").
- */
+/** Card annual fees: "💳 Credit Card / fee" (negative income) or legacy expense "CC AF" */
 export function isCardFeeCategory(
   categoryId: string | null | undefined,
   categories: Category[],
 ): boolean {
-  if (!categoryId) return false;
-  const byId = new Map(categories.map((c) => [c.id, c]));
-  const cat = byId.get(categoryId);
-  if (!cat || cat.deletedAt) return false;
-  const name = cat.name.trim().toLowerCase();
-  const parent = cat.parentId ? byId.get(cat.parentId) : undefined;
-  const parentName = parent?.name.trim().toLowerCase() ?? "";
-  if (
-    cat.type === "income" &&
-    isCreditCardParentName(parentName) &&
-    (name === "fee" || name === "fees" || name === "af" || name === "annual fee")
-  ) {
-    return true;
-  }
-  if (cat.type === "expense" && (name === "cc af" || name === "annual fee")) {
-    return true;
-  }
-  return false;
+  return Boolean(categoryId) && categoryIdsWithRole(categories, "card_fee").has(categoryId!);
 }
 
 /** Finds the best matching "Credit Card / credit" (or legacy "Cashback / credit") income category ID. */
@@ -518,8 +468,12 @@ export function computeCreditCardDashboard(
   const benefitTxsByAccount = new Map<string, Transaction[]>();
   let unlinkedCreditTxCount = 0;
 
+  const creditCatIds = categoryIdsWithRole(db.categories, "card_credit");
+  const benefitCatIds = categoryIdsWithRole(db.categories, "card_benefits");
+  const feeCatIds = categoryIdsWithRole(db.categories, "card_fee");
   for (const tx of liveTxs) {
-    const isCreditCat = isCashbackCreditCategory(tx.categoryId, db.categories);
+    const catId = tx.categoryId ?? "";
+    const isCreditCat = creditCatIds.has(catId);
     if (tx.creditBenefitId && isCreditCat) {
       let arr = linkedTxsByBenefit.get(tx.creditBenefitId);
       if (!arr) {
@@ -532,14 +486,14 @@ export function computeCreditCardDashboard(
     }
 
     if (tx.date.startsWith(`${year}-`)) {
-      if (isCardFeeCategory(tx.categoryId, db.categories)) {
+      if (feeCatIds.has(catId)) {
         let arr = feeTxsByAccount.get(tx.accountId);
         if (!arr) {
           arr = [];
           feeTxsByAccount.set(tx.accountId, arr);
         }
         arr.push(tx);
-      } else if (isCardBenefitsCategory(tx.categoryId, db.categories)) {
+      } else if (benefitCatIds.has(catId)) {
         let arr = benefitTxsByAccount.get(tx.accountId);
         if (!arr) {
           arr = [];

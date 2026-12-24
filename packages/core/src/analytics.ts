@@ -1,3 +1,4 @@
+import { categoryIdsWithRole } from "./category-roles";
 import {
   buildEquityMoves,
   equityAccountIds,
@@ -514,9 +515,8 @@ export function classifyTransaction(
 
 /** Income category that market gains belong to, so group rules treat them like dividends and trades. */
 export function resolveInvestingCategory(categories: Category[]): Category | undefined {
-  return categories.find(
-    (c) => !c.deletedAt && c.type === "income" && !c.parentId && /invest/i.test(c.name),
-  );
+  const ids = categoryIdsWithRole(categories, "investing");
+  return categories.find((c) => ids.has(c.id));
 }
 
 export const MARKET_GAIN_CATEGORY = "📈 Market gains";

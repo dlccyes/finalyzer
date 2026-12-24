@@ -3,6 +3,7 @@ import { ArrowLeft, Trash2, Calculator, ArrowRightLeft, Delete, Plus, X } from "
 import {
   buildCreditPeriods,
   cadenceLabel,
+  categoryIdsWithRole,
   centsPerPoint,
   equityAccountIds,
   evaluateAmountExpression,
@@ -387,7 +388,11 @@ export function TransactionSheet({
     return Math.round(evaluated * rateToMain * 100) / 100;
   }, [evaluated, isForeign, customMainOverride, rateToMain]);
 
-  const showPoints = type === "expense" && pointsOpen;
+  // Points are for travel, but ones already entered stay visible under any category
+  const isTravel = useMemo(() => categoryIdsWithRole(categories, "travel").has(categoryId), [categories, categoryId]);
+  const canAddPoints = type === "expense" && isTravel;
+  const showPoints =
+    type === "expense" && pointsOpen && (isTravel || pointsStr.trim() !== "" || cashPriceStr.trim() !== "");
   const evaluatedPoints = useMemo(() => evaluateAmountExpression(pointsStr), [pointsStr]);
   const evaluatedCashPrice = useMemo(() => evaluateAmountExpression(cashPriceStr), [cashPriceStr]);
   const cpp = centsPerPoint(evaluatedPoints, evaluatedCashPrice, computedMain ?? 0);
@@ -633,7 +638,7 @@ export function TransactionSheet({
               {evaluated !== null && isExpression(amountExpr) && (
                 <span className="mm-amount-eval mono">= {evaluated.toFixed(2)}</span>
               )}
-              {type === "expense" && !pointsOpen && (
+              {canAddPoints && !pointsOpen && (
                 <button
                   type="button"
                   className="mm-points-add"

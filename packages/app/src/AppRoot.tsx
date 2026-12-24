@@ -5,7 +5,6 @@ import {
   CreditCard,
   BarChart3,
   TrendingUp,
-  Flame,
   Settings,
   RefreshCw,
 } from "lucide-react";
@@ -19,24 +18,25 @@ import {
 import { pushBackHandler } from "./utils/backStack";
 import { getPlatform, type UpdateCheckResult } from "./platform";
 import { PullToRefresh } from "./components/PullToRefresh";
+import { SubTabs } from "./components/SubTabs";
 import { UpdateModal } from "./components/UpdateModal";
 import { LedgerScreen } from "./screens/LedgerScreen";
 import { AccountsScreen } from "./screens/AccountsScreen";
 import { CardsScreen } from "./screens/CardsScreen";
+import { PointsScreen } from "./screens/PointsScreen";
 import { AccountingScreen } from "./screens/AccountingScreen";
 import { NetWorthScreen } from "./screens/NetWorthScreen";
 import { FireScreen } from "./screens/FireScreen";
 import { SettingsScreen } from "./screens/SettingsScreen";
 
-type TabId = "ledger" | "accounts" | "cards" | "accounting" | "networth" | "fire" | "settings";
+type TabId = "ledger" | "accounts" | "cards" | "accounting" | "networth" | "settings";
 
 const TAB_TITLES: Record<TabId, string> = {
   ledger: "Ledger",
   accounts: "Accounts",
-  cards: "Card Credits",
+  cards: "Cards",
   accounting: "Stats & Report",
   networth: "Net Worth",
-  fire: "FIRE Simulator",
   settings: "Settings",
 };
 
@@ -254,10 +254,27 @@ export function AppRoot() {
             />
           )}
           {tab === "accounts" && <AccountsScreen key={`accounts-${tabResetSeq}`} db={db} />}
-          {tab === "cards" && <CardsScreen key={`cards-${tabResetSeq}`} db={db} />}
+          {tab === "cards" && (
+            <SubTabs
+              key={`cards-${tabResetSeq}`}
+              label="Cards"
+              tabs={[
+                { id: "credits", label: "Credits", content: <CardsScreen db={db} /> },
+                { id: "points", label: "Points", content: <PointsScreen db={db} /> },
+              ]}
+            />
+          )}
           {tab === "accounting" && <AccountingScreen key={`accounting-${tabResetSeq}`} db={db} />}
-          {tab === "networth" && <NetWorthScreen key={`networth-${tabResetSeq}`} db={db} />}
-          {tab === "fire" && <FireScreen key={`fire-${tabResetSeq}`} db={db} />}
+          {tab === "networth" && (
+            <SubTabs
+              key={`networth-${tabResetSeq}`}
+              label="Net Worth"
+              tabs={[
+                { id: "networth", label: "Net Worth", content: <NetWorthScreen db={db} /> },
+                { id: "fire", label: "FIRE", content: <FireScreen db={db} /> },
+              ]}
+            />
+          )}
           {tab === "settings" && (
             <SettingsScreen
               key={`settings-${tabResetSeq}`}
@@ -287,7 +304,6 @@ export function AppRoot() {
             ["accounts", "Accounts", Wallet],
             ["cards", "Cards", CreditCard],
             ["networth", "Net Worth", TrendingUp],
-            ["fire", "FIRE", Flame],
           ] as const
         ).map(([id, label, Icon]) => (
           <button

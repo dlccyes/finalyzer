@@ -4,7 +4,7 @@ A local-first personal finance Android & Web app combining **Money Manager** (tr
 
 ## Features
 
-- **Ledger (Money Manager)**: Daily, Calendar, and Search views; fast transaction entry (Expense, Income, Transfer, Balance Adjustment, Refund) with built-in arithmetic calculator keypad and multi-currency conversion. Expenses can record card points or airline miles used and the cash price, and show cents per point.
+- **Ledger (Money Manager)**: Daily, Calendar, and Search views; fast transaction entry (Expense, Income, Transfer, Balance Adjustment, Refund) with built-in arithmetic calculator keypad and multi-currency conversion. Expenses can record card points or airline miles used and the cash price, and show cents per point on travel expenses; the **Cards** tab totals them under **Points**.
 - **Accounts & Equity**:
   - Asset groups, active/hidden accounts, linked debit card roll-ups, quick balance adjustment, exchange rates, and hierarchical categories.
   - Equity accounts (brokerage, retirement, stock, crypto) hold a **cash** side and an **equity** side. Transactions pick a side: buying is cash to equity, selling is equity to cash, a rollover or brokerage transfer is equity to equity, and 401k contributions or stock compensation are income on the equity side.
@@ -12,7 +12,7 @@ A local-first personal finance Android & Web app combining **Money Manager** (tr
   - Owners (`me`, `dad`, custom ownership %) apply to every account. Old TrackMyStats assets are converted to equity accounts automatically on load, sync and import.
 - **Accounting Dashboard**: Period presets (`1M`, `6M`, `YTD`, `1Y`, `ALL`, `CUSTOM`), Year -> Month -> Week (Mon-Sun) -> Day drill-down bar charts, Spending & Income Pie/List explorers by category or subcategory, searchable/sortable transaction drill-down modal (tap any row to edit), multi-year **Compare Years** matrix + CDF/Monthly chart, Investment Deposits, configurable expense smoothing rules, and Personal / Investing / Dad groups.
 - **Net Worth Dashboard**: Portfolio switcher, stock-chart period selector, green/red area curve, Pie/List allocation by Group or Account with period change and carried-forward `as of` badges, tap-to-chart any single group or account, and monthly history table.
-- **FIRE Simulator**: Auto-prefilled from live personal Net Worth and trailing 365-day spending; US (federal + all states + FICA + 401k match) and Taiwan tax brackets; multi-phase income/spending; Stop-at-FIRE mode; Nominal vs Real curve and year-by-year table.
+- **FIRE Simulator** (under Net Worth): Auto-prefilled from live personal Net Worth and trailing 365-day spending; US (federal + all states + FICA + 401k match) and Taiwan tax brackets; multi-phase income/spending; Stop-at-FIRE mode; Nominal vs Real curve and year-by-year table.
 - **GitHub Sync & Pull-to-Refresh (`git pull`)**:
   - Private repo backup (`dlccyes/finalyzer-data`) via fine-grained PAT (`Contents: Read and write`), stored per-device only.
   - Sharded layout (`meta.json`, `accounts.json`, `categories.json`, `snapshots.json`, `transactions/YYYY.json`) so edits upload only modified blobs.

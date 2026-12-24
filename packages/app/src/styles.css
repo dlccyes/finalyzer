@@ -212,7 +212,7 @@ body,
 /* Bottom Navigation */
 .bottom-nav {
   display: grid;
-  grid-template-columns: repeat(6, 1fr);
+  grid-template-columns: repeat(5, 1fr);
   background: var(--surface);
   border-top: 1px solid var(--rule);
   padding-bottom: env(safe-area-inset-bottom, 0px);
@@ -4926,4 +4926,34 @@ input.no-native-clear::-webkit-search-decoration {
 
 .snap-detail-sheet .snap-detail-body {
   padding-bottom: calc(80px + env(safe-area-inset-bottom, 0px));
+}
+
+/* Subtabs that switch the whole screen under a bottom tab */
+.screen-subtabs {
+  padding: 8px 8px 0;
+}
+
+@media (min-width: 640px) {
+  .screen-subtabs {
+    padding: 12px 14px 0;
+  }
+}
+
+.pts-row {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 8px 0;
+}
+
+.pts-row-top {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 13.5px;
+  font-weight: 500;
+}
+
+.pts-row-top > .mono {
+  flex-shrink: 0;
 }

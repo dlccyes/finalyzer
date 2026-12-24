@@ -1306,6 +1306,9 @@ export function LedgerScreen({
               {tx.amount.toLocaleString("en-US")} {tx.currencyIso}
             </div>
           )}
+          {tx.creditRealValue != null && (
+            <div className="mm-tx-native tabular">Real {usd(tx.creditRealValue)}</div>
+          )}
           {tx.points ? (
             <div className="mm-tx-native tabular">
               {fmtPoints(tx.points)}

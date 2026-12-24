@@ -15,9 +15,9 @@ import {
 } from "lucide-react";
 import {
   cadenceLabel,
+  categoryIdsWithRole,
   computeCreditCardDashboard,
   findCashbackCreditCategoryId,
-  isCashbackCreditCategory,
   resolveCreditCardCatalog,
   todayIso,
   type Account,
@@ -122,13 +122,14 @@ export function CardsScreen({ db }: CardsScreenProps) {
 
   const unlinkedCreditTxs = useMemo(() => {
     if (!unlinkedTxsOpen) return [];
+    const creditCatIds = categoryIdsWithRole(db.categories, "card_credit");
     return db.transactions
       .filter(
         (t) =>
           !t.deletedAt &&
           !t.creditBenefitId &&
           t.date.startsWith(`${year}-`) &&
-          isCashbackCreditCategory(t.categoryId, db.categories),
+          creditCatIds.has(t.categoryId ?? ""),
       )
       .sort((a, b) => (a.date !== b.date ? (a.date > b.date ? -1 : 1) : b.timestamp - a.timestamp));
   }, [db.transactions, db.categories, year, unlinkedTxsOpen]);
