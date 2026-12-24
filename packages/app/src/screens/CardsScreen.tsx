@@ -379,16 +379,17 @@ export function CardsScreen({ db }: CardsScreenProps) {
                   <div style={{ minWidth: 0 }}>
                     <div className="cc-card-title">{card.account.name}</div>
                     <div className="muted-sm cc-card-sub">
-                      {card.product.name} ·{" "}
-                      {card.annualFee > 0 ? `AF ${usd(card.annualFee)}` : "No AF recorded"}
-                      {card.startDate && (
-                        <>
-                          {" "}· Since {card.startDate}
-                          {card.nextRenewalDate && card.daysUntilRenewal != null && (
-                            <> (renews {card.nextRenewalDate.slice(5)})</>
-                          )}
-                        </>
-                      )}
+                      <div>{card.product.name}</div>
+                      <div className="cc-card-dates">
+                        <span>
+                          {card.annualFee > 0 ? `AF ${usd(card.annualFee)}` : "No AF recorded"}
+                          {card.startDate && " ·"}
+                        </span>
+                        {card.startDate && <span>Since {card.startDate}</span>}
+                        {card.startDate && card.nextRenewalDate && card.daysUntilRenewal != null && (
+                          <span>(renews {card.nextRenewalDate.slice(5)})</span>
+                        )}
+                      </div>
                     </div>
                   </div>
                 </div>
