@@ -4,7 +4,7 @@ A local-first personal finance Android & Web app combining **Money Manager** (tr
 
 ## Features
 
-- **Ledger (Money Manager)**: Daily, Calendar, and Search views; fast transaction entry (Expense, Income, Transfer, Balance Adjustment, Refund) with built-in arithmetic calculator keypad and multi-currency conversion.
+- **Ledger (Money Manager)**: Daily, Calendar, and Search views; fast transaction entry (Expense, Income, Transfer, Balance Adjustment, Refund) with built-in arithmetic calculator keypad and multi-currency conversion. Expenses can record card points or airline miles used and the cash price, and show cents per point.
 - **Accounts & Equity**:
   - Asset groups, active/hidden accounts, linked debit card roll-ups, quick balance adjustment, exchange rates, and hierarchical categories.
   - Equity accounts (brokerage, retirement, stock, crypto) hold a **cash** side and an **equity** side. Transactions pick a side: buying is cash to equity, selling is equity to cash, a rollover or brokerage transfer is equity to equity, and 401k contributions or stock compensation are income on the equity side.

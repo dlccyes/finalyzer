@@ -26,6 +26,7 @@ import {
   shiftMonths,
   sourceLeg,
   todayIso,
+  transactionCpp,
   TRANSFER_KIND_LABELS,
   transferKind,
   type BoxPlotStats,
@@ -34,7 +35,7 @@ import {
   type TxGroup,
 } from "@finalyzer/core";
 import { deleteTransactionsBatch, updateTransactionsBatch } from "../data/db";
-import { fmtFullDay, fmtMonth, pct, shortMoney, usd } from "../utils/format";
+import { fmtCpp, fmtFullDay, fmtMonth, fmtPoints, pct, shortMoney, usd } from "../utils/format";
 import { useBackHandler } from "../utils/backStack";
 import { TransactionSheet } from "../components/TransactionSheet";
 import { MonthYearPickerModal } from "../components/MonthYearPickerModal";
@@ -1241,6 +1242,7 @@ export function LedgerScreen({
     const isTransfer = tx.type === "transfer";
     const amtClass = isInc ? "mm-amt-inc" : isExp ? "mm-amt-exp" : "mm-amt-xfer";
     const timeLabel = fmtTime(tx.timestamp);
+    const cpp = transactionCpp(tx);
     const isSelected = selectionMode && selectedIds.has(tx.id);
 
     return (
@@ -1304,6 +1306,12 @@ export function LedgerScreen({
               {tx.amount.toLocaleString("en-US")} {tx.currencyIso}
             </div>
           )}
+          {tx.points ? (
+            <div className="mm-tx-native tabular">
+              {fmtPoints(tx.points)}
+              {cpp !== null && ` · ${fmtCpp(cpp)}`}
+            </div>
+          ) : null}
         </div>
       </button>
     );

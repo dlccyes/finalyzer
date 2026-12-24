@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, Trash2, Calculator, ArrowRightLeft, Delete, X } from "lucide-react";
+import { ArrowLeft, Trash2, Calculator, ArrowRightLeft, Delete, Plus, X } from "lucide-react";
 import {
   buildCreditPeriods,
   cadenceLabel,
+  centsPerPoint,
   equityAccountIds,
   evaluateAmountExpression,
   isCardBenefitsCategory,
@@ -23,6 +24,7 @@ import { CategoryManagerPanel } from "./CategoryManagerSheet";
 import { AccountGroupManagerSheet } from "./AccountGroupManagerSheet";
 import { PickerSheet, type PickerOption } from "./PickerSheet";
 import { useBackHandler } from "../utils/backStack";
+import { fmtCpp } from "../utils/format";
 
 /** Flip between the cash and equity side of the chosen account. */
 function LegToggle({ leg, onChange }: { leg: EquityLeg; onChange: (leg: EquityLeg) => void }) {
@@ -60,6 +62,11 @@ interface TransactionSheetProps {
 }
 
 type EntryType = "income" | "expense" | "transfer";
+/** Fields typed on the docked numpad */
+type NumpadField = "amount" | "realValue" | "points" | "cashPrice";
+
+/** Whether an amount string holds a calculation rather than a plain number */
+const isExpression = (s: string) => /[+*/()]|(?<=.)-/.test(s);
 
 function localTimeHHMM(ts?: number): string {
   const d = ts ? new Date(ts) : new Date();
@@ -149,6 +156,11 @@ export function TransactionSheet({
   const [creditRealValueStr, setCreditRealValueStr] = useState(
     initial?.creditRealValue != null ? String(initial.creditRealValue) : "",
   );
+  const [pointsStr, setPointsStr] = useState(initial?.points != null ? String(initial.points) : "");
+  const [cashPriceStr, setCashPriceStr] = useState(
+    initial?.pointsCashPrice != null ? String(initial.pointsCashPrice) : "",
+  );
+  const [pointsOpen, setPointsOpen] = useState(initial?.points != null || initial?.pointsCashPrice != null);
   const [note, setNote] = useState(initial?.note ?? defaultNote ?? "");
   const [noteSuggestOpen, setNoteSuggestOpen] = useState(false);
   const [memo, setMemo] = useState(initial?.memo ?? "");
@@ -216,7 +228,7 @@ export function TransactionSheet({
     return sameType.concat(otherType.slice(0, LIMIT - sameType.length));
   }, [noteSuggestOpen, note, type, noteHistory]);
 
-  const [activeField, setActiveField] = useState<"amount" | "realValue" | "note" | "memo" | null>(
+  const [activeField, setActiveField] = useState<NumpadField | "note" | "memo" | null>(
     initial ? null : "amount",
   );
   useEffect(() => {
@@ -340,6 +352,7 @@ export function TransactionSheet({
   const mainIso = db.settings.mainCurrencyIso || "USD";
   const currencyIso = selectedCurrency?.iso ?? mainIso;
   const currencySymbol = selectedCurrency?.symbol ?? "$";
+  const mainSymbol = liveCurrencies.find((c) => c.iso === mainIso)?.symbol ?? "$";
   const rateToMain = selectedCurrency?.rateToMain ?? 1;
   const isForeign = currencyIso !== mainIso;
   const catKind = type === "income" ? "income" : "expense";
@@ -374,10 +387,22 @@ export function TransactionSheet({
     return Math.round(evaluated * rateToMain * 100) / 100;
   }, [evaluated, isForeign, customMainOverride, rateToMain]);
 
+  const showPoints = type === "expense" && pointsOpen;
+  const evaluatedPoints = useMemo(() => evaluateAmountExpression(pointsStr), [pointsStr]);
+  const evaluatedCashPrice = useMemo(() => evaluateAmountExpression(cashPriceStr), [cashPriceStr]);
+  const cpp = centsPerPoint(evaluatedPoints, evaluatedCashPrice, computedMain ?? 0);
+
+  const numpadFields = {
+    amount: { label: `Amount (${currencyIso})`, value: evaluated, set: setAmountExpr },
+    realValue: { label: `Real Value (${mainIso})`, value: evaluatedRealValue, set: setCreditRealValueStr },
+    points: { label: "Points or miles", value: evaluatedPoints, set: setPointsStr },
+    cashPrice: { label: `Cash price (${mainIso})`, value: evaluatedCashPrice, set: setCashPriceStr },
+  };
+  const numpad = activeField && activeField !== "note" && activeField !== "memo" ? numpadFields[activeField] : null;
+
   const handleKey = (k: string) => {
-    const isReal = activeField === "realValue";
-    const setTarget = isReal ? setCreditRealValueStr : setAmountExpr;
-    const evalVal = isReal ? evaluatedRealValue : evaluated;
+    if (!numpad) return;
+    const { set: setTarget, value: evalVal } = numpad;
     if (k === "AC") {
       setTarget("");
       return;
@@ -445,6 +470,21 @@ export function TransactionSheet({
         return;
       }
 
+      const hasPoints = showPoints && pointsStr.trim() !== "";
+      const hasCashPrice = showPoints && cashPriceStr.trim() !== "";
+      if ((hasPoints || hasCashPrice) && !evaluatedPoints) {
+        setError("Enter how many points you used");
+        setActiveField("points");
+        setSaving(false);
+        return;
+      }
+      if (hasCashPrice && evaluatedCashPrice === null) {
+        setError("Enter a valid cash price");
+        setActiveField("cashPrice");
+        setSaving(false);
+        return;
+      }
+
       await upsertTransaction({
         id: editingId,
         date,
@@ -465,6 +505,9 @@ export function TransactionSheet({
           showRealValueField && parsedRealValue !== null
             ? Math.round(parsedRealValue * 100) / 100
             : null,
+        points: hasPoints && evaluatedPoints ? Math.round(evaluatedPoints) : null,
+        pointsCashPrice:
+          hasCashPrice && evaluatedCashPrice !== null ? Math.round(evaluatedCashPrice * 100) / 100 : null,
         note: note.trim(),
         memo: memo.trim(),
       });
@@ -587,8 +630,22 @@ export function TransactionSheet({
               <span className={`mm-amount-val mono ${amountExpr ? "" : "placeholder"}`}>
                 {amountExpr || "0.00"}
               </span>
-              {evaluated !== null && amountExpr.match(/[+*/()]|(?<=.)-/g) && (
+              {evaluated !== null && isExpression(amountExpr) && (
                 <span className="mm-amount-eval mono">= {evaluated.toFixed(2)}</span>
+              )}
+              {type === "expense" && !pointsOpen && (
+                <button
+                  type="button"
+                  className="mm-points-add"
+                  aria-label="Add points or miles"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setPointsOpen(true);
+                    setActiveField("points");
+                  }}
+                >
+                  <Plus size={12} /> Points
+                </button>
               )}
             </div>
           </div>
@@ -610,6 +667,57 @@ export function TransactionSheet({
                 <span className="muted-sm">({currencyIso} × {rateToMain})</span>
               </div>
             </div>
+          )}
+
+          {/* Points or miles used, what it would have cost in cash, and the resulting cents per point */}
+          {showPoints && (
+            <>
+              <div
+                className={`mm-form-row ${activeField === "points" ? "focused" : ""}`}
+                onClick={() => setActiveField("points")}
+              >
+                <span className="mm-form-label">Points</span>
+                <div className="mm-form-field mm-amount-line">
+                  <span className={`mm-amount-val mono ${pointsStr ? "" : "placeholder"}`}>
+                    {/^\d+$/.test(pointsStr) ? Number(pointsStr).toLocaleString("en-US") : pointsStr || "0"}
+                  </span>
+                  {evaluatedPoints !== null && isExpression(pointsStr) && (
+                    <span className="mm-amount-eval mono">= {evaluatedPoints.toLocaleString("en-US")}</span>
+                  )}
+                  <button
+                    type="button"
+                    className="mm-points-remove"
+                    aria-label="Remove points"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setPointsStr("");
+                      setCashPriceStr("");
+                      setPointsOpen(false);
+                      setActiveField(null);
+                    }}
+                  >
+                    <X size={14} />
+                  </button>
+                </div>
+              </div>
+              <div
+                className={`mm-form-row ${activeField === "cashPrice" ? "focused" : ""}`}
+                onClick={() => setActiveField("cashPrice")}
+              >
+                <span className="mm-form-label">Cash price</span>
+                <div className="mm-form-field mm-amount-line">
+                  <span className="mm-amount-cur">{mainSymbol}</span>
+                  <span className={`mm-amount-val mono ${cashPriceStr ? "" : "placeholder"}`}>
+                    {cashPriceStr || "0.00"}
+                  </span>
+                  {cpp !== null && (
+                    <span className="mm-amount-eval mono" title="Cents per point: (cash price − amount paid) ÷ points">
+                      {fmtCpp(cpp)}
+                    </span>
+                  )}
+                </div>
+              </div>
+            </>
           )}
 
           {/* Category (Expense / Income) */}
@@ -746,7 +854,7 @@ export function TransactionSheet({
                         ? `${computedMain.toFixed(2)} (face)`
                         : "0.00")}
                 </span>
-                {evaluatedRealValue !== null && creditRealValueStr.match(/[+*/()]|(?<=.)-/g) && (
+                {evaluatedRealValue !== null && isExpression(creditRealValueStr) && (
                   <span className="mm-amount-eval mono">= {evaluatedRealValue.toFixed(2)}</span>
                 )}
               </div>
@@ -871,11 +979,11 @@ export function TransactionSheet({
           </div>
         </div>
 
-        {/* Money Manager Docked Bottom Numpad (shared by Amount and Real Value) */}
-        {(activeField === "amount" || activeField === "realValue") && (
+        {/* Money Manager Docked Bottom Numpad (shared by every number field) */}
+        {numpad && (
           <div className="mm-docked-keypad">
             <div className="mm-keypad-bar">
-              <span>{activeField === "realValue" ? `Real Value (${mainIso})` : `Amount (${currencyIso})`}</span>
+              <span>{numpad.label}</span>
               <button type="button" className="icon-btn" onClick={() => setActiveField(null)} aria-label="Close keypad">
                 <X size={18} />
               </button>
@@ -921,12 +1029,9 @@ export function TransactionSheet({
                 type="button"
                 className="numpad-key done"
                 onClick={() => {
-                  if (activeField === "realValue") {
-                    if (evaluatedRealValue !== null) setCreditRealValueStr(String(evaluatedRealValue));
-                  } else if (evaluated !== null) {
-                    setAmountExpr(String(evaluated));
-                  }
-                  setActiveField(null);
+                  if (numpad.value !== null) numpad.set(String(numpad.value));
+                  // Points are only useful with a cash price, so go straight to it
+                  setActiveField(activeField === "points" && !cashPriceStr ? "cashPrice" : null);
                 }}
               >
                 Done

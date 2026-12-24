@@ -19,6 +19,19 @@ export function signed(v: number, fmt: (n: number) => string): string {
   return v === 0 ? fmt(0) : `${v > 0 ? "+" : "−"}${fmt(Math.abs(v))}`;
 }
 
+/** Cents per point, e.g. "1.35 cpp" */
+export function fmtCpp(cpp: number): string {
+  return `${cpp < 0 ? "−" : ""}${Math.abs(cpp).toFixed(2)} cpp`;
+}
+
+/** Points, compact from 10k up: "4,320 pts", "14.6k pts" */
+export function fmtPoints(points: number): string {
+  const k = points / 1000;
+  return Math.abs(points) >= 10000
+    ? `${k.toFixed(1).replace(/\.0$/, "")}k pts`
+    : `${points.toLocaleString("en-US")} pts`;
+}
+
 export function fmtUsDate(iso: string): string {
   const [y, m, d] = iso.split("-");
   if (!y || !m || !d) return iso;

@@ -5,6 +5,7 @@ export * from "./equity";
 export * from "./balances";
 export * from "./card-catalog";
 export * from "./credits";
+export * from "./points";
 export * from "./analytics";
 export * from "./fire";
 export * from "./merge";

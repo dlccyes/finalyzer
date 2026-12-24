@@ -2834,6 +2834,45 @@ textarea {
   font-size: 12.5px;
   color: var(--accent);
   margin-left: auto;
+  white-space: nowrap;
+}
+
+.mm-points-add,
+.mm-points-remove {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  flex-shrink: 0;
+  margin-left: auto;
+  border: 1px solid var(--rule);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  padding: 5px 9px;
+  cursor: pointer;
+}
+
+.mm-points-remove {
+  border: 0;
+  padding: 4px;
+}
+
+/* Larger touch area than the visible chip */
+.mm-points-add::after,
+.mm-points-remove::after {
+  content: "";
+  position: absolute;
+  inset: -9px -6px;
+}
+
+.mm-amount-eval + .mm-points-add,
+.mm-amount-eval + .mm-points-remove {
+  margin-left: 4px;
 }
 
 .mm-field-text {

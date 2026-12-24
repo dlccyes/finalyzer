@@ -95,6 +95,10 @@ export interface Transaction extends SyncEntity {
   creditPeriodKey?: string | null;
   /** Optional user-entered real value (in main currency) of a redeemed credit */
   creditRealValue?: number | null;
+  /** Optional card points or airline/hotel miles spent on top of `amount` (any program) */
+  points?: number | null;
+  /** What the same thing would have cost in cash (in main currency), for cents per point */
+  pointsCashPrice?: number | null;
   note: string;
   memo: string;
 }
