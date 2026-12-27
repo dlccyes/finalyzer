@@ -85,6 +85,8 @@ export function EquityDetailSheet({
     [opening, moves, ascVals],
   );
   const txRows = useMemo(() => computeAccountRunningBalances(db, account.id), [db, account.id]);
+  // Cash today: transactions after the last snapshot count here, but not in the market value
+  const cashNow = txRows[0]?.balanceAfter ?? opening;
   const catById = useMemo(() => new Map(db.categories.map((x) => [x.id, x])), [db.categories]);
   const accById = useMemo(() => new Map(db.accounts.map((x) => [x.id, x])), [db.accounts]);
   const latest = ascVals[ascVals.length - 1] ?? null;
@@ -114,7 +116,6 @@ export function EquityDetailSheet({
     setValModal({
       mode: "change",
       date: todayIso(),
-      // Start from today's estimate, which already includes money moved since the last snapshot
       value: String(position.total),
       note: "",
     });
@@ -218,14 +219,11 @@ export function EquityDetailSheet({
               {isForeign && <span className="badge">{currency!.iso}</span>}
               <span className="muted-sm tabular">
                 Net invested {money(position.invested)}
+                {latest && ` · As of ${latest.date}`}
               </span>
             </div>
-            {latest && (
-              <div className="muted-sm tabular">
-                Snapshot {compact(valuationNet(latest))} on {latest.date}
-                {position.sinceSnapshot !== 0 &&
-                  `, ${signed(position.sinceSnapshot, compact)} ${position.sinceSnapshot > 0 ? "added" : "taken out"} since`}
-              </div>
+            {latest && cashNow !== position.cash && (
+              <div className="muted-sm tabular">Cash balance after later transactions: {money(cashNow)}</div>
             )}
             {position.heldSince && (
               <div className="snap-linked-note">
@@ -267,7 +265,7 @@ export function EquityDetailSheet({
                 <PlusCircle size={22} />
               </button>
             ) : (
-              <button type="button" className="btn btn-sm" onClick={() => onAdjustCash(position.cash)}>
+              <button type="button" className="btn btn-sm" onClick={() => onAdjustCash(cashNow)}>
                 <SlidersHorizontal size={14} /> Adjust cash
               </button>
             )}

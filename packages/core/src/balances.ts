@@ -28,12 +28,12 @@ export interface AccountBalance {
   account: Account;
   group: AssetGroup | undefined;
   currency: Currency | undefined;
-  /** Cash balance */
+  /** Cash balance today, including what came after an equity account's last snapshot */
   balance: number;
   balanceMain: number;
-  /** Cash, equity and gain of an equity account (native currency) */
+  /** Cash, equity and gain of an equity account at its last snapshot (native currency) */
   equity?: EquityPosition;
-  /** What the account is worth: the cash balance, plus shares for equity accounts */
+  /** What the account is worth: the cash balance, or the last snapshot of an equity account */
   totalMain: number;
   isDebitRolled: boolean;
   linkedAccountName?: string;

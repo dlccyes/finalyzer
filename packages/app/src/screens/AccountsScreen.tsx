@@ -26,7 +26,7 @@ import {
   upsertTransaction,
   upsertValuationsBatch,
 } from "../data/db";
-import { signed, usd } from "../utils/format";
+import { usd } from "../utils/format";
 import { PickerField, PickerSheet, PillSelector } from "../components/PickerSheet";
 import { AccountPickerSheet, ASSET_GROUP_TYPES, groupTypeIcon } from "../components/AccountPickerSheet";
 import { AccountGroupManagerSheet } from "../components/AccountGroupManagerSheet";
@@ -282,7 +282,6 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
   const openBatchModal = () => {
     const init: Record<string, string> = {};
     for (const i of batchItems) {
-      // Start from today's estimate, which already includes money moved since the last snapshot
       init[i.account.id] = i.equity!.asOf ? String(i.equity!.total) : "";
     }
     setBatchValues(init);
@@ -541,18 +540,13 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
                             )}
                             {item.equity && (
                               <div className="muted-sm tabular">
-                                Cash {usd(item.balanceMain, 0)} · Equity {usd(item.totalMain - item.balanceMain, 0)}
+                                Cash {usd(item.equity.cash * (item.currency?.rateToMain || 1), 0)} · Equity{" "}
+                                {usd(item.equity.equity * (item.currency?.rateToMain || 1), 0)}
                               </div>
                             )}
                             {item.equity && (
                               <div className="muted-sm tabular">
-                                {item.equity.asOf
-                                  ? `Snapshot ${item.equity.asOf}${
-                                      item.equity.sinceSnapshot !== 0
-                                        ? ` ${signed(item.equity.sinceSnapshot * (item.currency?.rateToMain || 1), (n) => usd(n, 0))} since`
-                                        : ""
-                                    }`
-                                  : "No snapshot yet, equity at the amount invested"}
+                                {item.equity.asOf ? `As of ${item.equity.asOf}` : "No snapshot yet, equity at the amount invested"}
                               </div>
                             )}
                           </div>

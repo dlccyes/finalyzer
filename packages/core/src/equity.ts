@@ -165,19 +165,24 @@ export function valuationNet(v: Valuation): number {
   return r2(v.quantity - (v.debt || 0));
 }
 
-/** True when a move came after the snapshot, so its value is not part of the recorded total. */
+/** True when a move came after the snapshot, so it waits for the next one. */
 function isAfterSnapshot(m: EquityMove, v: Valuation): boolean {
   return m.date > v.date || (m.date === v.date && v.at != null && m.tx.timestamp > v.at);
 }
 
+/**
+ * An equity account as its last snapshot left it. The market value is that snapshot and nothing else:
+ * later transactions never change it, they only count toward the gain once the next snapshot is taken.
+ * Until the first snapshot, the account is valued at the money and shares moved in.
+ */
 export interface EquityPosition {
-  /** Uninvested cash (negative = margin) */
+  /** Uninvested cash at the snapshot (negative = margin) */
   cash: number;
-  /** Value of the shares: last snapshot's market value less its cash, rolled forward by later buys, sells and transfers */
+  /** Value of the shares at the snapshot: market value less cash */
   equity: number;
   /** Market value: cash + equity */
   total: number;
-  /** Net amount moved into equity: buys, stock income and transfers in, less sells and transfers out */
+  /** Net amount moved into equity by then: buys, stock income and transfers in, less sells and transfers out */
   invested: number;
   /** equity - invested, sold shares included; null until the first snapshot */
   gain: number | null;
@@ -185,8 +190,6 @@ export interface EquityPosition {
   heldSince: string | null;
   /** Date of the snapshot behind the market value */
   asOf: string | null;
-  /** Money and shares moved in (or out) after that snapshot, already part of the market value */
-  sinceSnapshot: number;
 }
 
 /** Position of one equity account on `date` (inclusive; omit for now), in the account's currency. */
@@ -202,8 +205,6 @@ export function equityPositionAt(
     snap = v;
   }
   let cash = openingBalance || 0;
-  let cashAtSnap = cash;
-  let equitySinceSnap = 0;
   let invested = 0;
 
   // Shares held before any purchase was recorded count as invested at their first known value
@@ -222,18 +223,16 @@ export function equityPositionAt(
 
   for (const m of moves) {
     if (m.date > date) break;
-    const inSnap = snap !== null && !isAfterSnapshot(m, snap);
+    const counts = snap === null || !isAfterSnapshot(m, snap);
     if (m.leg === "cash") {
-      cash += m.amount;
       // Correcting the cash balance says how the recorded total was split, not that money arrived
-      if (inSnap || isAdjust(m.tx)) cashAtSnap += m.amount;
+      if (counts || isAdjust(m.tx)) cash += m.amount;
       if (heldSince && isAdjust(m.tx) && isAfterSnapshot(m, first)) invested -= m.amount;
-    } else {
+    } else if (counts) {
       invested += m.amount;
-      if (!inSnap) equitySinceSnap += m.amount;
     }
   }
-  const equity = snap ? valuationNet(snap) - cashAtSnap + equitySinceSnap : invested;
+  const equity = snap ? valuationNet(snap) - cash : invested;
   return {
     cash: r2(cash),
     equity: r2(equity),
@@ -242,7 +241,6 @@ export function equityPositionAt(
     gain: snap ? r2(equity - invested) : null,
     heldSince,
     asOf: snap?.date ?? null,
-    sinceSnapshot: snap ? r2(cash + equity - valuationNet(snap)) : 0,
   };
 }
 

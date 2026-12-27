@@ -76,7 +76,7 @@ describe("equity accounts", () => {
     // Shares count at the amount invested until a snapshot exists
     assert.deepEqual(at(db, "rh"), {
       cash: 400, equity: 600, total: 1000, invested: 600,
-      gain: null, heldSince: null, asOf: null, sinceSnapshot: 0,
+      gain: null, heldSince: null, asOf: null,
     });
     snap(db, "rh", "2026-01-31", 1150);
     const p = at(db, "rh");
@@ -84,15 +84,15 @@ describe("equity accounts", () => {
     assert.equal(p.equity, 750);
     assert.equal(p.gain, 150);
 
-    // Later activity rolls the last market value forward without inventing a gain
+    // Only a snapshot changes the market value; later activity waits for the next one
     deposit(db, "2026-02-02", 500);
     buy(db, "2026-02-03", 300);
+    tx(db, "2026-02-04", "income", 200, { accountLeg: "equity" });
+    assert.deepEqual(at(db, "rh"), p);
+    assert.equal(computeBalances(db).items.find((i) => i.account.id === "rh")!.balance, 600);
+    snap(db, "rh", "2026-02-28", 1900);
     const q = at(db, "rh");
-    assert.equal(q.total, 1650);
-    assert.equal(q.cash, 600);
-    assert.equal(q.equity, 1050);
-    assert.equal(q.gain, 150);
-    assert.deepEqual([p.sinceSnapshot, q.sinceSnapshot], [0, 500]);
+    assert.deepEqual([q.total, q.cash, q.equity, q.invested, q.gain], [1900, 600, 1300, 1100, 200]);
     assert.equal(at(db, "rh", "2026-01-31").total, 1150);
   });
 
@@ -103,9 +103,11 @@ describe("equity accounts", () => {
     snap(db, "rh", "2026-01-31", 1500);
     const sale = tx(db, "2026-02-10", "transfer", 750, { toAccountId: "rh", accountLeg: "equity" });
     assert.equal(transferKind(sale), "sell");
+    snap(db, "rh", "2026-02-10", 1500);
     const p = at(db, "rh");
     assert.deepEqual([p.cash, p.equity, p.invested, p.gain], [750, 750, 250, 500]);
     tx(db, "2026-02-11", "transfer", 750, { toAccountId: "rh", accountLeg: "equity" });
+    snap(db, "rh", "2026-02-28", 1500);
     const q = at(db, "rh");
     assert.deepEqual([q.cash, q.equity, q.gain], [1500, 0, 500]);
   });
@@ -155,6 +157,7 @@ describe("equity accounts", () => {
     tx(db, "2026-03-05", "transfer", 1650, {
       accountId: "k_pre", accountLeg: "equity", toAccountId: "k_new", toAccountLeg: "equity",
     });
+    snap(db, "k_pre", "2026-03-31", 0);
     assert.deepEqual([at(db, "k_pre").total, at(db, "k_pre").gain], [0, 50]);
     snap(db, "k_new", "2026-03-31", 1700);
     assert.equal(at(db, "k_new").gain, 50);
@@ -198,9 +201,9 @@ describe("equity accounts", () => {
     snap(db, "k_pre", "2026-01-31", 50000);
     assert.deepEqual([at(db, "k_pre").invested, at(db, "k_pre").gain, at(db, "k_pre").heldSince], [50000, 0, "2026-01-31"]);
     tx(db, "2026-02-05", "income", 800, { accountId: "k_pre", accountLeg: "equity" });
-    assert.deepEqual([at(db, "k_pre").invested, at(db, "k_pre").gain], [50800, 0]);
+    assert.deepEqual([at(db, "k_pre").total, at(db, "k_pre").gain], [50000, 0]);
     snap(db, "k_pre", "2026-02-28", 51000);
-    assert.equal(at(db, "k_pre").gain, 200);
+    assert.deepEqual([at(db, "k_pre").invested, at(db, "k_pre").gain], [50800, 200]);
   });
 
   it("treats a cash correction as a new split of the known total, not as money arriving", () => {
@@ -221,13 +224,13 @@ describe("equity accounts", () => {
     assert.deepEqual(buildAccountingDataset(db2).allRows.filter((r) => r.source === "tms").map((r) => r.amount), [500]);
   });
 
-  it("adds money moved after a snapshot taken earlier the same day", () => {
+  it("leaves money moved after a snapshot taken earlier the same day to the next snapshot", () => {
     const db = baseDb();
     snap(db, "rh", "2026-01-31", 1500);
     const d = deposit(db, "2026-01-31", 500);
-    assert.equal(at(db, "rh").total, 1500); // end-of-day snapshot already has it
+    assert.equal(at(db, "rh").cash, 500); // end-of-day snapshot already has it
     db.valuations[0].at = d.timestamp - 1;
-    assert.equal(at(db, "rh").total, 2000);
+    assert.deepEqual([at(db, "rh").total, at(db, "rh").cash], [1500, 0]);
     snap(db, "rh", "2026-02-28", 2000);
     assert.deepEqual(buildAccountingDataset(db).allRows.filter((r) => r.date === "2026-02-28").length, 0);
   });

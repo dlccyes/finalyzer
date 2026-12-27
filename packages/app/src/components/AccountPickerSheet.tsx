@@ -72,7 +72,7 @@ function LegChoice({
           onClick={() => onPick(leg)}
         >
           <span>{leg === "cash" ? "Cash" : "Equity"}</span>
-          <span className="mono">{usd((leg === "cash" ? item.equity!.cash : item.equity!.equity) * rate, 0)}</span>
+          <span className="mono">{usd((leg === "cash" ? item.balance : item.equity!.equity) * rate, 0)}</span>
         </button>
       ))}
     </span>
