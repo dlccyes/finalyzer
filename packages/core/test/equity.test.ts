@@ -76,7 +76,7 @@ describe("equity accounts", () => {
     // Shares count at the amount invested until a snapshot exists
     assert.deepEqual(at(db, "rh"), {
       cash: 400, equity: 600, total: 1000, invested: 600,
-      gain: null, heldSince: null, asOf: null,
+      gain: null, heldSince: null, asOf: null, sinceSnapshot: 0,
     });
     snap(db, "rh", "2026-01-31", 1150);
     const p = at(db, "rh");
@@ -92,6 +92,7 @@ describe("equity accounts", () => {
     assert.equal(q.cash, 600);
     assert.equal(q.equity, 1050);
     assert.equal(q.gain, 150);
+    assert.deepEqual([p.sinceSnapshot, q.sinceSnapshot], [0, 500]);
     assert.equal(at(db, "rh", "2026-01-31").total, 1150);
   });
 

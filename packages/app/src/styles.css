@@ -3841,6 +3841,11 @@ body.is-reordering {
   gap: 10px;
 }
 
+/* Cards keep their full height and the page scrolls; otherwise the snapshot table collapses. */
+.snap-detail-body > * {
+  flex-shrink: 0;
+}
+
 .snap-hero-card {
   display: flex;
   flex-direction: column;

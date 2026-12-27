@@ -218,9 +218,15 @@ export function EquityDetailSheet({
               {isForeign && <span className="badge">{currency!.iso}</span>}
               <span className="muted-sm tabular">
                 Net invested {money(position.invested)}
-                {latest && ` · As of ${latest.date}`}
               </span>
             </div>
+            {latest && (
+              <div className="muted-sm tabular">
+                Snapshot {compact(valuationNet(latest))} on {latest.date}
+                {position.sinceSnapshot !== 0 &&
+                  `, ${signed(position.sinceSnapshot, compact)} ${position.sinceSnapshot > 0 ? "added" : "taken out"} since`}
+              </div>
+            )}
             {position.heldSince && (
               <div className="snap-linked-note">
                 Shares held before {position.heldSince} count as invested at their value on that date, the first snapshot.

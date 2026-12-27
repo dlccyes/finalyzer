@@ -185,6 +185,8 @@ export interface EquityPosition {
   heldSince: string | null;
   /** Date of the snapshot behind the market value */
   asOf: string | null;
+  /** Money and shares moved in (or out) after that snapshot, already part of the market value */
+  sinceSnapshot: number;
 }
 
 /** Position of one equity account on `date` (inclusive; omit for now), in the account's currency. */
@@ -240,6 +242,7 @@ export function equityPositionAt(
     gain: snap ? r2(equity - invested) : null,
     heldSince,
     asOf: snap?.date ?? null,
+    sinceSnapshot: snap ? r2(cash + equity - valuationNet(snap)) : 0,
   };
 }
 
