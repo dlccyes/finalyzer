@@ -13,8 +13,18 @@ public class MainActivity extends BridgeActivity {
     public void onCreate(Bundle savedInstanceState) {
         sanitizeOtaBeforeBridgeInit();
         registerPlugin(AppUpdaterPlugin.class);
-        handleQuickActionIntent(getIntent(), false);
+        if (!isReplayedLaunch(savedInstanceState)) handleQuickActionIntent(getIntent(), false);
         super.onCreate(savedInstanceState);
+    }
+
+    /**
+     * Android keeps the intent that first opened the app and hands it back when it rebuilds the screen
+     * after closing the app in the background, or when the app is reopened from Recents. An Add
+     * Transaction shortcut in there was already handled; a new tap arrives through onNewIntent.
+     */
+    private boolean isReplayedLaunch(Bundle savedInstanceState) {
+        return savedInstanceState != null
+            || (getIntent().getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0;
     }
 
     @Override
