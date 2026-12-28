@@ -175,6 +175,16 @@ describe("equity accounts", () => {
     assert.equal(sum.netMain, 150); // checking -1000, Robinhood 1150
     const rows = computeAccountRunningBalances(db, "rh");
     assert.deepEqual(rows.map((r) => [r.delta, r.equityDelta, r.balanceAfter]), [[-600, 600, 400], [1000, 0, 1000]]);
+
+    // Post-snapshot buy updates live cash balance consistently across list and account history
+    // while market value and snapshot cash remain anchored to the latest snapshot
+    buy(db, "2026-02-05", 250);
+    const afterBuy = computeBalances(db).items.find((i) => i.account.id === "rh")!;
+    const afterBuyRows = computeAccountRunningBalances(db, "rh");
+    assert.equal(afterBuy.balance, 150);
+    assert.equal(afterBuyRows[0].balanceAfter, afterBuy.balance);
+    assert.equal(afterBuy.equity!.cash, 400);
+    assert.equal(afterBuy.totalMain, 1150);
   });
 
   it("keeps the new account's numbers when the old account is deleted or regrouped", () => {

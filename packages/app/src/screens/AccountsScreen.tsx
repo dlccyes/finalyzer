@@ -540,13 +540,13 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
                             )}
                             {item.equity && (
                               <div className="muted-sm tabular">
-                                Cash {usd(item.equity.cash * (item.currency?.rateToMain || 1), 0)} · Equity{" "}
+                                Cash {usd(item.balance * (item.currency?.rateToMain || 1), 0)} · Equity{" "}
                                 {usd(item.equity.equity * (item.currency?.rateToMain || 1), 0)}
                               </div>
                             )}
                             {item.equity && (
                               <div className="muted-sm tabular">
-                                {item.equity.asOf ? `As of ${item.equity.asOf}` : "No snapshot yet, equity at the amount invested"}
+                                {item.equity.asOf ? `Snapshot ${item.equity.asOf}` : "No snapshot yet, equity at the amount invested"}
                               </div>
                             )}
                           </div>

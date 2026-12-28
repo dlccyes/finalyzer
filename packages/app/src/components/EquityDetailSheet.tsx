@@ -197,7 +197,7 @@ export function EquityDetailSheet({
             <div className="summary-strip">
               <div className="strip-cell">
                 <span className="eyebrow">Cash</span>
-                <span className={`val ${position.cash < 0 ? "amt-exp" : ""}`}>{money(position.cash)}</span>
+                <span className={`val ${cashNow < 0 ? "amt-exp" : ""}`}>{money(cashNow)}</span>
               </div>
               <div className="strip-cell">
                 <span className="eyebrow">Equity</span>
@@ -219,11 +219,11 @@ export function EquityDetailSheet({
               {isForeign && <span className="badge">{currency!.iso}</span>}
               <span className="muted-sm tabular">
                 Net invested {money(position.invested)}
-                {latest && ` · As of ${latest.date}`}
+                {latest && ` · Snapshot ${latest.date}`}
               </span>
             </div>
             {latest && cashNow !== position.cash && (
-              <div className="muted-sm tabular">Cash balance after later transactions: {money(cashNow)}</div>
+              <div className="muted-sm tabular">Cash at {latest.date} snapshot: {money(position.cash)}</div>
             )}
             {position.heldSince && (
               <div className="snap-linked-note">
