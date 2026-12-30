@@ -834,9 +834,25 @@ textarea {
 .detail-head {
   display: flex;
   justify-content: space-between;
-  align-items: baseline;
+  align-items: center;
+  gap: 8px;
   border-bottom: 1px solid var(--rule);
   padding-bottom: 6px;
+}
+
+.detail-head-title {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+}
+
+.detail-head-title strong {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .mini-subs {
@@ -844,12 +860,48 @@ textarea {
   flex-direction: column;
   gap: 4px;
   font-size: 12.5px;
+  max-height: 240px;
+  overflow-y: auto;
 }
 
 .mini-sub-row {
   display: flex;
   justify-content: space-between;
   gap: 8px;
+}
+
+.mini-sub-btn {
+  width: 100%;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: var(--surface-2);
+  color: var(--ink);
+  font: inherit;
+  cursor: pointer;
+  text-align: left;
+  min-width: 0;
+}
+
+.mini-sub-btn > span:first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mini-sub-btn:hover {
+  border-color: var(--rule);
+}
+
+.mini-sub-btn.active {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  font-weight: 600;
 }
 
 .top3-list {
@@ -896,6 +948,11 @@ textarea {
   cursor: pointer;
   font-size: 12.5px;
   text-align: left;
+}
+
+.cat-bar-btn.active {
+  background: var(--accent-soft);
+  border-color: var(--accent);
 }
 
 .cat-bar-name {
@@ -1013,6 +1070,56 @@ textarea {
   align-items: center;
   gap: 5px;
   padding: 0;
+}
+
+.row-cat-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.row-chev-btn {
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  padding: 3px 5px;
+  border-radius: 5px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.row-chev-btn:hover {
+  background: var(--surface-2);
+  color: var(--ink);
+}
+
+.row-filter-btn {
+  border: none;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  padding: 3px 6px;
+  border-radius: 6px;
+  text-align: left;
+}
+
+.row-filter-btn.sub {
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.row-filter-btn:hover {
+  background: var(--surface-2);
+}
+
+.row-filter-btn.active {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 700;
 }
 
 .delta-sm {
@@ -1185,6 +1292,41 @@ textarea {
   justify-content: space-between;
   align-items: center;
   margin-top: 8px;
+}
+
+.active-filter-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 8px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  background: var(--accent-soft);
+  border: 1px solid var(--accent);
+  font-size: 12.5px;
+  min-width: 0;
+}
+
+.active-filter-bar.compact {
+  margin-top: 0;
+  margin-bottom: 10px;
+}
+
+.active-filter-chip {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.active-filter-kind {
+  color: var(--muted);
+}
+
+.deselect-btn {
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 
 .search-box {

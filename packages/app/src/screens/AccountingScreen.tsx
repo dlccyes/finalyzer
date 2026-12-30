@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { Fragment, useMemo, useState } from "react";
 import type { EChartsCoreOption } from "echarts";
 import {
   addDaysIso,
@@ -6,7 +6,13 @@ import {
   buildAccountingDataset,
   clipAccountingTimeline,
   DEFAULT_GROUP_ID,
+  filterLedgerRows,
+  formatCategoryFilterLabel,
+  isSameCategoryFilter,
+  matchesCategoryFilter,
   resolveAccountingWindow,
+  toggleCategoryFilter,
+  type CategoryFilter,
   type CategoryTreeNode,
   type DateRange,
   type FinDb,
@@ -43,18 +49,22 @@ const PALETTE = [
 const OTHER_COLOR = "#868e96";
 const SEP = "›";
 
-interface PieSlice {
+interface PieSliceItem {
   key: string;
   label: string;
   total: number;
   n: number;
+  category: string;
+  subcategory?: string;
+}
+
+interface PieSlice extends PieSliceItem {
   color: string;
-  folded?: Array<{ key: string; label: string; total: number; n: number }>;
-  catName?: string;
+  folded?: PieSliceItem[];
 }
 
 function foldSlices(
-  items: Array<{ key: string; label: string; total: number; n: number; catName?: string }>,
+  items: PieSliceItem[],
   rankOrder: string[],
   otherNoun: string,
 ): PieSlice[] {
@@ -85,6 +95,7 @@ function foldSlices(
     ...head,
     {
       key: "__other",
+      category: "__other",
       label: `Other (${rest.length} ${otherNoun})`,
       total: Math.round(rest.reduce((s, x) => s + x.total, 0) * 100) / 100,
       n: rest.reduce((s, x) => s + x.n, 0),
@@ -94,12 +105,6 @@ function foldSlices(
   ];
 }
 
-function keyMatch(key: string): (r: LedgerRow) => boolean {
-  if (!key.includes(SEP)) return (r) => r.category === key;
-  const [c, s] = key.split(SEP);
-  return (r) => r.category === c && r.subcategory === s;
-}
-
 interface ExplorerPanelProps {
   title: string;
   kind: "spend" | "income";
@@ -107,6 +112,9 @@ interface ExplorerPanelProps {
   allRows: LedgerRow[];
   range: DateRange;
   rangeLabel: string;
+  activeFilter: CategoryFilter | null;
+  onToggleFilter: (target: CategoryFilter) => void;
+  onClearFilter: () => void;
   onOpenModal: (opts: { title: string; subtitle: string; rows: LedgerRow[] }) => void;
 }
 
@@ -117,6 +125,9 @@ function ExplorerPanel({
   allRows,
   range,
   rangeLabel,
+  activeFilter,
+  onToggleFilter,
+  onClearFilter,
   onOpenModal,
 }: ExplorerPanelProps) {
   const isSpend = kind === "spend";
@@ -125,7 +136,6 @@ function ExplorerPanel({
 
   const [view, setView] = useState<"pie" | "list">("pie");
   const [level, setLevel] = useState<"category" | "subcategory">("category");
-  const [pick, setPick] = useState<string | null>(null);
   const [openKeys, setOpenKeys] = useState<Set<string>>(new Set());
 
   const agg = useMemo(() => aggregateRows(rows, range), [rows, range]);
@@ -145,7 +155,15 @@ function ExplorerPanel({
 
   const items = useMemo(() => {
     if (level === "category") {
-      return tree.map((c) => ({ key: c.name, label: c.name, total: c.total, n: c.n, cat: c }));
+      return tree.map((c) => ({
+        key: c.name,
+        label: c.name,
+        total: c.total,
+        n: c.n,
+        category: c.name,
+        subcategory: undefined as string | undefined,
+        cat: c,
+      }));
     }
     return tree.flatMap((c) =>
       c.subs.map((s) => ({
@@ -153,7 +171,8 @@ function ExplorerPanel({
         label: s.name === "no subcategory" ? `${c.name} (no sub)` : `${c.name} › ${s.name}`,
         total: s.total,
         n: s.n,
-        catName: c.name,
+        category: c.name,
+        subcategory: s.name,
       })),
     );
   }, [tree, level]);
@@ -162,7 +181,47 @@ function ExplorerPanel({
     () => foldSlices(items, rankOrder, level === "category" ? "categories" : "subcategories"),
     [items, rankOrder, level],
   );
-  const selectedSlice = slices.find((s) => s.key === pick) ?? null;
+
+  const sliceToFilter = (s: PieSlice): CategoryFilter =>
+    s.key === "__other"
+      ? {
+          kind,
+          category: "__other",
+          folded: (s.folded ?? []).map((f) => ({ category: f.category, subcategory: f.subcategory })),
+          label: s.label,
+        }
+      : {
+          kind,
+          category: s.category,
+          subcategory: s.subcategory,
+        };
+
+  const isSliceHighlighted = (s: PieSlice): boolean => {
+    if (!activeFilter) return false;
+    if (activeFilter.category === "__other") {
+      return s.key === "__other";
+    }
+    if (level === "category") {
+      if (s.key === "__other") {
+        return Boolean(s.folded?.some((f) => f.category === activeFilter.category));
+      }
+      return s.category === activeFilter.category;
+    }
+    if (activeFilter.subcategory !== undefined) {
+      if (s.key === "__other") {
+        return Boolean(
+          s.folded?.some(
+            (f) => f.category === activeFilter.category && f.subcategory === activeFilter.subcategory,
+          ),
+        );
+      }
+      return s.category === activeFilter.category && s.subcategory === activeFilter.subcategory;
+    }
+    if (s.key === "__other") {
+      return Boolean(s.folded?.some((f) => f.category === activeFilter.category));
+    }
+    return s.category === activeFilter.category;
+  };
 
   const pieOption: EChartsCoreOption = useMemo(() => {
     const surface = cssVar("--surface") || "#181c22";
@@ -191,23 +250,24 @@ function ExplorerPanel({
             value: s.total,
             itemStyle: {
               color: s.color,
-              opacity: selectedSlice && s.key !== selectedSlice.key ? 0.35 : 1,
+              opacity: activeFilter && !isSliceHighlighted(s) ? 0.35 : 1,
             },
           })),
         },
       ],
     };
-  }, [slices, selectedSlice]);
+  }, [slices, activeFilter, level]);
 
   const matchingRows = useMemo(() => {
     const base = rows.filter((r) => r.kind === txKind && r.date >= range[0] && r.date <= range[1]);
-    if (!selectedSlice) return base;
-    if (selectedSlice.key === "__other" && selectedSlice.folded) {
-      const matchers = selectedSlice.folded.map((f) => keyMatch(f.key));
-      return base.filter((r) => matchers.some((m) => m(r)));
-    }
-    return base.filter(keyMatch(selectedSlice.key));
-  }, [rows, txKind, range, selectedSlice]);
+    if (!activeFilter) return base;
+    return base.filter((r) => matchesCategoryFilter(r, activeFilter));
+  }, [rows, txKind, range, activeFilter]);
+
+  const detailTotal = useMemo(
+    () => (activeFilter ? Math.round(matchingRows.reduce((s, r) => s + r.amount, 0) * 100) / 100 : totalVal),
+    [activeFilter, matchingRows, totalVal],
+  );
 
   const top3 = useMemo(
     () => [...matchingRows].filter((r) => r.amount > 0).sort((a, b) => b.amount - a.amount).slice(0, 3),
@@ -215,13 +275,18 @@ function ExplorerPanel({
   );
 
   const selectedCatNode = useMemo(() => {
-    if (!selectedSlice || selectedSlice.key === "__other") return null;
-    const cname = level === "category" ? selectedSlice.key : selectedSlice.catName;
-    return tree.find((c) => c.name === cname) ?? null;
-  }, [selectedSlice, level, tree]);
+    if (!activeFilter || activeFilter.category === "__other") return null;
+    return tree.find((c) => c.name === activeFilter.category) ?? null;
+  }, [activeFilter, tree]);
+
+  const activeOtherSlice = useMemo(
+    () => (activeFilter?.category === "__other" ? slices.find((s) => s.key === "__other") ?? null : null),
+    [activeFilter, slices],
+  );
 
   const maxItem = Math.max(1, ...items.map((i) => i.total));
   const grandTotal = items.reduce((s, i) => s + i.total, 0);
+  const activeFilterText = activeFilter ? formatCategoryFilterLabel(activeFilter) : null;
 
   return (
     <section className="card section-card">
@@ -246,14 +311,14 @@ function ExplorerPanel({
             <button
               type="button"
               className={level === "category" ? "active" : ""}
-              onClick={() => { setLevel("category"); setPick(null); }}
+              onClick={() => setLevel("category")}
             >
               Cat
             </button>
             <button
               type="button"
               className={level === "subcategory" ? "active" : ""}
-              onClick={() => { setLevel("subcategory"); setPick(null); }}
+              onClick={() => setLevel("subcategory")}
             >
               Sub
             </button>
@@ -261,9 +326,42 @@ function ExplorerPanel({
         </div>
       </div>
 
+      {activeFilter && view === "list" && (
+        <div className="active-filter-bar compact" role="status">
+          <span className="active-filter-chip">
+            <span className="active-filter-kind">Filtered:</span>{" "}
+            <strong>{activeFilterText}</strong>
+          </span>
+          <button
+            type="button"
+            className="btn btn-sm btn-ghost deselect-btn"
+            onClick={onClearFilter}
+          >
+            Deselect ×
+          </button>
+        </div>
+      )}
+
       {view === "pie" ? (
         slices.length === 0 ? (
-          <p className="muted-sm">No {noun} in this period.</p>
+          <div>
+            {activeFilter && (
+              <div className="active-filter-bar compact" role="status" style={{ marginBottom: 8 }}>
+                <span className="active-filter-chip">
+                  <span className="active-filter-kind">Filtered:</span>{" "}
+                  <strong>{activeFilterText}</strong>
+                </span>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-ghost deselect-btn"
+                  onClick={onClearFilter}
+                >
+                  Deselect ×
+                </button>
+              </div>
+            )}
+            <p className="muted-sm">No {noun} in this period.</p>
+          </div>
         ) : (
           <div className="pie-layout">
             <div className="pie-col">
@@ -272,18 +370,20 @@ function ExplorerPanel({
                 height={210}
                 onSliceClick={(idx) => {
                   const s = slices[idx];
-                  if (s) setPick((cur) => (cur === s.key ? null : s.key));
+                  if (s) onToggleFilter(sliceToFilter(s));
                 }}
               />
               <ul className="legend-list">
                 {slices.map((s) => {
                   const p = pct(s.total, slices.reduce((a, b) => a + b.total, 0));
+                  const highlighted = isSliceHighlighted(s);
                   return (
                     <li key={s.key}>
                       <button
                         type="button"
-                        className={selectedSlice?.key === s.key ? "active" : ""}
-                        onClick={() => setPick((cur) => (cur === s.key ? null : s.key))}
+                        className={highlighted ? "active" : ""}
+                        aria-pressed={highlighted}
+                        onClick={() => onToggleFilter(sliceToFilter(s))}
                       >
                         <span className="mm-pct-badge" style={{ background: s.color }}>
                           {p >= 0.5 ? `${p.toFixed(0)}%` : "<1%"}
@@ -299,19 +399,70 @@ function ExplorerPanel({
 
             <div className="detail-col">
               <div className="detail-head">
-                <strong>{selectedSlice ? selectedSlice.label : `All ${noun}`}</strong>
-                <span className="muted-sm">
-                  {selectedSlice ? usd(selectedSlice.total) : usd(totalVal)}
-                </span>
+                <div className="detail-head-title">
+                  <strong>{activeFilterText ?? `All ${noun}`}</strong>
+                  <span className="muted-sm mono">{usd(detailTotal)}</span>
+                </div>
+                {activeFilter && (
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-ghost deselect-btn"
+                    onClick={onClearFilter}
+                  >
+                    Deselect ×
+                  </button>
+                )}
               </div>
 
               {selectedCatNode && selectedCatNode.subs.length > 0 && (
                 <div className="mini-subs">
-                  {selectedCatNode.subs.slice(0, 6).map((s) => (
-                    <div key={s.name} className="mini-sub-row">
-                      <span>{s.name}</span>
-                      <span className="mono">{usd(s.total)}</span>
-                    </div>
+                  <div className="eyebrow">Subcategories (tap to filter)</div>
+                  {selectedCatNode.subs.map((s) => {
+                    const subTarget: CategoryFilter = {
+                      kind,
+                      category: selectedCatNode.name,
+                      subcategory: s.name,
+                    };
+                    const isSubActive = isSameCategoryFilter(activeFilter, subTarget);
+                    return (
+                      <button
+                        key={s.name}
+                        type="button"
+                        className={`mini-sub-btn ${isSubActive ? "active" : ""}`}
+                        aria-pressed={isSubActive}
+                        onClick={() => onToggleFilter(subTarget)}
+                      >
+                        <span>
+                          {s.name} ({s.n})
+                        </span>
+                        <span className="mono">{usd(s.total)}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              {activeOtherSlice?.folded && activeOtherSlice.folded.length > 0 && (
+                <div className="mini-subs">
+                  <div className="eyebrow">Included in Other (tap to filter)</div>
+                  {activeOtherSlice.folded.map((f) => (
+                    <button
+                      key={f.key}
+                      type="button"
+                      className="mini-sub-btn"
+                      onClick={() =>
+                        onToggleFilter({
+                          kind,
+                          category: f.category,
+                          subcategory: f.subcategory,
+                        })
+                      }
+                    >
+                      <span>
+                        {f.label} ({f.n})
+                      </span>
+                      <span className="mono">{usd(f.total)}</span>
+                    </button>
                   ))}
                 </div>
               )}
@@ -339,8 +490,8 @@ function ExplorerPanel({
                   className="btn btn-sm btn-ghost"
                   onClick={() =>
                     onOpenModal({
-                      title: selectedSlice ? selectedSlice.label : `All ${noun}`,
-                      subtitle: `${rangeLabel} · personal ${noun}`,
+                      title: activeFilterText ?? `All ${noun}`,
+                      subtitle: `${rangeLabel} · ${noun}`,
                       rows: matchingRows,
                     })
                   }
@@ -355,23 +506,42 @@ function ExplorerPanel({
         <div className="cat-bars">
           {items.map((it) => {
             const share = pct(it.total, grandTotal);
-            const isOpen = openKeys.has(it.key);
-            const matched = rows.filter(
-              (r) => r.kind === txKind && r.date >= range[0] && r.date <= range[1] && keyMatch(it.key)(r),
+            const itemTarget: CategoryFilter = {
+              kind,
+              category: it.category,
+              subcategory: it.subcategory,
+            };
+            const isExactActive = isSameCategoryFilter(activeFilter, itemTarget);
+            const isParentOfActiveSub =
+              level === "category" &&
+              activeFilter?.category === it.category &&
+              activeFilter?.subcategory !== undefined;
+            const isHighlighted = isExactActive || isParentOfActiveSub;
+            const isOpen = openKeys.has(it.key) || isHighlighted;
+            const itemRows = rows.filter(
+              (r) =>
+                r.kind === txKind &&
+                r.date >= range[0] &&
+                r.date <= range[1] &&
+                matchesCategoryFilter(r, isParentOfActiveSub ? activeFilter : itemTarget),
             );
+            const modalTitle = isParentOfActiveSub && activeFilterText ? activeFilterText : it.label;
+
             return (
               <div key={it.key} className="cat-bar-item">
                 <button
                   type="button"
-                  className="cat-bar-btn"
-                  onClick={() =>
+                  className={`cat-bar-btn ${isHighlighted ? "active" : ""}`}
+                  aria-pressed={isHighlighted}
+                  onClick={() => {
+                    onToggleFilter(itemTarget);
                     setOpenKeys((prev) => {
                       const next = new Set(prev);
-                      if (next.has(it.key)) next.delete(it.key);
+                      if (isExactActive) next.delete(it.key);
                       else next.add(it.key);
                       return next;
-                    })
-                  }
+                    });
+                  }}
                 >
                   <span className="cat-bar-name">
                     <span className={`chev ${isOpen ? "open" : ""}`}>▶</span>
@@ -390,12 +560,28 @@ function ExplorerPanel({
                   <div className="cat-bar-detail">
                     {"cat" in it && it.cat && it.cat.subs.length > 0 && (
                       <div className="mini-subs">
-                        {it.cat.subs.map((s) => (
-                          <div key={s.name} className="mini-sub-row">
-                            <span>{s.name} ({s.n})</span>
-                            <span className="mono">{usd(s.total)}</span>
-                          </div>
-                        ))}
+                        {it.cat.subs.map((s) => {
+                          const subTarget: CategoryFilter = {
+                            kind,
+                            category: it.category,
+                            subcategory: s.name,
+                          };
+                          const isSubActive = isSameCategoryFilter(activeFilter, subTarget);
+                          return (
+                            <button
+                              key={s.name}
+                              type="button"
+                              className={`mini-sub-btn ${isSubActive ? "active" : ""}`}
+                              aria-pressed={isSubActive}
+                              onClick={() => onToggleFilter(subTarget)}
+                            >
+                              <span>
+                                {s.name} ({s.n})
+                              </span>
+                              <span className="mono">{usd(s.total)}</span>
+                            </button>
+                          );
+                        })}
                       </div>
                     )}
                     <button
@@ -403,13 +589,13 @@ function ExplorerPanel({
                       className="btn btn-sm btn-ghost"
                       onClick={() =>
                         onOpenModal({
-                          title: it.label,
-                          subtitle: `${rangeLabel} · personal ${noun}`,
-                          rows: matched,
+                          title: modalTitle,
+                          subtitle: `${rangeLabel} · ${noun}`,
+                          rows: itemRows,
                         })
                       }
                     >
-                      Show all {matched.length} transactions
+                      Show all {itemRows.length} transactions
                     </button>
                   </div>
                 )}
@@ -428,6 +614,7 @@ export function AccountingScreen({ db }: AccountingScreenProps) {
   const [cfrom, setCfrom] = useState("");
   const [cto, setCto] = useState("");
   const [smoothOn, setSmoothOn] = useState(false);
+  const [categoryFilter, setCategoryFilter] = useState<CategoryFilter | null>(null);
 
   // Drill-down selections: year -> month -> week -> day
   const [selYear, setSelYear] = useState<YearSpan | null>(null);
@@ -444,6 +631,20 @@ export function AccountingScreen({ db }: AccountingScreenProps) {
   // Popups
   const [modal, setModal] = useState<{ title: string; subtitle: string; rows: LedgerRow[] } | null>(null);
   const [editingTx, setEditingTx] = useState<Transaction | null>(null);
+
+  const selectGroup = (val: "all" | TxGroup) => {
+    setGroupFilter(val);
+    setCategoryFilter(null);
+    setCmpOpenCats(new Set());
+  };
+
+  const handleToggleCategoryFilter = (target: CategoryFilter) => {
+    const next = toggleCategoryFilter(categoryFilter, target);
+    setCategoryFilter(next);
+    if (next) setCmpKind(next.kind);
+  };
+
+  const clearCategoryFilter = () => setCategoryFilter(null);
 
   const ds = useMemo(
     () => buildAccountingDataset(db, { applySmoothing: smoothOn, includeTms: true }),
@@ -469,6 +670,11 @@ export function AccountingScreen({ db }: AccountingScreenProps) {
     if (effectiveGroup === DEFAULT_GROUP_ID) return ds.personalRows;
     return ds.customGroups.find((g) => g.id === effectiveGroup)?.rows ?? [];
   }, [effectiveGroup, ds.allRows, ds.personalRows, ds.customGroups]);
+
+  const filteredRows = useMemo(
+    () => filterLedgerRows(activeRows, categoryFilter),
+    [activeRows, categoryFilter],
+  );
 
   const activeDeposits = useMemo(() => {
     if (effectiveGroup === "all") return ds.allDeposits;
@@ -510,11 +716,32 @@ export function AccountingScreen({ db }: AccountingScreenProps) {
     return `${baseRange[0]} → ${baseRange[1]}`;
   }, [selDay, selWeek, selMonth, selYear, baseRange]);
 
-  const curAgg = useMemo(() => aggregateRows(activeRows, activeRange), [activeRows, activeRange]);
+  const unfilteredAgg = useMemo(() => aggregateRows(activeRows, activeRange), [activeRows, activeRange]);
+  const curAgg = useMemo(() => aggregateRows(filteredRows, activeRange), [filteredRows, activeRange]);
   const kept = curAgg.income - curAgg.expense;
   const topCat = curAgg.spend.find((c) => c.total > 0);
-  const hasDrill = Boolean(selYear || selMonth || selWeek || selDay || preset !== "ALL");
+  const hasDateDrill = Boolean(selYear || selMonth || selWeek || selDay || preset !== "ALL");
+  const hasAnyFilter = hasDateDrill || Boolean(categoryFilter);
+  const filterLabel = categoryFilter ? formatCategoryFilterLabel(categoryFilter) : null;
   const multiYear = clipped.years.length > 1;
+
+  // Filtered KPI helpers
+  const filteredIsSpend = categoryFilter?.kind === "spend";
+  const filteredVal = categoryFilter ? (filteredIsSpend ? curAgg.expense : curAgg.income) : 0;
+  const filteredCount = categoryFilter ? (filteredIsSpend ? curAgg.nExpense : curAgg.nIncome) : 0;
+  const totalKindVal = categoryFilter ? (filteredIsSpend ? unfilteredAgg.expense : unfilteredAgg.income) : 0;
+  const filteredShare = totalKindVal > 0 ? pct(filteredVal, totalKindVal) : 0;
+  const filteredTopEntry = categoryFilter
+    ? (filteredIsSpend ? curAgg.topExpenses : curAgg.topIncome)[0] ?? null
+    : null;
+  const filteredTopSub = useMemo(() => {
+    if (!categoryFilter || categoryFilter.category === "__other" || categoryFilter.subcategory !== undefined) {
+      return null;
+    }
+    const tree = categoryFilter.kind === "spend" ? curAgg.spend : curAgg.incomeTree;
+    const node = tree.find((c) => c.name === categoryFilter.category);
+    return node?.subs.find((s) => s.total > 0) ?? null;
+  }, [categoryFilter, curAgg]);
 
   // Bar chart builder
   const buildBarOption = (
@@ -529,6 +756,59 @@ export function AccountingScreen({ db }: AccountingScreenProps) {
     const rule = cssVar("--rule") || "#2d333d";
     const grid = cssVar("--grid") || "rgba(128,128,128,0.15)";
     const picked = selectedKey != null;
+
+    if (categoryFilter) {
+      const isSpend = categoryFilter.kind === "spend";
+      const barColor = isSpend ? spendColor : incomeColor;
+      const seriesName = filterLabel ?? (isSpend ? "Spending" : "Income");
+      return {
+        grid: { left: 8, right: 8, top: 20, bottom: 4, containLabel: true },
+        tooltip: {
+          trigger: "axis",
+          confine: true,
+          axisPointer: { type: "shadow" },
+          backgroundColor: surface,
+          borderColor: rule,
+          textStyle: { color: ink, fontSize: 12 },
+          formatter: (ps: Array<{ dataIndex: number }>) => {
+            const d = rows[ps[0]?.dataIndex ?? 0];
+            if (!d) return "";
+            const val = isSpend ? d.spend : d.inc;
+            return `<b>${d.title}</b><br/>${seriesName}: ${usd(val)}`;
+          },
+        },
+        xAxis: {
+          type: "category",
+          data: rows.map((r) => r.label),
+          axisTick: { show: false },
+          axisLine: { show: false },
+          axisLabel: { color: muted, fontSize: 11, interval: rows.length > 14 ? "auto" : 0 },
+        },
+        yAxis: {
+          type: "value",
+          axisLabel: { color: muted, fontSize: 11, formatter: (v: number) => shortMoney(v) },
+          splitLine: { lineStyle: { color: grid } },
+        },
+        series: [
+          {
+            name: seriesName,
+            type: "bar",
+            barMaxWidth: 32,
+            data: rows.map((r) => {
+              const v = isSpend ? r.spend : r.inc;
+              return {
+                value: v,
+                itemStyle: {
+                  color: barColor,
+                  opacity: picked && r.key !== selectedKey ? 0.28 : 1,
+                  borderRadius: v >= 0 ? [4, 4, 0, 0] : [0, 0, 4, 4],
+                },
+              };
+            }),
+          },
+        ],
+      };
+    }
 
     return {
       grid: { left: 8, right: 8, top: 20, bottom: 4, containLabel: true },
@@ -591,12 +871,12 @@ export function AccountingScreen({ db }: AccountingScreenProps) {
   const topChartRows = useMemo(() => {
     if (multiYear) {
       return clipped.years.map((y) => {
-        const a = aggregateRows(activeRows, [y.start, y.end]);
+        const a = aggregateRows(filteredRows, [y.start, y.end]);
         return { key: y.y, label: y.y, title: y.y, inc: a.income, spend: a.expense, year: y };
       });
     }
     return clipped.months.map((m) => {
-      const a = aggregateRows(activeRows, [m.start, m.end]);
+      const a = aggregateRows(filteredRows, [m.start, m.end]);
       return {
         key: m.m,
         label: new Date(`${m.m}-15T00:00:00Z`).toLocaleString("en-US", { timeZone: "UTC", month: "short" }),
@@ -606,14 +886,14 @@ export function AccountingScreen({ db }: AccountingScreenProps) {
         month: m,
       };
     });
-  }, [multiYear, clipped, activeRows]);
+  }, [multiYear, clipped, filteredRows]);
 
   const monthsInSelYear = useMemo(() => {
     if (!selYear) return [];
     return clipped.months
       .filter((m) => m.m.startsWith(selYear.y))
       .map((m) => {
-        const a = aggregateRows(activeRows, [m.start, m.end]);
+        const a = aggregateRows(filteredRows, [m.start, m.end]);
         return {
           key: m.m,
           label: new Date(`${m.m}-15T00:00:00Z`).toLocaleString("en-US", { timeZone: "UTC", month: "short" }),
@@ -623,29 +903,29 @@ export function AccountingScreen({ db }: AccountingScreenProps) {
           month: m,
         };
       });
-  }, [selYear, clipped.months, activeRows]);
+  }, [selYear, clipped.months, filteredRows]);
 
   const weeksInSelMonth = useMemo(() => {
     if (!selMonth) return [];
     return selMonth.weeks.map((w) => {
-      const a = aggregateRows(activeRows, w);
+      const a = aggregateRows(filteredRows, w);
       return { key: w[0], label: fmtWeek(w), title: `${fmtWeek(w)}, ${w[0].slice(0, 4)}`, inc: a.income, spend: a.expense, week: w };
     });
-  }, [selMonth, activeRows]);
+  }, [selMonth, filteredRows]);
 
   const daysInSelWeek = useMemo(() => {
     if (!selWeek) return [];
     const list: Array<{ key: string; label: string; title: string; inc: number; spend: number }> = [];
     for (let d = selWeek[0]; d <= selWeek[1]; d = addDaysIso(d, 1)) {
-      const a = aggregateRows(activeRows, [d, d]);
+      const a = aggregateRows(filteredRows, [d, d]);
       const dt = new Date(`${d}T00:00:00Z`);
       const wd = dt.toLocaleString("en-US", { timeZone: "UTC", weekday: "short" });
       list.push({ key: d, label: `${wd} ${dt.getUTCDate()}`, title: fmtFullDay(d), inc: a.income, spend: a.expense });
     }
     return list;
-  }, [selWeek, activeRows]);
+  }, [selWeek, filteredRows]);
 
-  // Compare Years data (only shown when unfiltered and spanning multiple years)
+  // Compare Years data (shown when not date-drilled and spanning multiple years)
   const cmpYears = useMemo(() => {
     const through = ds.dataThrough;
     return ds.years
@@ -658,6 +938,9 @@ export function AccountingScreen({ db }: AccountingScreenProps) {
     const winEnd = cmpYears.reduce((m, y) => (y.end.slice(5) < m ? y.end.slice(5) : m), "12-31");
     return { winStart, winEnd, canTrim: cmpYears.some((y) => y.end.slice(5) !== "12-31") && winStart <= winEnd };
   }, [cmpYears]);
+
+  const cmpFilter = categoryFilter && categoryFilter.kind === cmpKind ? categoryFilter : null;
+  const cmpFilterLabel = cmpFilter ? formatCategoryFilterLabel(cmpFilter) : null;
 
   const cmpTableData = useMemo(() => {
     if (cmpYears.length < 2) return null;
@@ -689,9 +972,10 @@ export function AccountingScreen({ db }: AccountingScreenProps) {
     const surface = cssVar("--surface") || "#181c22";
     const rule = cssVar("--rule") || "#2d333d";
     const grid = cssVar("--grid") || "rgba(128,128,128,0.15)";
+    const baseCmpRows = cmpFilter ? filterLedgerRows(activeRows, cmpFilter) : activeRows;
 
     const series = shownYears.map((y, idx) => {
-      const yRows = activeRows.filter((r) => r.kind === txKind && r.date >= y.start && r.date <= y.end);
+      const yRows = baseCmpRows.filter((r) => r.kind === txKind && r.date >= y.start && r.date <= y.end);
       let run = 0;
       const data = months.map((mo) => {
         const endMo = `${y.y}-${mo}-31`;
@@ -737,7 +1021,7 @@ export function AccountingScreen({ db }: AccountingScreenProps) {
       },
       series,
     };
-  }, [cmpYears, cmpKind, cmpMode, activeRows]);
+  }, [cmpYears, cmpKind, cmpMode, activeRows, cmpFilter]);
 
   const scopedDeposits = useMemo(
     () => activeDeposits.filter((d) => d.date >= activeRange[0] && d.date <= activeRange[1]),
@@ -762,10 +1046,7 @@ export function AccountingScreen({ db }: AccountingScreenProps) {
           <div style={{ marginBottom: 8 }}>
             <PillSelector
               value={effectiveGroup}
-              onChange={(val) => {
-                setGroupFilter(val);
-                setCmpOpenCats(new Set());
-              }}
+              onChange={selectGroup}
               options={groupOptions}
             />
           </div>
@@ -806,7 +1087,7 @@ export function AccountingScreen({ db }: AccountingScreenProps) {
           <span className="muted-sm">
             Scope: <strong>{activeLabel}</strong>
           </span>
-          {hasDrill && (
+          {hasAnyFilter && (
             <button
               type="button"
               className="btn-link"
@@ -816,12 +1097,31 @@ export function AccountingScreen({ db }: AccountingScreenProps) {
                 setSelMonth(null);
                 setSelWeek(null);
                 setSelDay(null);
+                setCategoryFilter(null);
               }}
             >
               Reset
             </button>
           )}
         </div>
+
+        {categoryFilter && (
+          <div className="active-filter-bar" role="status">
+            <span className="active-filter-chip">
+              <span className="active-filter-kind">
+                {categoryFilter.kind === "spend" ? "Spending" : "Income"}:
+              </span>{" "}
+              <strong>{filterLabel}</strong>
+            </span>
+            <button
+              type="button"
+              className="btn btn-sm btn-ghost deselect-btn"
+              onClick={clearCategoryFilter}
+            >
+              Deselect ×
+            </button>
+          </div>
+        )}
 
         {ds.appliedSmoothing.length > 0 && (
           <label className="inline-check" style={{ marginTop: 8 }}>
@@ -837,42 +1137,100 @@ export function AccountingScreen({ db }: AccountingScreenProps) {
       </div>
 
       {/* KPIs */}
-      <div className="kpi-grid">
-        <div className="kpi-tile">
-          <span className="eyebrow">Income</span>
-          <span className="kpi-val amt-inc">{usd(curAgg.income, 0)}</span>
-          <span className="muted-sm">{curAgg.nIncome} entries</span>
+      {categoryFilter ? (
+        <div className="kpi-grid">
+          <div className="kpi-tile">
+            <span className="eyebrow">{filteredIsSpend ? "Filtered Spending" : "Filtered Income"}</span>
+            <span className={`kpi-val ${filteredIsSpend ? "amt-exp" : "amt-inc"}`}>{usd(filteredVal, 0)}</span>
+            <span className="muted-sm">
+              {filteredCount} {filteredCount === 1 ? "entry" : "entries"}
+              {filteredIsSpend && curAgg.refunds.n ? ` (${curAgg.refunds.n} refunds)` : ""}
+            </span>
+          </div>
+          <div className="kpi-tile">
+            <span className="eyebrow">{filteredIsSpend ? "Share of Spending" : "Share of Income"}</span>
+            <span className="kpi-val">
+              {totalKindVal > 0
+                ? `${filteredShare >= 0.5 ? Math.round(filteredShare) : filteredShare > 0 ? "<1" : 0}%`
+                : "—"}
+            </span>
+            <span className="muted-sm">of {usd(totalKindVal, 0)}</span>
+          </div>
+          <div className="kpi-tile">
+            <span className="eyebrow">Avg / Entry</span>
+            <span className="kpi-val">{filteredCount > 0 ? usd(filteredVal / filteredCount, 0) : "—"}</span>
+            <span className="muted-sm">{activeLabel}</span>
+          </div>
+          {filteredTopSub ? (
+            <div className="kpi-tile">
+              <span className="eyebrow">Top Subcategory</span>
+              <span className="kpi-val small-text">{filteredTopSub.name}</span>
+              <span className="muted-sm">
+                {usd(filteredTopSub.total, 0)} · {Math.round(pct(filteredTopSub.total, filteredVal))}%
+              </span>
+            </div>
+          ) : (
+            <div className="kpi-tile">
+              <span className="eyebrow">Largest Entry</span>
+              <span className="kpi-val">{filteredTopEntry ? usd(filteredTopEntry.amount, 0) : "—"}</span>
+              <span className="muted-sm">
+                {filteredTopEntry
+                  ? `${fmtDay(filteredTopEntry.date)}${filteredTopEntry.note ? ` · ${filteredTopEntry.note}` : ""}`
+                  : "None"}
+              </span>
+            </div>
+          )}
         </div>
-        <div className="kpi-tile">
-          <span className="eyebrow">Spending</span>
-          <span className="kpi-val amt-exp">{usd(curAgg.expense, 0)}</span>
-          <span className="muted-sm">
-            {curAgg.nExpense} entries{curAgg.refunds.n ? ` (${curAgg.refunds.n} refunds)` : ""}
-          </span>
+      ) : (
+        <div className="kpi-grid">
+          <div className="kpi-tile">
+            <span className="eyebrow">Income</span>
+            <span className="kpi-val amt-inc">{usd(curAgg.income, 0)}</span>
+            <span className="muted-sm">{curAgg.nIncome} entries</span>
+          </div>
+          <div className="kpi-tile">
+            <span className="eyebrow">Spending</span>
+            <span className="kpi-val amt-exp">{usd(curAgg.expense, 0)}</span>
+            <span className="muted-sm">
+              {curAgg.nExpense} entries{curAgg.refunds.n ? ` (${curAgg.refunds.n} refunds)` : ""}
+            </span>
+          </div>
+          <div className="kpi-tile">
+            <span className="eyebrow">Kept</span>
+            <span className={`kpi-val ${kept >= 0 ? "amt-inc" : "amt-exp"}`}>{usd(kept, 0)}</span>
+            <span className="muted-sm">
+              {curAgg.income > 0 ? `${Math.round(pct(kept, curAgg.income))}% of income` : "—"}
+            </span>
+          </div>
+          <div className="kpi-tile">
+            <span className="eyebrow">Top Category</span>
+            <span className="kpi-val small-text">{topCat ? topCat.name : "—"}</span>
+            <span className="muted-sm">
+              {topCat ? `${usd(topCat.total, 0)} · ${Math.round(pct(topCat.total, curAgg.expense))}%` : ""}
+            </span>
+          </div>
         </div>
-        <div className="kpi-tile">
-          <span className="eyebrow">Kept</span>
-          <span className={`kpi-val ${kept >= 0 ? "amt-inc" : "amt-exp"}`}>{usd(kept, 0)}</span>
-          <span className="muted-sm">
-            {curAgg.income > 0 ? `${Math.round(pct(kept, curAgg.income))}% of income` : "—"}
-          </span>
-        </div>
-        <div className="kpi-tile">
-          <span className="eyebrow">Top Category</span>
-          <span className="kpi-val small-text">{topCat ? topCat.name : "—"}</span>
-          <span className="muted-sm">
-            {topCat ? `${usd(topCat.total, 0)} · ${Math.round(pct(topCat.total, curAgg.expense))}%` : ""}
-          </span>
-        </div>
-      </div>
+      )}
 
       {/* Primary Year or Month Bar Chart */}
       <section className="card section-card">
         <div className="section-head">
           <div>
-            <h3>{multiYear ? "Year by Year" : "Month by Month"}</h3>
+            <h3>
+              {multiYear ? "Year by Year" : "Month by Month"}
+              {filterLabel ? ` · ${filterLabel}` : ""}
+            </h3>
             <p className="muted-sm">Tap a bar to drill down; tap again to go back up.</p>
           </div>
+          {categoryFilter && (
+            <button
+              type="button"
+              className="btn btn-sm btn-ghost deselect-btn"
+              onClick={clearCategoryFilter}
+            >
+              Deselect ×
+            </button>
+          )}
         </div>
         <EChart
           option={buildBarOption(topChartRows, multiYear ? selYear?.y : selMonth?.m)}
@@ -898,7 +1256,10 @@ export function AccountingScreen({ db }: AccountingScreenProps) {
       {/* Drill-down: Months in selected year */}
       {multiYear && selYear && (
         <section className="card section-card">
-          <h3>Months in {selYear.y}</h3>
+          <h3>
+            Months in {selYear.y}
+            {filterLabel ? ` · ${filterLabel}` : ""}
+          </h3>
           <EChart
             option={buildBarOption(monthsInSelYear, selMonth?.m)}
             height={200}
@@ -917,7 +1278,10 @@ export function AccountingScreen({ db }: AccountingScreenProps) {
       {/* Drill-down: Weeks in selected month */}
       {selMonth && (
         <section className="card section-card">
-          <h3>Weeks in {fmtMonth(selMonth.m)}</h3>
+          <h3>
+            Weeks in {fmtMonth(selMonth.m)}
+            {filterLabel ? ` · ${filterLabel}` : ""}
+          </h3>
           <EChart
             option={buildBarOption(weeksInSelMonth, selWeek?.[0])}
             height={190}
@@ -935,7 +1299,10 @@ export function AccountingScreen({ db }: AccountingScreenProps) {
       {/* Drill-down: Days in selected week */}
       {selWeek && (
         <section className="card section-card">
-          <h3>Days in {fmtWeek(selWeek)}</h3>
+          <h3>
+            Days in {fmtWeek(selWeek)}
+            {filterLabel ? ` · ${filterLabel}` : ""}
+          </h3>
           <EChart
             option={buildBarOption(daysInSelWeek, selDay)}
             height={180}
@@ -957,6 +1324,9 @@ export function AccountingScreen({ db }: AccountingScreenProps) {
         allRows={activeRows}
         range={activeRange}
         rangeLabel={activeLabel}
+        activeFilter={categoryFilter?.kind === "spend" ? categoryFilter : null}
+        onToggleFilter={handleToggleCategoryFilter}
+        onClearFilter={clearCategoryFilter}
         onOpenModal={setModal}
       />
 
@@ -967,24 +1337,43 @@ export function AccountingScreen({ db }: AccountingScreenProps) {
         allRows={activeRows}
         range={activeRange}
         rangeLabel={activeLabel}
+        activeFilter={categoryFilter?.kind === "income" ? categoryFilter : null}
+        onToggleFilter={handleToggleCategoryFilter}
+        onClearFilter={clearCategoryFilter}
         onOpenModal={setModal}
       />
 
-      {/* Compare Years (only when unfiltered & multi-year) */}
-      {!hasDrill && cmpTableData && cmpLineOption && (
+      {/* Compare Years (shown when not date-drilled & multi-year) */}
+      {!hasDateDrill && cmpTableData && cmpLineOption && (
         <section className="card section-card">
           <div className="section-head">
             <div>
-              <h3>Compare Years</h3>
-              <p className="muted-sm">Personal {cmpKind === "spend" ? "spending" : "income"} across years</p>
+              <h3>
+                Compare Years
+                {cmpFilterLabel ? ` · ${cmpFilterLabel}` : ""}
+              </h3>
+              <p className="muted-sm">
+                Tap a category or subcategory to filter; tap a year value to view entries.
+              </p>
             </div>
-            <div className="seg-tabs compact">
-              <button type="button" className={cmpKind === "spend" ? "active" : ""} onClick={() => setCmpKind("spend")}>
-                Spend
-              </button>
-              <button type="button" className={cmpKind === "income" ? "active" : ""} onClick={() => setCmpKind("income")}>
-                Income
-              </button>
+            <div className="control-pair">
+              {cmpFilter && (
+                <button
+                  type="button"
+                  className="btn btn-sm btn-ghost deselect-btn"
+                  onClick={clearCategoryFilter}
+                >
+                  Deselect ×
+                </button>
+              )}
+              <div className="seg-tabs compact">
+                <button type="button" className={cmpKind === "spend" ? "active" : ""} onClick={() => setCmpKind("spend")}>
+                  Spend
+                </button>
+                <button type="button" className={cmpKind === "income" ? "active" : ""} onClick={() => setCmpKind("income")}>
+                  Income
+                </button>
+              </div>
             </div>
           </div>
 
@@ -1030,7 +1419,11 @@ export function AccountingScreen({ db }: AccountingScreenProps) {
                   ))}
                 </tr>
                 {cmpTableData.names.map((catName) => {
-                  const isOpen = cmpOpenCats.has(catName);
+                  const catTarget: CategoryFilter = { kind: cmpKind, category: catName };
+                  const isCatSelected = isSameCategoryFilter(cmpFilter, catTarget);
+                  const isParentOfSelectedSub =
+                    cmpFilter?.category === catName && cmpFilter.subcategory !== undefined;
+                  const isOpen = cmpOpenCats.has(catName) || isParentOfSelectedSub;
                   const subs = [
                     ...new Set(
                       cmpTableData.byName.flatMap((m) => m.get(catName)?.subs.map((s) => s.name) ?? []),
@@ -1038,28 +1431,42 @@ export function AccountingScreen({ db }: AccountingScreenProps) {
                   ];
                   const multiSubs = subs.length > 1 || (subs.length === 1 && subs[0] !== "no subcategory");
                   return (
-                    <>
-                      <tr key={catName}>
+                    <Fragment key={catName}>
+                      <tr className={isCatSelected ? "selected-row" : undefined}>
                         <td>
-                          {multiSubs ? (
+                          <div className="row-cat-cell">
+                            {multiSubs && (
+                              <button
+                                type="button"
+                                className="row-chev-btn"
+                                aria-label={isOpen ? `Collapse ${catName}` : `Expand ${catName}`}
+                                aria-expanded={isOpen}
+                                onClick={() =>
+                                  setCmpOpenCats((prev) => {
+                                    const next = new Set(prev);
+                                    if (next.has(catName)) next.delete(catName);
+                                    else next.add(catName);
+                                    return next;
+                                  })
+                                }
+                              >
+                                <span className={`chev ${isOpen ? "open" : ""}`}>▶</span>
+                              </button>
+                            )}
                             <button
                               type="button"
-                              className="row-expand-btn"
-                              onClick={() =>
-                                setCmpOpenCats((prev) => {
-                                  const next = new Set(prev);
-                                  if (next.has(catName)) next.delete(catName);
-                                  else next.add(catName);
-                                  return next;
-                                })
-                              }
+                              className={`row-filter-btn ${isCatSelected ? "active" : ""}`}
+                              aria-pressed={isCatSelected}
+                              onClick={() => {
+                                handleToggleCategoryFilter(catTarget);
+                                if (multiSubs && !isCatSelected) {
+                                  setCmpOpenCats((prev) => new Set(prev).add(catName));
+                                }
+                              }}
                             >
-                              <span className={`chev ${isOpen ? "open" : ""}`}>▶</span>
                               {catName}
                             </button>
-                          ) : (
-                            catName
-                          )}
+                          </div>
                         </td>
                         {cmpYears.map((y, yi) => {
                           const v = cmpTableData.byName[yi].get(catName)?.total ?? 0;
@@ -1096,38 +1503,58 @@ export function AccountingScreen({ db }: AccountingScreenProps) {
                         })}
                       </tr>
                       {isOpen &&
-                        subs.map((subName) => (
-                          <tr key={`${catName}::${subName}`} className="sub-row">
-                            <td style={{ paddingLeft: 24 }}>{subName}</td>
-                            {cmpYears.map((y, yi) => {
-                              const sv =
-                                cmpTableData.byName[yi].get(catName)?.subs.find((s) => s.name === subName)?.total ?? 0;
-                              return (
-                                <td
-                                  key={y.y}
-                                  className="num clickable mono"
-                                  onClick={() =>
-                                    setModal({
-                                      title: `${catName} › ${subName} · ${y.y}`,
-                                      subtitle: `${cmpTableData.ranges[yi][0]} → ${cmpTableData.ranges[yi][1]}`,
-                                      rows: activeRows.filter(
-                                        (r) =>
-                                          r.kind === (cmpKind === "spend" ? "e" : "i") &&
-                                          r.category === catName &&
-                                          r.subcategory === subName &&
-                                          r.date >= cmpTableData.ranges[yi][0] &&
-                                          r.date <= cmpTableData.ranges[yi][1],
-                                      ),
-                                    })
-                                  }
+                        subs.map((subName) => {
+                          const subTarget: CategoryFilter = {
+                            kind: cmpKind,
+                            category: catName,
+                            subcategory: subName,
+                          };
+                          const isSubSelected = isSameCategoryFilter(cmpFilter, subTarget);
+                          return (
+                            <tr
+                              key={`${catName}::${subName}`}
+                              className={`sub-row ${isSubSelected ? "selected-row" : ""}`}
+                            >
+                              <td style={{ paddingLeft: 24 }}>
+                                <button
+                                  type="button"
+                                  className={`row-filter-btn sub ${isSubSelected ? "active" : ""}`}
+                                  aria-pressed={isSubSelected}
+                                  onClick={() => handleToggleCategoryFilter(subTarget)}
                                 >
-                                  {shortMoney(sv)}
-                                </td>
-                              );
-                            })}
-                          </tr>
-                        ))}
-                    </>
+                                  {subName}
+                                </button>
+                              </td>
+                              {cmpYears.map((y, yi) => {
+                                const sv =
+                                  cmpTableData.byName[yi].get(catName)?.subs.find((s) => s.name === subName)?.total ?? 0;
+                                return (
+                                  <td
+                                    key={y.y}
+                                    className="num clickable mono"
+                                    onClick={() =>
+                                      setModal({
+                                        title: `${catName} › ${subName} · ${y.y}`,
+                                        subtitle: `${cmpTableData.ranges[yi][0]} → ${cmpTableData.ranges[yi][1]}`,
+                                        rows: activeRows.filter(
+                                          (r) =>
+                                            r.kind === (cmpKind === "spend" ? "e" : "i") &&
+                                            r.category === catName &&
+                                            r.subcategory === subName &&
+                                            r.date >= cmpTableData.ranges[yi][0] &&
+                                            r.date <= cmpTableData.ranges[yi][1],
+                                        ),
+                                      })
+                                    }
+                                  >
+                                    {shortMoney(sv)}
+                                  </td>
+                                );
+                              })}
+                            </tr>
+                          );
+                        })}
+                    </Fragment>
                   );
                 })}
               </tbody>
@@ -1135,7 +1562,10 @@ export function AccountingScreen({ db }: AccountingScreenProps) {
           </div>
 
           <div className="section-head" style={{ marginTop: 18 }}>
-            <h4>{cmpMode === "cdf" ? "Cumulative through the year" : "Per month"}</h4>
+            <h4>
+              {cmpMode === "cdf" ? "Cumulative through the year" : "Per month"}
+              {cmpFilterLabel ? ` · ${cmpFilterLabel}` : ""}
+            </h4>
             <div className="seg-tabs compact">
               <button type="button" className={cmpMode === "cdf" ? "active" : ""} onClick={() => setCmpMode("cdf")}>
                 CDF
@@ -1199,7 +1629,7 @@ export function AccountingScreen({ db }: AccountingScreenProps) {
           <button
             type="button"
             className={`group-box clickable ${effectiveGroup === DEFAULT_GROUP_ID ? "active" : ""}`}
-            onClick={() => setGroupFilter(DEFAULT_GROUP_ID)}
+            onClick={() => selectGroup(DEFAULT_GROUP_ID)}
           >
             <strong>{ds.defaultGroupName}</strong>
             <div className="mini-sub-row"><span>Income</span><span className="mono">{usd(ds.groups[DEFAULT_GROUP_ID].income)}</span></div>
@@ -1211,7 +1641,7 @@ export function AccountingScreen({ db }: AccountingScreenProps) {
               key={cg.id}
               type="button"
               className={`group-box clickable ${effectiveGroup === cg.id ? "active" : ""}`}
-              onClick={() => setGroupFilter(cg.id)}
+              onClick={() => selectGroup(cg.id)}
             >
               <strong>{cg.name}</strong>
               <div className="mini-sub-row"><span>Spent / Invested</span><span className="mono">{usd(cg.expense)}</span></div>

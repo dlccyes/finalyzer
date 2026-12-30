@@ -12,10 +12,14 @@ import {
   createEmptyDb,
   currentInfoFromDb,
   evaluateAmountExpression,
+  filterLedgerRows,
   findCashbackCreditCategoryId,
+  formatCategoryFilterLabel,
   isCardBenefitsCategory,
   isCardFeeCategory,
   isCashbackCreditCategory,
+  isSameCategoryFilter,
+  matchesCategoryFilter,
   mergeDb,
   migrateEquityAccounts,
   parseMmbakDatabase,
@@ -25,7 +29,10 @@ import {
   resolveCreditCardCatalog,
   resolveCustomGroups,
   resolveDefaultGroupName,
+  toggleCategoryFilter,
+  type CategoryFilter,
   type FinDb,
+  type LedgerRow,
   type SqlDatabaseLike,
 } from "../src/index";
 
@@ -1290,5 +1297,89 @@ describe("credit card credit tracker", () => {
     const ovUber = ovDash.cards[0].benefits.find((b) => b.benefit.id === "ben_amex_gold_uber")!;
     assert.equal(ovUber.periods.find((p) => p.label === "Oct")?.usedFace, 0);
     assert.equal(ovUber.periods.find((p) => p.label === "Nov")?.usedFace, 10);
+  });
+});
+
+describe("stats category and subcategory filters", () => {
+  const sampleRows: LedgerRow[] = [
+    { id: "r1", source: "mm", date: "2026-01-10", kind: "e", amount: 50, category: "Food", subcategory: "Dining", account: "Card", note: "Lunch", group: "personal" },
+    { id: "r2", source: "mm", date: "2026-01-12", kind: "e", amount: 30, category: "Food", subcategory: "Alcohol", account: "Card", note: "Wine", group: "personal" },
+    { id: "r3", source: "mm", date: "2026-01-15", kind: "e", amount: 20, category: "Food", subcategory: "no subcategory", account: "Card", note: "Misc", group: "personal" },
+    { id: "r4", source: "mm", date: "2026-02-01", kind: "e", amount: 400, category: "Travel › Trips", subcategory: "Flights", account: "Card", note: "Flight", group: "personal" },
+    { id: "r5", source: "mm", date: "2026-02-05", kind: "i", amount: 5000, category: "Salary", subcategory: "Paycheck", account: "Checking", note: "Pay", group: "personal" },
+    { id: "r6", source: "mm", date: "2026-02-10", kind: "i", amount: 250, category: "Food", subcategory: "Refund", account: "Card", note: "Rebate", group: "personal" },
+  ];
+
+  it("filters by category, subcategory, kind, and names containing separator glyphs", () => {
+    const foodCat: CategoryFilter = { kind: "spend", category: "Food" };
+    assert.deepEqual(
+      filterLedgerRows(sampleRows, foodCat).map((r) => r.id),
+      ["r1", "r2", "r3"],
+    );
+    assert.equal(aggregateRows(filterLedgerRows(sampleRows, foodCat)).expense, 100);
+    assert.equal(aggregateRows(filterLedgerRows(sampleRows, foodCat)).income, 0);
+
+    const foodAlcohol: CategoryFilter = { kind: "spend", category: "Food", subcategory: "Alcohol" };
+    assert.deepEqual(
+      filterLedgerRows(sampleRows, foodAlcohol).map((r) => r.id),
+      ["r2"],
+    );
+    assert.equal(formatCategoryFilterLabel(foodAlcohol), "Food › Alcohol");
+
+    const foodNoSub: CategoryFilter = { kind: "spend", category: "Food", subcategory: "no subcategory" };
+    assert.deepEqual(
+      filterLedgerRows(sampleRows, foodNoSub).map((r) => r.id),
+      ["r3"],
+    );
+    assert.equal(formatCategoryFilterLabel(foodNoSub), "Food (no sub)");
+
+    const sepName: CategoryFilter = { kind: "spend", category: "Travel › Trips", subcategory: "Flights" };
+    assert.deepEqual(
+      filterLedgerRows(sampleRows, sepName).map((r) => r.id),
+      ["r4"],
+    );
+
+    const incomeFood: CategoryFilter = { kind: "income", category: "Food" };
+    assert.deepEqual(
+      filterLedgerRows(sampleRows, incomeFood).map((r) => r.id),
+      ["r6"],
+    );
+  });
+
+  it("toggles selection off on repeat click and switches cleanly between category and subcategory", () => {
+    const cat: CategoryFilter = { kind: "spend", category: "Food" };
+    const sub: CategoryFilter = { kind: "spend", category: "Food", subcategory: "Dining" };
+
+    const s1 = toggleCategoryFilter(null, cat);
+    assert.equal(isSameCategoryFilter(s1, cat), true);
+
+    // Clicking a subcategory switches from parent category to subcategory
+    const s2 = toggleCategoryFilter(s1, sub);
+    assert.equal(isSameCategoryFilter(s2, sub), true);
+
+    // Clicking the same subcategory again deselects completely
+    const s3 = toggleCategoryFilter(s2, sub);
+    assert.equal(s3, null);
+
+    // Clicking the same category twice toggles off
+    assert.equal(toggleCategoryFilter(cat, cat), null);
+  });
+
+  it("matches folded Other pie slices across multiple targets", () => {
+    const other: CategoryFilter = {
+      kind: "spend",
+      category: "__other",
+      label: "Other (2 categories)",
+      folded: [
+        { category: "Food", subcategory: "Alcohol" },
+        { category: "Travel › Trips" },
+      ],
+    };
+    assert.equal(formatCategoryFilterLabel(other), "Other (2 categories)");
+    assert.equal(matchesCategoryFilter(sampleRows[0], other), false);
+    assert.equal(matchesCategoryFilter(sampleRows[1], other), true);
+    assert.equal(matchesCategoryFilter(sampleRows[3], other), true);
+    assert.equal(matchesCategoryFilter(sampleRows[4], other), false);
+    assert.equal(toggleCategoryFilter(other, { ...other }), null);
   });
 });

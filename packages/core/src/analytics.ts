@@ -585,6 +585,76 @@ export function aggregateRows(rows: LedgerRow[], range?: DateRange): PeriodAggre
   };
 }
 
+export interface CategoryFilterTarget {
+  category: string;
+  subcategory?: string;
+}
+
+export interface CategoryFilter {
+  kind: "spend" | "income";
+  /** Category name, or "__other" when filtering a folded "Other" pie slice */
+  category: string;
+  /** Optional subcategory name (e.g. "Dining" or "no subcategory") */
+  subcategory?: string;
+  /** Matched category/subcategory targets when category === "__other" */
+  folded?: CategoryFilterTarget[];
+  /** Custom display label (used for folded "Other (N ...)" slices) */
+  label?: string;
+}
+
+export function formatCategoryFilterLabel(filter: CategoryFilter): string {
+  if (filter.label) return filter.label;
+  if (filter.subcategory !== undefined) {
+    return filter.subcategory === "no subcategory"
+      ? `${filter.category} (no sub)`
+      : `${filter.category} › ${filter.subcategory}`;
+  }
+  return filter.category;
+}
+
+export function isSameCategoryFilter(a: CategoryFilter | null, b: CategoryFilter | null): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  if (a.kind !== b.kind || a.category !== b.category || a.subcategory !== b.subcategory) {
+    return false;
+  }
+  if (a.category === "__other") {
+    const af = a.folded ?? [];
+    const bf = b.folded ?? [];
+    if (af.length !== bf.length) return false;
+    return af.every((x, i) => x.category === bf[i].category && x.subcategory === bf[i].subcategory);
+  }
+  return true;
+}
+
+export function toggleCategoryFilter(
+  current: CategoryFilter | null,
+  target: CategoryFilter,
+): CategoryFilter | null {
+  return isSameCategoryFilter(current, target) ? null : target;
+}
+
+export function matchesCategoryFilter(row: LedgerRow, filter: CategoryFilter | null): boolean {
+  if (!filter) return true;
+  const wantKind = filter.kind === "spend" ? "e" : "i";
+  if (row.kind !== wantKind) return false;
+  if (filter.category === "__other" && filter.folded) {
+    return filter.folded.some(
+      (t) =>
+        row.category === t.category &&
+        (t.subcategory === undefined || row.subcategory === t.subcategory),
+    );
+  }
+  if (row.category !== filter.category) return false;
+  if (filter.subcategory !== undefined && row.subcategory !== filter.subcategory) return false;
+  return true;
+}
+
+export function filterLedgerRows(rows: LedgerRow[], filter: CategoryFilter | null): LedgerRow[] {
+  if (!filter) return rows;
+  return rows.filter((r) => matchesCategoryFilter(r, filter));
+}
+
 /* ---------- Full Accounting Dataset Builder ---------- */
 
 export function buildAccountingDataset(
