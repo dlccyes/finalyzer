@@ -898,6 +898,103 @@ describe("generalized custom transaction groups", () => {
     const liveInfo = currentInfoFromDb(migrateEquityAccounts(db), "USD");
     assert.equal(liveInfo.netWorth?.value, 12_000);
   });
+
+  it("treats account hidden status as UI-only in Net Worth history and balance totals", () => {
+    const db = createEmptyDb(1000);
+    const bankGroupId = db.accounts.find((a) => a.id === "acc_checking")!.groupId;
+    const cardGroupId = db.accounts.find((a) => a.id === "acc_card")!.groupId;
+    db.accounts = [
+      {
+        id: "acc_chk",
+        groupId: bankGroupId,
+        name: "Checking",
+        currencyId: "cur_usd",
+        openingBalance: 10_000,
+        status: "active",
+        order: 0,
+        updatedAt: 1000,
+      },
+      {
+        id: "acc_old_cc",
+        groupId: cardGroupId,
+        name: "Old Amex (Hidden)",
+        currencyId: "cur_usd",
+        openingBalance: 0,
+        status: "hidden",
+        order: 1,
+        updatedAt: 1000,
+      },
+      {
+        id: "acc_hidden_wallet",
+        groupId: bankGroupId,
+        name: "Hidden Wallet",
+        currencyId: "cur_usd",
+        openingBalance: 250,
+        status: "hidden",
+        order: 2,
+        updatedAt: 1000,
+      },
+      {
+        id: "acc_deleted",
+        groupId: bankGroupId,
+        name: "Deleted Acc",
+        currencyId: "cur_usd",
+        openingBalance: 9_999,
+        status: "deleted",
+        order: 3,
+        updatedAt: 1000,
+      },
+    ];
+    // Dec 2025: spend $1,500 on Old Amex; Jan 2026: pay it off from Checking and hide card
+    db.transactions.push(
+      {
+        id: "tx_spend",
+        date: "2025-12-15",
+        timestamp: Date.parse("2025-12-15T12:00:00Z"),
+        type: "expense",
+        amount: 1_500,
+        amountMain: 1_500,
+        currencyIso: "USD",
+        accountId: "acc_old_cc",
+        note: "Holiday spend",
+        memo: "",
+        updatedAt: 1000,
+      },
+      {
+        id: "tx_pay",
+        date: "2026-01-10",
+        timestamp: Date.parse("2026-01-10T12:00:00Z"),
+        type: "transfer",
+        amount: 1_500,
+        amountMain: 1_500,
+        currencyIso: "USD",
+        accountId: "acc_chk",
+        toAccountId: "acc_old_cc",
+        note: "Pay off old card",
+        memo: "",
+        updatedAt: 1000,
+      },
+    );
+
+    // Balances: hidden accounts omitted from default items (UI), but included in totals!
+    const vis = computeBalances(db, false);
+    assert.deepEqual(vis.items.map((i) => i.account.id), ["acc_chk"]);
+    assert.equal(vis.totalAssetsMain, 8_750);
+    assert.equal(vis.totalLiabilitiesMain, 0);
+    assert.equal(vis.netMain, 8_750);
+    const all = computeBalances(db, true);
+    assert.equal(all.netMain, 8_750);
+    assert.equal(all.items.some((i) => i.account.id === "acc_deleted"), false);
+
+    // Net Worth history: 2025-12 includes Old Amex (-1,500) so paying it off in 2026-01 is NW-neutral (8,750 -> 8,750)
+    const nw = buildNetWorthSeries(db)!;
+    const iDec = nw.months.findIndex((m) => m.m === "2025-12");
+    const iJan = nw.months.findIndex((m) => m.m === "2026-01");
+    const totalAt = (idx: number) => nw.accounts.reduce((s, a) => s + (a.values[idx] || 0), 0);
+    assert.equal(totalAt(iDec), 8_750);
+    assert.equal(totalAt(iJan), 8_750);
+    assert.equal(nw.accounts.some((a) => a.id === "acc_deleted"), false);
+  });
 });
 
 describe("credit card credit tracker", () => {

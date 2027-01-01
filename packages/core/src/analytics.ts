@@ -948,7 +948,7 @@ export function buildAccountingDataset(
 export function buildNetWorthSeries(db: FinDb): NetWorthSeries | null {
   const curById = new Map(db.currencies.filter((c) => !c.deletedAt).map((c) => [c.id, c]));
   const grpById = new Map(db.assetGroups.filter((g) => !g.deletedAt).map((g) => [g.id, g]));
-  const liveLedgerAccs = db.accounts.filter((a) => !a.deletedAt);
+  const liveLedgerAccs = db.accounts.filter((a) => !a.deletedAt && a.status !== "deleted");
   const accById = new Map(liveLedgerAccs.map((a) => [a.id, a]));
 
   // Equity accounts are valued by snapshots below, not by their cash balance alone
@@ -959,9 +959,9 @@ export function buildNetWorthSeries(db: FinDb): NetWorthSeries | null {
     return g?.type === "debit" && Boolean(a.linkedAccountId);
   };
 
-  // Eligible active non-equity, non-debit-rolled ledger accounts
+  // Eligible non-deleted, non-equity, non-debit-rolled ledger accounts (hidden is UI-only)
   const includedLedgerAccs = liveLedgerAccs.filter(
-    (a) => a.status === "active" && grpById.has(a.groupId) && !equityIds.has(a.id) && !isDebitRolled(a),
+    (a) => grpById.has(a.groupId) && !equityIds.has(a.id) && !isDebitRolled(a),
   );
   const includedLedgerSet = new Set(includedLedgerAccs.map((a) => a.id));
 

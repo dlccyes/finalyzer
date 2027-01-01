@@ -114,7 +114,8 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
   useBackHandler(() => setManageOwnersOpen(false), manageOwnersOpen);
   useBackHandler(() => setBatchOpen(false), batchOpen);
 
-  const balances = useMemo(() => computeBalances(db, showHidden), [db, showHidden]);
+  const allBalances = useMemo(() => computeBalances(db, true), [db]);
+  const balances = useMemo(() => (showHidden ? allBalances : computeBalances(db, false)), [db, showHidden, allBalances]);
   const liveGroups = useMemo(
     () => db.assetGroups.filter((g) => !g.deletedAt).sort((a, b) => a.order - b.order),
     [db.assetGroups],
@@ -169,22 +170,21 @@ export function AccountsScreen({ db }: AccountsScreenProps) {
   const accountTotals = useMemo(() => {
     if (accOwnerFilter === "all") {
       return {
-        assets: balances.totalAssetsMain,
-        liabilities: balances.totalLiabilitiesMain,
-        net: balances.netMain,
+        assets: allBalances.totalAssetsMain,
+        liabilities: allBalances.totalLiabilitiesMain,
+        net: allBalances.netMain,
       };
     }
     let assets = 0;
     let liabilities = 0;
-    for (const grp of groupedBalances) {
-      for (const item of grp.items) {
-        if (item.isDebitRolled) continue;
-        if (item.totalMain >= 0) assets += item.totalMain;
-        else liabilities += Math.abs(item.totalMain);
-      }
+    for (const item of allBalances.items) {
+      if (!item.group || item.isDebitRolled) continue;
+      if (resolveAccountOwner(item.account, liveOwners).id !== accOwnerFilter) continue;
+      if (item.totalMain >= 0) assets += item.totalMain;
+      else liabilities += Math.abs(item.totalMain);
     }
     return { assets, liabilities, net: assets - liabilities };
-  }, [accOwnerFilter, balances, groupedBalances]);
+  }, [accOwnerFilter, allBalances, liveOwners]);
 
   const openAccountEditor = (acc: Account | "new", prefillGroupId?: string) => {
     if (acc === "new") {

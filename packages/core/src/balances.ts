@@ -63,7 +63,7 @@ const r2 = (v: number) => Math.round(v * 100) / 100;
 export function computeBalances(db: FinDb, includeAll = false): BalancesSummary {
   const curById = new Map(db.currencies.filter((c) => !c.deletedAt).map((c) => [c.id, c]));
   const grpById = new Map(db.assetGroups.filter((g) => !g.deletedAt).map((g) => [g.id, g]));
-  const accs = db.accounts.filter((a) => !a.deletedAt);
+  const accs = db.accounts.filter((a) => !a.deletedAt && a.status !== "deleted");
   const accById = new Map(accs.map((a) => [a.id, a]));
 
   const equityIds = equityAccountIds(db);
@@ -128,7 +128,7 @@ export function computeBalances(db: FinDb, includeAll = false): BalancesSummary 
 
   for (const a of sorted) {
     const g = grpById.get(a.groupId);
-    if (!includeAll && (a.status !== "active" || !g)) continue;
+    if (!g && !includeAll) continue;
     const cur = curById.get(a.currencyId);
     const debit = isDebitRolled(a);
     const bal = r2((ownBal.get(a.id) ?? 0) + (debit ? 0 : (rolledInto.get(a.id) ?? 0)));
@@ -136,10 +136,13 @@ export function computeBalances(db: FinDb, includeAll = false): BalancesSummary 
     const equity = positions.get(a.id);
     const totalMain = equity ? r2(equity.total * (cur?.rateToMain ?? 1)) : balMain;
 
-    if (a.status === "active" && !debit) {
+    // Hidden vs active is purely UI visibility; totals always include all live non-deleted accounts.
+    if (g && !debit) {
       if (totalMain >= 0) totalAssetsMain += totalMain;
       else totalLiabilitiesMain += Math.abs(totalMain);
     }
+
+    if (!includeAll && a.status !== "active") continue;
 
     const linkedAcc = debit && a.linkedAccountId ? accById.get(a.linkedAccountId) : undefined;
     const linkedCur = linkedAcc ? curById.get(linkedAcc.currencyId) : undefined;
@@ -191,7 +194,7 @@ export function accountBalanceSeries(db: FinDb, accountId: string): Array<{ date
 export function computeAccountRunningBalances(db: FinDb, accountId: string): AccountTxBalanceRow[] {
   const curById = new Map(db.currencies.filter((c) => !c.deletedAt).map((c) => [c.id, c]));
   const grpById = new Map(db.assetGroups.filter((g) => !g.deletedAt).map((g) => [g.id, g]));
-  const accs = db.accounts.filter((a) => !a.deletedAt);
+  const accs = db.accounts.filter((a) => !a.deletedAt && a.status !== "deleted");
   const accById = new Map(accs.map((a) => [a.id, a]));
 
   const target = accById.get(accountId);
