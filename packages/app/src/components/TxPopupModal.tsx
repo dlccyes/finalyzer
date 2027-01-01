@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { X, Search } from "lucide-react";
-import type { LedgerRow } from "@finalyzer/core";
-import { usd } from "../utils/format";
+import { centsPerPoint, summarizePoints, type LedgerRow } from "@finalyzer/core";
+import { fmtPointsSubtext, usd } from "../utils/format";
 import { useBackHandler } from "../utils/backStack";
 
 interface TxPopupModalProps {
@@ -48,6 +48,8 @@ export function TxPopupModal({ title, subtitle, rows, onClose, onEditTx }: TxPop
   }, [rows, query, sortKey, sortDir]);
 
   const total = useMemo(() => shown.reduce((s, r) => s + r.amount, 0), [shown]);
+  const shownPoints = useMemo(() => summarizePoints(shown), [shown]);
+  const shownPointsText = fmtPointsSubtext(shownPoints.points, shownPoints.cpp);
 
   const toggleSort = (k: SortKey) => {
     if (k === sortKey) setSortDir((d) => (d === 1 ? -1 : 1));
@@ -83,6 +85,7 @@ export function TxPopupModal({ title, subtitle, rows, onClose, onEditTx }: TxPop
           <span className="muted-sm txm-count">
             {shown.length}
             {shown.length !== rows.length ? ` of ${rows.length}` : ""} · <strong>{usd(total)}</strong>
+            {shownPointsText ? ` · ${shownPointsText}` : ""}
           </span>
         </div>
 
@@ -115,7 +118,14 @@ export function TxPopupModal({ title, subtitle, rows, onClose, onEditTx }: TxPop
                     <td>{catOf(r)}</td>
                     <td>{r.note || "—"}</td>
                     <td className="muted-sm">{r.account}</td>
-                    <td className="num mono">{usd(r.amount)}</td>
+                    <td className="num mono">
+                      <div>{usd(r.amount)}</div>
+                      {r.points ? (
+                        <div className="mm-tx-native tabular">
+                          {fmtPointsSubtext(r.points, centsPerPoint(r.points, r.pointsCashPrice, r.amount))}
+                        </div>
+                      ) : null}
+                    </td>
                   </tr>
                 ))
               )}

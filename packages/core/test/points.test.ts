@@ -1,6 +1,15 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { centsPerPoint, computePointsStats, transactionCpp, type Transaction } from "../src/index";
+import {
+  aggregateRows,
+  buildAccountingDataset,
+  centsPerPoint,
+  computePointsStats,
+  createEmptyDb,
+  summarizePoints,
+  transactionCpp,
+  type Transaction,
+} from "../src/index";
 
 describe("cents per point", () => {
   it("values points at the cash price minus what was still paid", () => {
@@ -42,5 +51,60 @@ describe("points stats", () => {
   it("filters by year", () => {
     const s = computePointsStats({ transactions }, "2025");
     assert.deepEqual([s.count, s.points, s.cpp], [1, 10000, 1]);
+  });
+
+  it("summarizes points across ledger rows and propagates them through accounting aggregates", () => {
+    const db = createEmptyDb(1000);
+    db.categories.push(
+      { id: "cat_trv", type: "expense", name: "Travel", order: 10, updatedAt: 1000 },
+      { id: "cat_trv_air", type: "expense", parentId: "cat_trv", name: "Flights", order: 0, updatedAt: 1000 },
+      { id: "cat_trv_htl", type: "expense", parentId: "cat_trv", name: "Hotel", order: 1, updatedAt: 1000 },
+    );
+    db.transactions.push(
+      {
+        id: "p1",
+        date: "2026-05-01",
+        timestamp: 1000,
+        type: "expense",
+        amount: 50,
+        amountMain: 50,
+        currencyIso: "USD",
+        accountId: "acc_checking",
+        categoryId: "cat_trv_air",
+        points: 15000,
+        pointsCashPrice: 275,
+        note: "Flight",
+        memo: "",
+        updatedAt: 1000,
+      },
+      {
+        id: "p2",
+        date: "2026-05-02",
+        timestamp: 2000,
+        type: "expense",
+        amount: 0,
+        amountMain: 0,
+        currencyIso: "USD",
+        accountId: "acc_checking",
+        categoryId: "cat_trv_htl",
+        points: 20000,
+        pointsCashPrice: 300,
+        note: "Hotel on points",
+        memo: "",
+        updatedAt: 1000,
+      },
+    );
+
+    const ds = buildAccountingDataset(db, { includeTms: false });
+    const agg = aggregateRows(ds.personalRows, ["2026-05-01", "2026-05-31"]);
+    assert.deepEqual(agg.points, { count: 2, points: 35000, value: 525, cpp: 1.5 });
+    const travel = agg.spend.find((c) => c.name === "Travel");
+    assert.ok(travel);
+    assert.deepEqual(travel.points, { count: 2, points: 35000, value: 525, cpp: 1.5 });
+    const hotel = travel.subs.find((s) => s.name === "Hotel");
+    assert.ok(hotel);
+    assert.equal(hotel.total, 0);
+    assert.deepEqual(hotel.points, { count: 1, points: 20000, value: 300, cpp: 1.5 });
+    assert.deepEqual(summarizePoints(ds.personalRows), agg.points);
   });
 });

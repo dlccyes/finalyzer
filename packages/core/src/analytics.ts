@@ -1,4 +1,5 @@
 import { categoryIdsWithRole } from "./category-roles";
+import { summarizePoints, type PointsTotals } from "./points";
 import {
   buildEquityMoves,
   equityAccountIds,
@@ -42,6 +43,8 @@ export interface LedgerRow {
   note: string;
   group: TxGroup;
   opening?: boolean;
+  points?: number | null;
+  pointsCashPrice?: number | null;
 }
 
 export interface DepositRow {
@@ -57,12 +60,14 @@ export interface CategorySubNode {
   name: string;
   total: number;
   n: number;
+  points: PointsTotals;
 }
 
 export interface CategoryTreeNode {
   name: string;
   total: number;
   n: number;
+  points: PointsTotals;
   subs: CategorySubNode[];
 }
 
@@ -71,6 +76,7 @@ export interface PeriodAggregate {
   expense: number;
   nIncome: number;
   nExpense: number;
+  points: PointsTotals;
   spend: CategoryTreeNode[];
   incomeTree: CategoryTreeNode[];
   refunds: { n: number; total: number };
@@ -535,34 +541,43 @@ export function netWorthGroup(nonPrimaryOwnerName: string | null, acc: Account):
 export function treeFromRows(rows: LedgerRow[]): CategoryTreeNode[] {
   const cats = new Map<
     string,
-    { name: string; total: number; n: number; subs: Map<string, CategorySubNode> }
+    {
+      name: string;
+      total: number;
+      n: number;
+      rows: LedgerRow[];
+      subs: Map<string, { name: string; total: number; n: number; rows: LedgerRow[] }>;
+    }
   >();
   for (const row of rows) {
     let c = cats.get(row.category);
     if (!c) {
-      c = { name: row.category, total: 0, n: 0, subs: new Map() };
+      c = { name: row.category, total: 0, n: 0, rows: [], subs: new Map() };
       cats.set(row.category, c);
     }
     c.total += row.amount;
     c.n += 1;
+    c.rows.push(row);
     let s = c.subs.get(row.subcategory);
     if (!s) {
-      s = { name: row.subcategory, total: 0, n: 0 };
+      s = { name: row.subcategory, total: 0, n: 0, rows: [] };
       c.subs.set(row.subcategory, s);
     }
     s.total += row.amount;
     s.n += 1;
+    s.rows.push(row);
   }
   return [...cats.values()]
     .map((c) => ({
       name: c.name,
       total: r2(c.total),
       n: c.n,
+      points: summarizePoints(c.rows),
       subs: [...c.subs.values()]
-        .map((s) => ({ ...s, total: r2(s.total) }))
-        .sort((a, b) => b.total - a.total),
+        .map((s) => ({ name: s.name, total: r2(s.total), n: s.n, points: summarizePoints(s.rows) }))
+        .sort((a, b) => b.total - a.total || b.points.points - a.points.points),
     }))
-    .sort((a, b) => b.total - a.total);
+    .sort((a, b) => b.total - a.total || b.points.points - a.points.points);
 }
 
 export function aggregateRows(rows: LedgerRow[], range?: DateRange): PeriodAggregate {
@@ -577,10 +592,14 @@ export function aggregateRows(rows: LedgerRow[], range?: DateRange): PeriodAggre
     expense: r2(exp.reduce((s, x) => s + x.amount, 0)),
     nIncome: inc.length,
     nExpense: exp.length,
+    points: summarizePoints(exp),
     spend: treeFromRows(exp),
     incomeTree: treeFromRows(inc),
     refunds: { n: refunds.length, total: r2(refunds.reduce((s, x) => s + x.amount, 0)) },
-    topExpenses: [...exp].filter((x) => x.amount > 0).sort((a, b) => b.amount - a.amount).slice(0, 10),
+    topExpenses: [...exp]
+      .filter((x) => x.amount > 0 || Boolean(x.points))
+      .sort((a, b) => b.amount - a.amount || (b.points ?? 0) - (a.points ?? 0))
+      .slice(0, 10),
     topIncome: [...inc].filter((x) => x.amount > 0).sort((a, b) => b.amount - a.amount).slice(0, 10),
   };
 }
@@ -788,6 +807,8 @@ export function buildAccountingDataset(
       account,
       note: tx.note || "",
       group,
+      ...(tx.points ? { points: tx.points } : {}),
+      ...(tx.pointsCashPrice != null ? { pointsCashPrice: tx.pointsCashPrice } : {}),
     });
   }
 

@@ -4,6 +4,7 @@ import {
   addDaysIso,
   aggregateRows,
   buildAccountingDataset,
+  centsPerPoint,
   clipAccountingTimeline,
   DEFAULT_GROUP_ID,
   filterLedgerRows,
@@ -11,6 +12,7 @@ import {
   isSameCategoryFilter,
   matchesCategoryFilter,
   resolveAccountingWindow,
+  summarizePoints,
   toggleCategoryFilter,
   type CategoryFilter,
   type CategoryTreeNode,
@@ -19,6 +21,7 @@ import {
   type LedgerRow,
   type MonthSpan,
   type PeriodPreset,
+  type PointsTotals,
   type Transaction,
   type TxGroup,
   type YearSpan,
@@ -27,7 +30,7 @@ import { EChart, cssVar } from "../components/EChart";
 import { PillSelector } from "../components/PickerSheet";
 import { TxPopupModal } from "../components/TxPopupModal";
 import { TransactionSheet } from "../components/TransactionSheet";
-import { fmtDay, fmtFullDay, fmtMonth, fmtWeek, pct, shortMoney, usd } from "../utils/format";
+import { fmtDay, fmtFullDay, fmtMonth, fmtPoints, fmtPointsSubtext, fmtWeek, pct, shortMoney, usd } from "../utils/format";
 
 interface AccountingScreenProps {
   db: FinDb;
@@ -54,6 +57,7 @@ interface PieSliceItem {
   label: string;
   total: number;
   n: number;
+  points: PointsTotals;
   category: string;
   subcategory?: string;
 }
@@ -67,6 +71,8 @@ function foldSlices(
   items: PieSliceItem[],
   rankOrder: string[],
   otherNoun: string,
+  baseRows: LedgerRow[],
+  kind: "spend" | "income",
 ): PieSlice[] {
   const maxSlices = PALETTE.length;
   const sorted = [...items].filter((x) => x.total > 0).sort((a, b) => b.total - a.total);
@@ -91,6 +97,11 @@ function foldSlices(
   }));
 
   if (!rest.length) return head;
+  const otherFilter: CategoryFilter = {
+    kind,
+    category: "__other",
+    folded: rest.map((f) => ({ category: f.category, subcategory: f.subcategory })),
+  };
   return [
     ...head,
     {
@@ -99,6 +110,7 @@ function foldSlices(
       label: `Other (${rest.length} ${otherNoun})`,
       total: Math.round(rest.reduce((s, x) => s + x.total, 0) * 100) / 100,
       n: rest.reduce((s, x) => s + x.n, 0),
+      points: summarizePoints(baseRows.filter((r) => matchesCategoryFilter(r, otherFilter))),
       color: OTHER_COLOR,
       folded: rest,
     },
@@ -160,6 +172,7 @@ function ExplorerPanel({
         label: c.name,
         total: c.total,
         n: c.n,
+        points: c.points,
         category: c.name,
         subcategory: undefined as string | undefined,
         cat: c,
@@ -171,15 +184,21 @@ function ExplorerPanel({
         label: s.name === "no subcategory" ? `${c.name} (no sub)` : `${c.name} › ${s.name}`,
         total: s.total,
         n: s.n,
+        points: s.points,
         category: c.name,
         subcategory: s.name,
       })),
     );
   }, [tree, level]);
 
+  const baseRangeRows = useMemo(
+    () => rows.filter((r) => r.kind === txKind && r.date >= range[0] && r.date <= range[1]),
+    [rows, txKind, range],
+  );
+
   const slices = useMemo(
-    () => foldSlices(items, rankOrder, level === "category" ? "categories" : "subcategories"),
-    [items, rankOrder, level],
+    () => foldSlices(items, rankOrder, level === "category" ? "categories" : "subcategories", baseRangeRows, kind),
+    [items, rankOrder, level, baseRangeRows, kind],
   );
 
   const sliceToFilter = (s: PieSlice): CategoryFilter =>
@@ -259,18 +278,28 @@ function ExplorerPanel({
   }, [slices, activeFilter, level]);
 
   const matchingRows = useMemo(() => {
-    const base = rows.filter((r) => r.kind === txKind && r.date >= range[0] && r.date <= range[1]);
-    if (!activeFilter) return base;
-    return base.filter((r) => matchesCategoryFilter(r, activeFilter));
-  }, [rows, txKind, range, activeFilter]);
+    if (!activeFilter) return baseRangeRows;
+    return baseRangeRows.filter((r) => matchesCategoryFilter(r, activeFilter));
+  }, [baseRangeRows, activeFilter]);
 
   const detailTotal = useMemo(
     () => (activeFilter ? Math.round(matchingRows.reduce((s, r) => s + r.amount, 0) * 100) / 100 : totalVal),
     [activeFilter, matchingRows, totalVal],
   );
 
+  const detailPoints = useMemo(
+    () => (isSpend ? summarizePoints(matchingRows) : { count: 0, points: 0, value: 0, cpp: null }),
+    [isSpend, matchingRows],
+  );
+  const detailPointsText = fmtPointsSubtext(detailPoints.points, detailPoints.cpp);
+  const totalPointsText = isSpend ? fmtPointsSubtext(agg.points.points, agg.points.cpp) : null;
+
   const top3 = useMemo(
-    () => [...matchingRows].filter((r) => r.amount > 0).sort((a, b) => b.amount - a.amount).slice(0, 3),
+    () =>
+      [...matchingRows]
+        .filter((r) => r.amount > 0 || Boolean(r.points))
+        .sort((a, b) => b.amount - a.amount || (b.points ?? 0) - (a.points ?? 0))
+        .slice(0, 3),
     [matchingRows],
   );
 
@@ -296,6 +325,7 @@ function ExplorerPanel({
           <p className="muted-sm">
             <strong>{usd(totalVal)}</strong> · {totalCount} {totalCount === 1 ? "entry" : "entries"}
             {isSpend && agg.refunds.n > 0 ? ` (${agg.refunds.n} refunds)` : ""}
+            {totalPointsText ? ` · ${totalPointsText}` : ""}
           </p>
         </div>
         <div className="control-pair">
@@ -389,7 +419,14 @@ function ExplorerPanel({
                           {p >= 0.5 ? `${p.toFixed(0)}%` : "<1%"}
                         </span>
                         <span className="leg-name">{s.label}</span>
-                        <span className="leg-amt mono">{usd(s.total)}</span>
+                        <span className="amt-stack tabular">
+                          <span className="leg-amt mono">{usd(s.total)}</span>
+                          {s.points.points > 0 && (
+                            <span className="mm-tx-native">
+                              {fmtPointsSubtext(s.points.points, s.points.cpp)}
+                            </span>
+                          )}
+                        </span>
                       </button>
                     </li>
                   );
@@ -401,7 +438,10 @@ function ExplorerPanel({
               <div className="detail-head">
                 <div className="detail-head-title">
                   <strong>{activeFilterText ?? `All ${noun}`}</strong>
-                  <span className="muted-sm mono">{usd(detailTotal)}</span>
+                  <span className="amt-stack tabular">
+                    <span className="muted-sm mono">{usd(detailTotal)}</span>
+                    {detailPointsText && <span className="mm-tx-native">{detailPointsText}</span>}
+                  </span>
                 </div>
                 {activeFilter && (
                   <button
@@ -424,6 +464,7 @@ function ExplorerPanel({
                       subcategory: s.name,
                     };
                     const isSubActive = isSameCategoryFilter(activeFilter, subTarget);
+                    const subPts = fmtPointsSubtext(s.points.points, s.points.cpp);
                     return (
                       <button
                         key={s.name}
@@ -435,7 +476,10 @@ function ExplorerPanel({
                         <span>
                           {s.name} ({s.n})
                         </span>
-                        <span className="mono">{usd(s.total)}</span>
+                        <span className="amt-stack tabular">
+                          <span className="mono">{usd(s.total)}</span>
+                          {subPts && <span className="mm-tx-native">{subPts}</span>}
+                        </span>
                       </button>
                     );
                   })}
@@ -445,25 +489,31 @@ function ExplorerPanel({
               {activeOtherSlice?.folded && activeOtherSlice.folded.length > 0 && (
                 <div className="mini-subs">
                   <div className="eyebrow">Included in Other (tap to filter)</div>
-                  {activeOtherSlice.folded.map((f) => (
-                    <button
-                      key={f.key}
-                      type="button"
-                      className="mini-sub-btn"
-                      onClick={() =>
-                        onToggleFilter({
-                          kind,
-                          category: f.category,
-                          subcategory: f.subcategory,
-                        })
-                      }
-                    >
-                      <span>
-                        {f.label} ({f.n})
-                      </span>
-                      <span className="mono">{usd(f.total)}</span>
-                    </button>
-                  ))}
+                  {activeOtherSlice.folded.map((f) => {
+                    const fPts = fmtPointsSubtext(f.points.points, f.points.cpp);
+                    return (
+                      <button
+                        key={f.key}
+                        type="button"
+                        className="mini-sub-btn"
+                        onClick={() =>
+                          onToggleFilter({
+                            kind,
+                            category: f.category,
+                            subcategory: f.subcategory,
+                          })
+                        }
+                      >
+                        <span>
+                          {f.label} ({f.n})
+                        </span>
+                        <span className="amt-stack tabular">
+                          <span className="mono">{usd(f.total)}</span>
+                          {fPts && <span className="mm-tx-native">{fPts}</span>}
+                        </span>
+                      </button>
+                    );
+                  })}
                 </div>
               )}
 
@@ -473,13 +523,21 @@ function ExplorerPanel({
                   <p className="muted-sm">None</p>
                 ) : (
                   <ol className="top3-list">
-                    {top3.map((r) => (
-                      <li key={r.id}>
-                        <span className="muted-sm mono">{fmtDay(r.date)}</span>
-                        <span className="top3-note">{r.note || r.subcategory}</span>
-                        <span className="mono">{usd(r.amount)}</span>
-                      </li>
-                    ))}
+                    {top3.map((r) => {
+                      const rowPts = r.points
+                        ? fmtPointsSubtext(r.points, centsPerPoint(r.points, r.pointsCashPrice, r.amount))
+                        : null;
+                      return (
+                        <li key={r.id}>
+                          <span className="muted-sm mono">{fmtDay(r.date)}</span>
+                          <span className="top3-note">{r.note || r.subcategory}</span>
+                          <span className="amt-stack tabular">
+                            <span className="mono">{usd(r.amount)}</span>
+                            {rowPts && <span className="mm-tx-native">{rowPts}</span>}
+                          </span>
+                        </li>
+                      );
+                    })}
                   </ol>
                 )}
               </div>
@@ -553,7 +611,14 @@ function ExplorerPanel({
                       style={{ width: `${Math.max(0, (it.total / maxItem) * 100)}%` }}
                     />
                   </span>
-                  <span className="mono">{usd(it.total, 0)}</span>
+                  <span className="amt-stack tabular">
+                    <span className="mono">{usd(it.total, 0)}</span>
+                    {it.points.points > 0 && (
+                      <span className="mm-tx-native">
+                        {fmtPointsSubtext(it.points.points, it.points.cpp)}
+                      </span>
+                    )}
+                  </span>
                   <span className="muted-sm">{share >= 0.5 ? `${share.toFixed(0)}%` : ""}</span>
                 </button>
                 {isOpen && (
@@ -567,6 +632,7 @@ function ExplorerPanel({
                             subcategory: s.name,
                           };
                           const isSubActive = isSameCategoryFilter(activeFilter, subTarget);
+                          const subPts = fmtPointsSubtext(s.points.points, s.points.cpp);
                           return (
                             <button
                               key={s.name}
@@ -578,7 +644,10 @@ function ExplorerPanel({
                               <span>
                                 {s.name} ({s.n})
                               </span>
-                              <span className="mono">{usd(s.total)}</span>
+                              <span className="amt-stack tabular">
+                                <span className="mono">{usd(s.total)}</span>
+                                {subPts && <span className="mm-tx-native">{subPts}</span>}
+                              </span>
                             </button>
                           );
                         })}
@@ -745,7 +814,7 @@ export function AccountingScreen({ db }: AccountingScreenProps) {
 
   // Bar chart builder
   const buildBarOption = (
-    rows: Array<{ key: string; label: string; title: string; inc: number; spend: number }>,
+    rows: Array<{ key: string; label: string; title: string; inc: number; spend: number; points: PointsTotals }>,
     selectedKey: string | null | undefined,
   ): EChartsCoreOption => {
     const incomeColor = cssVar("--income") || "#20c997";
@@ -774,7 +843,8 @@ export function AccountingScreen({ db }: AccountingScreenProps) {
             const d = rows[ps[0]?.dataIndex ?? 0];
             if (!d) return "";
             const val = isSpend ? d.spend : d.inc;
-            return `<b>${d.title}</b><br/>${seriesName}: ${usd(val)}`;
+            const ptsText = isSpend ? fmtPointsSubtext(d.points.points, d.points.cpp) : null;
+            return `<b>${d.title}</b><br/>${seriesName}: ${usd(val)}${ptsText ? `<br/>Points: ${ptsText}` : ""}`;
           },
         },
         xAxis: {
@@ -822,7 +892,8 @@ export function AccountingScreen({ db }: AccountingScreenProps) {
         formatter: (ps: Array<{ dataIndex: number }>) => {
           const d = rows[ps[0]?.dataIndex ?? 0];
           if (!d) return "";
-          return `<b>${d.title}</b><br/>Income: ${usd(d.inc)}<br/>Spending: ${usd(d.spend)}<br/>Net: ${usd(d.inc - d.spend)}`;
+          const ptsText = fmtPointsSubtext(d.points.points, d.points.cpp);
+          return `<b>${d.title}</b><br/>Income: ${usd(d.inc)}<br/>Spending: ${usd(d.spend)}${ptsText ? `<br/>Points: ${ptsText}` : ""}<br/>Net: ${usd(d.inc - d.spend)}`;
         },
       },
       xAxis: {
@@ -872,7 +943,7 @@ export function AccountingScreen({ db }: AccountingScreenProps) {
     if (multiYear) {
       return clipped.years.map((y) => {
         const a = aggregateRows(filteredRows, [y.start, y.end]);
-        return { key: y.y, label: y.y, title: y.y, inc: a.income, spend: a.expense, year: y };
+        return { key: y.y, label: y.y, title: y.y, inc: a.income, spend: a.expense, points: a.points, year: y };
       });
     }
     return clipped.months.map((m) => {
@@ -883,6 +954,7 @@ export function AccountingScreen({ db }: AccountingScreenProps) {
         title: fmtMonth(m.m),
         inc: a.income,
         spend: a.expense,
+        points: a.points,
         month: m,
       };
     });
@@ -900,6 +972,7 @@ export function AccountingScreen({ db }: AccountingScreenProps) {
           title: fmtMonth(m.m),
           inc: a.income,
           spend: a.expense,
+          points: a.points,
           month: m,
         };
       });
@@ -909,18 +982,33 @@ export function AccountingScreen({ db }: AccountingScreenProps) {
     if (!selMonth) return [];
     return selMonth.weeks.map((w) => {
       const a = aggregateRows(filteredRows, w);
-      return { key: w[0], label: fmtWeek(w), title: `${fmtWeek(w)}, ${w[0].slice(0, 4)}`, inc: a.income, spend: a.expense, week: w };
+      return {
+        key: w[0],
+        label: fmtWeek(w),
+        title: `${fmtWeek(w)}, ${w[0].slice(0, 4)}`,
+        inc: a.income,
+        spend: a.expense,
+        points: a.points,
+        week: w,
+      };
     });
   }, [selMonth, filteredRows]);
 
   const daysInSelWeek = useMemo(() => {
     if (!selWeek) return [];
-    const list: Array<{ key: string; label: string; title: string; inc: number; spend: number }> = [];
+    const list: Array<{ key: string; label: string; title: string; inc: number; spend: number; points: PointsTotals }> = [];
     for (let d = selWeek[0]; d <= selWeek[1]; d = addDaysIso(d, 1)) {
       const a = aggregateRows(filteredRows, [d, d]);
       const dt = new Date(`${d}T00:00:00Z`);
       const wd = dt.toLocaleString("en-US", { timeZone: "UTC", weekday: "short" });
-      list.push({ key: d, label: `${wd} ${dt.getUTCDate()}`, title: fmtFullDay(d), inc: a.income, spend: a.expense });
+      list.push({
+        key: d,
+        label: `${wd} ${dt.getUTCDate()}`,
+        title: fmtFullDay(d),
+        inc: a.income,
+        spend: a.expense,
+        points: a.points,
+      });
     }
     return list;
   }, [selWeek, filteredRows]);
@@ -1142,6 +1230,11 @@ export function AccountingScreen({ db }: AccountingScreenProps) {
           <div className="kpi-tile">
             <span className="eyebrow">{filteredIsSpend ? "Filtered Spending" : "Filtered Income"}</span>
             <span className={`kpi-val ${filteredIsSpend ? "amt-exp" : "amt-inc"}`}>{usd(filteredVal, 0)}</span>
+            {filteredIsSpend && curAgg.points.points > 0 && (
+              <span className="mm-tx-native tabular">
+                {fmtPointsSubtext(curAgg.points.points, curAgg.points.cpp)}
+              </span>
+            )}
             <span className="muted-sm">
               {filteredCount} {filteredCount === 1 ? "entry" : "entries"}
               {filteredIsSpend && curAgg.refunds.n ? ` (${curAgg.refunds.n} refunds)` : ""}
@@ -1168,11 +1261,24 @@ export function AccountingScreen({ db }: AccountingScreenProps) {
               <span className="muted-sm">
                 {usd(filteredTopSub.total, 0)} · {Math.round(pct(filteredTopSub.total, filteredVal))}%
               </span>
+              {filteredTopSub.points.points > 0 && (
+                <span className="mm-tx-native tabular">
+                  {fmtPointsSubtext(filteredTopSub.points.points, filteredTopSub.points.cpp)}
+                </span>
+              )}
             </div>
           ) : (
             <div className="kpi-tile">
               <span className="eyebrow">Largest Entry</span>
               <span className="kpi-val">{filteredTopEntry ? usd(filteredTopEntry.amount, 0) : "—"}</span>
+              {filteredTopEntry?.points ? (
+                <span className="mm-tx-native tabular">
+                  {fmtPointsSubtext(
+                    filteredTopEntry.points,
+                    centsPerPoint(filteredTopEntry.points, filteredTopEntry.pointsCashPrice, filteredTopEntry.amount),
+                  )}
+                </span>
+              ) : null}
               <span className="muted-sm">
                 {filteredTopEntry
                   ? `${fmtDay(filteredTopEntry.date)}${filteredTopEntry.note ? ` · ${filteredTopEntry.note}` : ""}`
@@ -1191,6 +1297,11 @@ export function AccountingScreen({ db }: AccountingScreenProps) {
           <div className="kpi-tile">
             <span className="eyebrow">Spending</span>
             <span className="kpi-val amt-exp">{usd(curAgg.expense, 0)}</span>
+            {curAgg.points.points > 0 && (
+              <span className="mm-tx-native tabular">
+                {fmtPointsSubtext(curAgg.points.points, curAgg.points.cpp)}
+              </span>
+            )}
             <span className="muted-sm">
               {curAgg.nExpense} entries{curAgg.refunds.n ? ` (${curAgg.refunds.n} refunds)` : ""}
             </span>
@@ -1208,6 +1319,11 @@ export function AccountingScreen({ db }: AccountingScreenProps) {
             <span className="muted-sm">
               {topCat ? `${usd(topCat.total, 0)} · ${Math.round(pct(topCat.total, curAgg.expense))}%` : ""}
             </span>
+            {topCat && topCat.points.points > 0 && (
+              <span className="mm-tx-native tabular">
+                {fmtPointsSubtext(topCat.points.points, topCat.points.cpp)}
+              </span>
+            )}
           </div>
         </div>
       )}
@@ -1397,26 +1513,30 @@ export function AccountingScreen({ db }: AccountingScreenProps) {
               <tbody>
                 <tr className="total-row">
                   <td><strong>Total</strong></td>
-                  {cmpTableData.totals.map((v, yi) => (
-                    <td
-                      key={cmpYears[yi].y}
-                      className="num clickable mono"
-                      onClick={() =>
-                        setModal({
-                          title: `All ${cmpKind === "spend" ? "spending" : "income"} · ${cmpYears[yi].y}`,
-                          subtitle: `${cmpTableData.ranges[yi][0]} → ${cmpTableData.ranges[yi][1]}`,
-                          rows: activeRows.filter(
-                            (r) =>
-                              r.kind === (cmpKind === "spend" ? "e" : "i") &&
-                              r.date >= cmpTableData.ranges[yi][0] &&
-                              r.date <= cmpTableData.ranges[yi][1],
-                          ),
-                        })
-                      }
-                    >
-                      {shortMoney(v)}
-                    </td>
-                  ))}
+                  {cmpTableData.totals.map((v, yi) => {
+                    const yPts = cmpKind === "spend" ? cmpTableData.aggs[yi].points.points : 0;
+                    return (
+                      <td
+                        key={cmpYears[yi].y}
+                        className="num clickable mono"
+                        onClick={() =>
+                          setModal({
+                            title: `All ${cmpKind === "spend" ? "spending" : "income"} · ${cmpYears[yi].y}`,
+                            subtitle: `${cmpTableData.ranges[yi][0]} → ${cmpTableData.ranges[yi][1]}`,
+                            rows: activeRows.filter(
+                              (r) =>
+                                r.kind === (cmpKind === "spend" ? "e" : "i") &&
+                                r.date >= cmpTableData.ranges[yi][0] &&
+                                r.date <= cmpTableData.ranges[yi][1],
+                            ),
+                          })
+                        }
+                      >
+                        <div>{shortMoney(v)}</div>
+                        {yPts > 0 && <div className="delta-sm muted-sm">{fmtPoints(yPts)}</div>}
+                      </td>
+                    );
+                  })}
                 </tr>
                 {cmpTableData.names.map((catName) => {
                   const catTarget: CategoryFilter = { kind: cmpKind, category: catName };
@@ -1469,7 +1589,9 @@ export function AccountingScreen({ db }: AccountingScreenProps) {
                           </div>
                         </td>
                         {cmpYears.map((y, yi) => {
-                          const v = cmpTableData.byName[yi].get(catName)?.total ?? 0;
+                          const catNode = cmpTableData.byName[yi].get(catName);
+                          const v = catNode?.total ?? 0;
+                          const cPts = cmpKind === "spend" ? (catNode?.points.points ?? 0) : 0;
                           const prev = yi > 0 ? (cmpTableData.byName[yi - 1].get(catName)?.total ?? 0) : null;
                           const d = prev !== null ? v - prev : null;
                           return (
@@ -1491,6 +1613,7 @@ export function AccountingScreen({ db }: AccountingScreenProps) {
                               }
                             >
                               <div>{shortMoney(v)}</div>
+                              {cPts > 0 && <div className="delta-sm muted-sm">{fmtPoints(cPts)}</div>}
                               {d !== null && Math.abs(d) >= 1 && (
                                 <div className={`delta-sm ${d > 0 ? "amt-exp" : "amt-inc"}`}>
                                   {d > 0 ? "+" : "−"}
@@ -1526,8 +1649,9 @@ export function AccountingScreen({ db }: AccountingScreenProps) {
                                 </button>
                               </td>
                               {cmpYears.map((y, yi) => {
-                                const sv =
-                                  cmpTableData.byName[yi].get(catName)?.subs.find((s) => s.name === subName)?.total ?? 0;
+                                const subNode = cmpTableData.byName[yi].get(catName)?.subs.find((s) => s.name === subName);
+                                const sv = subNode?.total ?? 0;
+                                const sPts = cmpKind === "spend" ? (subNode?.points.points ?? 0) : 0;
                                 return (
                                   <td
                                     key={y.y}
@@ -1547,7 +1671,8 @@ export function AccountingScreen({ db }: AccountingScreenProps) {
                                       })
                                     }
                                   >
-                                    {shortMoney(sv)}
+                                    <div>{shortMoney(sv)}</div>
+                                    {sPts > 0 && <div className="delta-sm muted-sm">{fmtPoints(sPts)}</div>}
                                   </td>
                                 );
                               })}

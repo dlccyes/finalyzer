@@ -25,17 +25,19 @@ import {
   resolveOwners,
   shiftMonths,
   sourceLeg,
+  summarizePoints,
   todayIso,
   transactionCpp,
   TRANSFER_KIND_LABELS,
   transferKind,
   type BoxPlotStats,
   type FinDb,
+  type PointsTotals,
   type Transaction,
   type TxGroup,
 } from "@finalyzer/core";
 import { deleteTransactionsBatch, updateTransactionsBatch } from "../data/db";
-import { fmtCpp, fmtFullDay, fmtMonth, fmtPoints, pct, shortMoney, usd } from "../utils/format";
+import { fmtCpp, fmtFullDay, fmtMonth, fmtPoints, fmtPointsSubtext, pct, shortMoney, usd } from "../utils/format";
 import { useBackHandler } from "../utils/backStack";
 import { TransactionSheet } from "../components/TransactionSheet";
 import { MonthYearPickerModal } from "../components/MonthYearPickerModal";
@@ -298,7 +300,7 @@ export function LedgerScreen({
       if (t.type === "income") inc += t.amountMain;
       else if (t.type === "expense") exp += t.amountMain;
     }
-    return { inc, exp, net: inc - exp };
+    return { inc, exp, net: inc - exp, points: summarizePoints(monthTxs) };
   }, [monthTxs]);
 
   const groupedByDay = useMemo(() => {
@@ -465,8 +467,9 @@ export function LedgerScreen({
 
   // Full timeline totals for interactive Year / Month bar charts (keeps all bars visible and zero-fills empty months/years)
   const searchTimeline = useMemo(() => {
-    const byMonth = new Map<string, { inc: number; exp: number }>();
-    const byYear = new Map<string, { inc: number; exp: number }>();
+    type TimelineBucket = { inc: number; exp: number; txs: Transaction[] };
+    const byMonth = new Map<string, TimelineBucket>();
+    const byYear = new Map<string, TimelineBucket>();
     let minTxYm = "";
     let maxTxYm = "";
     for (const t of catFilteredSearchTxs) {
@@ -474,22 +477,27 @@ export function LedgerScreen({
       const y = t.date.slice(0, 4);
       if (!minTxYm || m < minTxYm) minTxYm = m;
       if (!maxTxYm || m > maxTxYm) maxTxYm = m;
-      const bm = byMonth.get(m) ?? { inc: 0, exp: 0 };
-      const by = byYear.get(y) ?? { inc: 0, exp: 0 };
+      const bm = byMonth.get(m) ?? { inc: 0, exp: 0, txs: [] };
+      const by = byYear.get(y) ?? { inc: 0, exp: 0, txs: [] };
       if (t.type === "income") {
         bm.inc += t.amountMain;
         by.inc += t.amountMain;
       } else if (t.type === "expense") {
         bm.exp += t.amountMain;
         by.exp += t.amountMain;
+        if (t.points) {
+          bm.txs.push(t);
+          by.txs.push(t);
+        }
       }
       byMonth.set(m, bm);
       byYear.set(y, by);
     }
+    const emptyPoints: PointsTotals = { count: 0, points: 0, value: 0, cpp: null };
     if (!minTxYm || !maxTxYm) {
       return {
-        months: [] as Array<[string, { inc: number; exp: number }]>,
-        years: [] as Array<[string, { inc: number; exp: number }]>,
+        months: [] as Array<[string, { inc: number; exp: number; points: PointsTotals }]>,
+        years: [] as Array<[string, { inc: number; exp: number; points: PointsTotals }]>,
       };
     }
 
@@ -509,17 +517,18 @@ export function LedgerScreen({
     const startYm = boundStartYm && boundStartYm < minTxYm ? boundStartYm : minTxYm;
     const endYm = boundEndYm && boundEndYm > maxTxYm ? boundEndYm : maxTxYm;
 
-    const months: Array<[string, { inc: number; exp: number }]> = enumerateMonths(startYm, endYm).map((m) => [
-      m,
-      byMonth.get(m) ?? { inc: 0, exp: 0 },
-    ]);
+    const months: Array<[string, { inc: number; exp: number; points: PointsTotals }]> = enumerateMonths(startYm, endYm).map((m) => {
+      const b = byMonth.get(m);
+      return [m, b ? { inc: b.inc, exp: b.exp, points: summarizePoints(b.txs) } : { inc: 0, exp: 0, points: emptyPoints }];
+    });
 
     const startY = Number(startYm.slice(0, 4));
     const endY = Number(endYm.slice(0, 4));
-    const years: Array<[string, { inc: number; exp: number }]> = [];
+    const years: Array<[string, { inc: number; exp: number; points: PointsTotals }]> = [];
     for (let y = startY; y <= endY; y++) {
       const yStr = String(y);
-      years.push([yStr, byYear.get(yStr) ?? { inc: 0, exp: 0 }]);
+      const b = byYear.get(yStr);
+      years.push([yStr, b ? { inc: b.inc, exp: b.exp, points: summarizePoints(b.txs) } : { inc: 0, exp: 0, points: emptyPoints }]);
     }
 
     return { months, years };
@@ -565,8 +574,12 @@ export function LedgerScreen({
       endYm = maxInYear && maxInYear > latestYm ? maxInYear : latestYm;
     }
 
+    const emptyPoints: PointsTotals = { count: 0, points: 0, value: 0, cpp: null };
     return enumerateMonths(startYm, endYm).map(
-      (m): [string, { inc: number; exp: number }] => [m, byM.get(m) ?? { inc: 0, exp: 0 }],
+      (m): [string, { inc: number; exp: number; points: PointsTotals }] => [
+        m,
+        byM.get(m) ?? { inc: 0, exp: 0, points: emptyPoints },
+      ],
     );
   }, [
     effectiveSearchGranularity,
@@ -613,6 +626,7 @@ export function LedgerScreen({
         expCount++;
       }
     }
+    const points = summarizePoints(scopedSearchTxs);
 
     const catTotals = new Map<
       string,
@@ -620,49 +634,85 @@ export function LedgerScreen({
         name: string;
         total: number;
         n: number;
-        subs: Map<string, { name: string; total: number; n: number }>;
+        txs: Transaction[];
+        subs: Map<string, { name: string; total: number; n: number; txs: Transaction[] }>;
       }
     >();
-    const flatSubs = new Map<string, { key: string; primary: string; sub: string; total: number; n: number }>();
+    const flatSubs = new Map<
+      string,
+      { key: string; primary: string; sub: string; total: number; n: number; txs: Transaction[] }
+    >();
 
     for (const t of periodFilteredSearchTxs) {
       if (t.type === "expense" || t.type === "income") {
         const cp = catParts(t);
-        const cur = catTotals.get(cp.primary) ?? { name: cp.primary, total: 0, n: 0, subs: new Map() };
+        const cur = catTotals.get(cp.primary) ?? {
+          name: cp.primary,
+          total: 0,
+          n: 0,
+          txs: [] as Transaction[],
+          subs: new Map<string, { name: string; total: number; n: number; txs: Transaction[] }>(),
+        };
         cur.total += t.amountMain;
         cur.n++;
+        cur.txs.push(t);
         const subName = cp.sub || "(no subcategory)";
-        const subEntry = cur.subs.get(subName) ?? { name: subName, total: 0, n: 0 };
+        const subEntry = cur.subs.get(subName) ?? { name: subName, total: 0, n: 0, txs: [] as Transaction[] };
         subEntry.total += t.amountMain;
         subEntry.n++;
+        subEntry.txs.push(t);
         cur.subs.set(subName, subEntry);
         catTotals.set(cp.primary, cur);
 
         const flatKey = `${cp.primary}›${subName}`;
-        const f = flatSubs.get(flatKey) ?? { key: flatKey, primary: cp.primary, sub: subName, total: 0, n: 0 };
+        const f = flatSubs.get(flatKey) ?? {
+          key: flatKey,
+          primary: cp.primary,
+          sub: subName,
+          total: 0,
+          n: 0,
+          txs: [] as Transaction[],
+        };
         f.total += t.amountMain;
         f.n++;
+        f.txs.push(t);
         flatSubs.set(flatKey, f);
       }
     }
 
     const cats = [...catTotals.values()]
-      .filter((c) => c.total > 0)
-      .map((c) => ({
-        name: c.name,
-        total: Math.round(c.total * 100) / 100,
-        n: c.n,
-        subs: [...c.subs.values()]
-          .filter((s) => s.total !== 0)
-          .map((s) => ({ ...s, total: Math.round(s.total * 100) / 100 }))
-          .sort((a, b) => b.total - a.total),
-      }))
-      .sort((a, b) => b.total - a.total);
+      .map((c) => {
+        const cPoints = summarizePoints(c.txs);
+        return {
+          name: c.name,
+          total: Math.round(c.total * 100) / 100,
+          n: c.n,
+          points: cPoints,
+          subs: [...c.subs.values()]
+            .map((s) => ({
+              name: s.name,
+              total: Math.round(s.total * 100) / 100,
+              n: s.n,
+              points: summarizePoints(s.txs),
+            }))
+            .filter((s) => s.total !== 0 || s.points.points > 0)
+            .sort((a, b) => b.total - a.total || b.points.points - a.points.points),
+        };
+      })
+      .filter((c) => c.total > 0 || c.points.points > 0)
+      .sort((a, b) => b.total - a.total || b.points.points - a.points.points);
 
     const subs = [...flatSubs.values()]
-      .filter((s) => s.total > 0)
-      .map((s) => ({ ...s, total: Math.round(s.total * 100) / 100 }))
-      .sort((a, b) => b.total - a.total);
+      .map((s) => ({
+        key: s.key,
+        primary: s.primary,
+        sub: s.sub,
+        total: Math.round(s.total * 100) / 100,
+        n: s.n,
+        points: summarizePoints(s.txs),
+      }))
+      .filter((s) => s.total > 0 || s.points.points > 0)
+      .sort((a, b) => b.total - a.total || b.points.points - a.points.points);
 
     const catsSum = cats.reduce((s, c) => s + c.total, 0);
     const subsSum = subs.reduce((s, x) => s + x.total, 0);
@@ -673,6 +723,7 @@ export function LedgerScreen({
       exp: Math.round(exp * 100) / 100,
       net: Math.round((inc - exp) * 100) / 100,
       avgExp: expCount ? exp / expCount : 0,
+      points,
       cats,
       catsSum,
       subs,
@@ -684,7 +735,7 @@ export function LedgerScreen({
     effectiveSearchGranularity === "year" ? searchTimeline.years : searchTimeline.months;
 
   const buildSearchBarOption = (
-    seriesSource: Array<[string, { inc: number; exp: number }]>,
+    seriesSource: Array<[string, { inc: number; exp: number; points: PointsTotals }]>,
     mode: "year" | "month",
     selectedKey: string | null,
   ): EChartsCoreOption | null => {
@@ -717,7 +768,8 @@ export function LedgerScreen({
           if (!entry) return "";
           const [key, val] = entry;
           const title = mode === "year" ? key : fmtMonth(key);
-          return `<b>${escapeHtml(title)}</b><br/>Income: ${usd(val.inc)}<br/>Spending: ${usd(val.exp)}<br/>Net: ${usd(val.inc - val.exp)}`;
+          const ptsText = fmtPointsSubtext(val.points.points, val.points.cpp);
+          return `<b>${escapeHtml(title)}</b><br/>Income: ${usd(val.inc)}<br/>Spending: ${usd(val.exp)}${ptsText ? `<br/>Points: ${escapeHtml(ptsText)}` : ""}<br/>Net: ${usd(val.inc - val.exp)}`;
         },
       },
       xAxis: {
@@ -1506,6 +1558,11 @@ export function LedgerScreen({
             <div className="strip-cell">
               <span className="eyebrow">Expenses</span>
               <span className="val mm-amt-exp">{usd(monthTotals.exp)}</span>
+              {monthTotals.points.points > 0 && (
+                <span className="strip-subtext tabular">
+                  {fmtPointsSubtext(monthTotals.points.points, monthTotals.points.cpp)}
+                </span>
+              )}
             </div>
             <div className="strip-cell">
               <span className="eyebrow">Total</span>
@@ -1790,6 +1847,9 @@ export function LedgerScreen({
                 <p className="muted-sm">
                   {searchDashboard.count} match{searchDashboard.count === 1 ? "" : "es"}
                   {!searchShowSummary && searchDashboard.exp > 0 ? ` · exp ${usd(searchDashboard.exp)}` : ""}
+                  {!searchShowSummary && searchDashboard.points.points > 0
+                    ? ` · ${fmtPointsSubtext(searchDashboard.points.points, searchDashboard.points.cpp)}`
+                    : ""}
                   {!searchShowSummary && searchDashboard.inc > 0 ? ` · inc ${usd(searchDashboard.inc)}` : ""}
                   {searchShowSummary && searchDashboard.avgExp > 0 ? ` · avg expense ${usd(searchDashboard.avgExp)}` : ""}
                 </p>
@@ -1828,6 +1888,11 @@ export function LedgerScreen({
               <div className="strip-cell">
                 <span className="eyebrow">Expenses</span>
                 <span className="val mm-amt-exp">{usd(searchDashboard.exp)}</span>
+                {searchDashboard.points.points > 0 && (
+                  <span className="strip-subtext tabular">
+                    {fmtPointsSubtext(searchDashboard.points.points, searchDashboard.points.cpp)}
+                  </span>
+                )}
               </div>
               <div className="strip-cell">
                 <span className="eyebrow">Net</span>
@@ -2031,7 +2096,14 @@ export function LedgerScreen({
                               {c.name}
                             </span>
                             <span className="muted-sm">{c.n}</span>
-                            <span className="mm-pct-amt tabular">{usd(c.total)}</span>
+                            <span className="amt-stack tabular">
+                              <span className="mm-pct-amt">{usd(c.total)}</span>
+                              {c.points.points > 0 && (
+                                <span className="mm-tx-native">
+                                  {fmtPointsSubtext(c.points.points, c.points.cpp)}
+                                </span>
+                              )}
+                            </span>
                           </button>
                           {isExpanded && hasSubs && (
                             <div className="mm-sub-breakdown">
@@ -2057,7 +2129,14 @@ export function LedgerScreen({
                                     <span className="mm-sub-pct muted-sm tabular">{sp}%</span>
                                     <span className="mm-sub-name">{s.name}</span>
                                     <span className="muted-sm">{s.n}</span>
-                                    <span className="mm-sub-amt tabular">{usd(s.total)}</span>
+                                    <span className="amt-stack tabular">
+                                      <span className="mm-sub-amt">{usd(s.total)}</span>
+                                      {s.points.points > 0 && (
+                                        <span className="mm-tx-native">
+                                          {fmtPointsSubtext(s.points.points, s.points.cpp)}
+                                        </span>
+                                      )}
+                                    </span>
                                   </button>
                                 );
                               })}
@@ -2097,7 +2176,14 @@ export function LedgerScreen({
                             {s.sub === "(no subcategory)" ? s.primary : `${s.primary} › ${s.sub}`}
                           </span>
                           <span className="muted-sm">{s.n}</span>
-                          <span className="mm-pct-amt tabular">{usd(s.total)}</span>
+                          <span className="amt-stack tabular">
+                            <span className="mm-pct-amt">{usd(s.total)}</span>
+                            {s.points.points > 0 && (
+                              <span className="mm-tx-native">
+                                {fmtPointsSubtext(s.points.points, s.points.cpp)}
+                              </span>
+                            )}
+                          </span>
                         </button>
                       );
                     })}

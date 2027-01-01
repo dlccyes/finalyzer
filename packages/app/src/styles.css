@@ -2471,6 +2471,20 @@ textarea {
   white-space: nowrap;
 }
 
+.amt-stack {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-end;
+  line-height: 1.2;
+  flex-shrink: 0;
+  text-align: right;
+}
+
+.amt-stack .mm-tx-native {
+  font-weight: 500;
+  margin-top: 1px;
+}
+
 /* Money Manager Percentage Badge List (Screenshot 2) */
 .mm-pct-list {
   display: flex;
@@ -3554,6 +3568,18 @@ body.is-reordering {
   white-space: nowrap;
   overflow: visible;
   text-overflow: clip;
+}
+
+.strip-subtext {
+  display: block;
+  font-size: 10px;
+  font-weight: 500;
+  color: var(--muted);
+  line-height: 1.2;
+  margin-top: 2px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* Tighter KPI Tiles with full-value proportional tabular numbers */

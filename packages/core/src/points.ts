@@ -18,6 +18,13 @@ export function transactionCpp(tx: Pick<Transaction, "points" | "pointsCashPrice
   return centsPerPoint(tx.points, tx.pointsCashPrice, tx.amountMain);
 }
 
+export interface PointsCarrier {
+  points?: number | null;
+  pointsCashPrice?: number | null;
+  amountMain?: number;
+  amount?: number;
+}
+
 export interface PointsTotals {
   count: number;
   points: number;
@@ -36,18 +43,23 @@ export interface PointsStats extends PointsTotals {
   byYear: Array<PointsTotals & { key: string }>;
 }
 
-function totals(txs: Transaction[]): PointsTotals {
+/** Aggregate points, saved cash value, and weighted cents per point across transactions or ledger rows. */
+export function summarizePoints(items: ReadonlyArray<PointsCarrier>): PointsTotals {
+  let count = 0;
   let points = 0;
   let pricedPoints = 0;
   let value = 0;
-  for (const t of txs) {
-    points += t.points ?? 0;
+  for (const t of items) {
+    if (!t.points) continue;
+    count += 1;
+    points += t.points;
     if (t.pointsCashPrice == null) continue;
-    pricedPoints += t.points ?? 0;
-    value += t.pointsCashPrice - t.amountMain;
+    const paid = t.amountMain ?? t.amount ?? 0;
+    pricedPoints += t.points;
+    value += t.pointsCashPrice - paid;
   }
   return {
-    count: txs.length,
+    count,
     points,
     value: Math.round(value * 100) / 100,
     cpp: pricedPoints ? (value / pricedPoints) * 100 : null,
@@ -60,7 +72,7 @@ function groupTotals(txs: Transaction[], keyOf: (t: Transaction) => string) {
     const key = keyOf(t);
     groups.set(key, [...(groups.get(key) ?? []), t]);
   }
-  return [...groups].map(([key, list]) => ({ key, ...totals(list) }));
+  return [...groups].map(([key, list]) => ({ key, ...summarizePoints(list) }));
 }
 
 /** Points and miles spent, optionally in one calendar year. */
@@ -69,7 +81,7 @@ export function computePointsStats(db: Pick<FinDb, "transactions">, year?: strin
     .filter((t) => !t.deletedAt && t.points && (!year || t.date.startsWith(`${year}-`)))
     .sort((a, b) => (a.date !== b.date ? (a.date > b.date ? -1 : 1) : b.timestamp - a.timestamp));
   return {
-    ...totals(txs),
+    ...summarizePoints(txs),
     redemptions: txs.map((tx) => ({ tx, cpp: transactionCpp(tx) })),
     byCategory: groupTotals(txs, (t) => t.categoryId ?? "").sort((a, b) => b.points - a.points),
     byYear: groupTotals(txs, (t) => t.date.slice(0, 4)).sort((a, b) => (a.key > b.key ? -1 : 1)),

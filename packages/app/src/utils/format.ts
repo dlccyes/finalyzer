@@ -32,6 +32,15 @@ export function fmtPoints(points: number): string {
     : `${points.toLocaleString("en-US")} pts`;
 }
 
+/** Compact points subtext matching the transaction log: "15k pts · 1.44 cpp" */
+export function fmtPointsSubtext(
+  points: number | null | undefined,
+  cpp: number | null | undefined,
+): string | null {
+  if (!points) return null;
+  return cpp != null ? `${fmtPoints(points)} · ${fmtCpp(cpp)}` : fmtPoints(points);
+}
+
 export function fmtUsDate(iso: string): string {
   const [y, m, d] = iso.split("-");
   if (!y || !m || !d) return iso;
